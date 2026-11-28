@@ -5,6 +5,20 @@
 
 ---
 
+## v3.18.30
+- **版本**：`3.18.30`
+- **日期**：`2026-11-29`
+- **标题**：完善无后缀 / `.txt` / Base64 配置源与伪装图片后缀（`.jpg`/`.png`）虫包加载兼容
+- **背景**：大量第三方 TVBox/FongMi 配置接口不带 `.json`/`.txt` 后缀、夹杂注释/尾随逗号、采用换行/URL-Safe Base64 或伪装二进制头 + `**`；同时大量数据源会将 `spider` 甚至单个站点的 `jar` 伪装成 `.jpg`/`.png` 等图片后缀或拼接真实图片头，导致单站独立 `jar` 丢失、Java 下载器被图床/UA 拦截超时，或 `looksLikeZip` 校验失败无法加载虫包。
+- **改动**：
+  - **全字节配置解析与文案更新（`config_parser.dart`、`home_view.dart`、`modals.dart`）**：`ConfigParser.load` 改按原始字节拉取并新增 `parseBytes` / `_extractAfterDoubleStarBytes` / `_decodeBase64Text` / `stripTrailingCommas`，通吃无后缀、`.txt`、`.json`、带换行/无填充 URL-Safe Base64 与二进制头 + `**` 配置；同步更新「添加配置源」提示文案；
+  - **单站 `jar` 与相对路径补全（`models.dart`、`config_parser.dart`、`app_controller.dart`）**：为 `SiteInfo` 增加 `jar` 与 `effectiveJar`，自动按配置 `baseUrl` 解析相对路径 `spider` 与单站 `jar`（保留 `;md5;` 后缀），并将所有虫包预热/首页/分类/搜索/详情/同片源/起播切换为 `site.effectiveJar(state.spiderJar)`；带查询参数的 `.js?v=...` 也不再误判为 DEX 虫包；
+  - **伪装虫包预拉取、图头剥离与本地标准 `.jar` 中转（`spider_jar_resolver.dart`、`local_http_server.dart`、`spider_engine.dart`）**：Dart 侧以 FongMi UA（失败自动回退桌面浏览器 UA + Referer）下载并缓存至 `data/cache/spiders/`，通过 ZIP EOCD 偏移校验精确剥离图包前缀字节，再经本地回环服务（`/api/spider-jar/<token>.jar`）以标准 `.jar` + 实测 MD5 提供给 JVM 伴侣，兼顾防拦截、防删包与加壳解密流程。
+- **验证**：新增 `ConfigParser`、`SpiderJarResolver` 等 3 组单元测试，`flutter analyze` 零报错、`flutter test`（22/22）全通过，Windows Release 实机验证 `https://ys.cxkjg.cn/api/provide/tvbox` 与 `https://szyyds.cn/tv/x.json` 均验收通过后打包发布。
+- **已知边界 / 回滚方式**：如预拉取遇网络异常会自动回退原始 `spider` 地址由 JVM 伴侣直接尝试；如需回退版本可还原至 `v3.18.29`。
+
+---
+
 ## v3.18.29
 - **版本**：`3.18.29`
 - **日期**：`2026-11-28`

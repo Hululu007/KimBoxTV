@@ -15,6 +15,7 @@ import 'package:kimbox_tv/core/models.dart';
 import 'package:kimbox_tv/core/mpv_player_service.dart';
 import 'package:kimbox_tv/core/paths.dart';
 import 'package:kimbox_tv/core/settings_store.dart';
+import 'package:kimbox_tv/core/spider_jar_resolver.dart';
 import 'package:kimbox_tv/ui/player_view.dart';
 import 'package:kimbox_tv/ui/widgets/poster_image_provider.dart';
 import 'package:path/path.dart' as p;
@@ -51,6 +52,124 @@ void main() {
       final parsed = ConfigParser.parseText(encoded);
       expect(parsed.sites.length, 1);
       expect(parsed.sites.first.name, 'Test');
+    });
+
+    test('parses extensionless local files, trailing commas, multiline/URL-safe base64, and binary ** header', () async {
+      const jsonWithCommentsAndTrailingComma = '''
+      // config comment
+      {
+        "sites": [
+          {"key": "s1", "name": "无后缀JSON", "type": 1, "api": "https://a.com/vod"},
+        ],
+      }
+      ''';
+      final parsedTrailing =
+          ConfigParser.parseText(jsonWithCommentsAndTrailingComma);
+      expect(parsedTrailing.sites.length, 1);
+      expect(parsedTrailing.sites.first.name, '无后缀JSON');
+
+      // Pure base64 with newlines and URL-safe characters without padding
+      final b64 = base64Url
+          .encode(utf8.encode(jsonWithCommentsAndTrailingComma))
+          .replaceAll('=', '');
+      final multilineB64 = '${b64.substring(0, 20)}\n  ${b64.substring(20)}\r\n';
+      final parsedB64 = ConfigParser.parseText(multilineB64);
+      expect(parsedB64.sites.length, 1);
+      expect(parsedB64.sites.first.key, 's1');
+
+      // Binary prefix + ** + base64 in an extensionless local file
+      final tmpDir = await Directory.systemTemp.createTemp('kimbox_cfg_');
+      try {
+        final extlessFile = File(p.join(tmpDir.path, 'tvbox_config'));
+        final payloadBytes = <int>[
+          0xFF, 0xD8, 0xFF, 0xE0, // non-UTF8 JPEG-like header bytes
+          0x2A, 0x2A, // **
+          ...utf8.encode(base64.encode(utf8.encode(jsonWithCommentsAndTrailingComma))),
+        ];
+        await extlessFile.writeAsBytes(payloadBytes);
+        final parsedFile = await ConfigParser.load('"${extlessFile.path}"');
+        expect(parsedFile.sites.length, 1);
+        expect(parsedFile.sites.first.name, '无后缀JSON');
+      } finally {
+        await tmpDir.delete(recursive: true);
+      }
+    });
+
+    test('resolves relative spider/jar URLs, per-site jar override, and query .js detection', () {
+      const raw = '''
+      {
+        "spider": "./x.jpg;md5;4ce29ce27eeff6a73a230dd92d98ba0c",
+        "sites": [
+          {"key": "s1", "name": "主虫包站", "type": 3, "api": "csp_DouDouGuard"},
+          {"key": "s2", "name": "独立图包站", "type": 3, "api": "csp_AppGet", "jar": "posters/5199.png"},
+          {"key": "s3", "name": "带参JS站", "type": 3, "api": "https://a.com/drpy.js?v=2"}
+        ]
+      }
+      ''';
+      final parsed = ConfigParser.parseText(raw, 'https://szyyds.cn/tv/x.json');
+      expect(
+        parsed.spider,
+        'https://szyyds.cn/tv/x.jpg;md5;4ce29ce27eeff6a73a230dd92d98ba0c',
+      );
+      expect(parsed.sites[0].isDexSpider, true);
+      expect(
+        parsed.sites[0].effectiveJar(parsed.spider),
+        'https://szyyds.cn/tv/x.jpg;md5;4ce29ce27eeff6a73a230dd92d98ba0c',
+      );
+      expect(parsed.sites[1].isDexSpider, true);
+      expect(parsed.sites[1].jar, 'https://szyyds.cn/tv/posters/5199.png');
+      expect(
+        parsed.sites[1].effectiveJar(parsed.spider),
+        'https://szyyds.cn/tv/posters/5199.png',
+      );
+      expect(parsed.sites[2].isDexSpider, false);
+
+      final roundTrip = SiteInfo.fromJson(parsed.sites[1].toJson());
+      expect(roundTrip.jar, 'https://szyyds.cn/tv/posters/5199.png');
+    });
+
+    test('SpiderJarResolver strips polyglot image header before ZIP while keeping encrypted blobs intact', () async {
+      // Minimal valid ZIP: local file header + central directory header + EOCD
+      final lfh = <int>[
+        0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x61, // filename 'a'
+      ];
+      final cdOffset = lfh.length;
+      final cdh = <int>[
+        0x50, 0x4B, 0x01, 0x02, 0x14, 0x00, 0x14, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x61, // filename 'a'
+      ];
+      final cdSize = cdh.length;
+      final eocd = <int>[
+        0x50, 0x4B, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x01, 0x00,
+        cdSize & 0xFF, (cdSize >> 8) & 0xFF, 0x00, 0x00,
+        cdOffset & 0xFF, (cdOffset >> 8) & 0xFF, 0x00, 0x00,
+        0x00, 0x00,
+      ];
+      final zipBytes = Uint8List.fromList([...lfh, ...cdh, ...eocd]);
+
+      final plain = SpiderJarResolver.extractArchiveBytes(zipBytes);
+      expect(plain.strippedPrefix, 0);
+      expect(plain.bytes.length, zipBytes.length);
+
+      final fakeJpgPrefix = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46]);
+      final polyglot = Uint8List.fromList([...fakeJpgPrefix, ...zipBytes]);
+      final unwrapped = SpiderJarResolver.extractArchiveBytes(polyglot);
+      expect(unwrapped.strippedPrefix, fakeJpgPrefix.length);
+      expect(unwrapped.bytes.sublist(0, 4), [0x50, 0x4B, 0x03, 0x04]);
+      expect(unwrapped.bytes.length, zipBytes.length);
+
+      final encryptedBlob = Uint8List.fromList([0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0]);
+      final untouched = SpiderJarResolver.extractArchiveBytes(encryptedBlob);
+      expect(untouched.strippedPrefix, 0);
+      expect(untouched.bytes, encryptedBlob);
     });
   });
 

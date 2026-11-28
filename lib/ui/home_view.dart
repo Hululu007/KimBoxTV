@@ -384,8 +384,8 @@ class _HomeViewState extends ConsumerState<HomeView>
                             context,
                             title: '添加配置源',
                             hint:
-                                '第一行填 http/https 链接或本地 .json 路径；第二行可自定义名称（首页显示用，可留空）',
-                            placeholder: 'https://example.com/my.json',
+                                '第一行填 http/https 链接或本地文件路径（自动识别无后缀 / .json / .txt / Base64）；第二行可自定义名称（首页显示用，可留空）',
+                            placeholder: 'https://example.com/tvbox 或本地路径',
                             secondPlaceholder: '自定义名称（可选，例如：我的源）',
                           );
                           if (ans != null && ans.value.isNotEmpty) {

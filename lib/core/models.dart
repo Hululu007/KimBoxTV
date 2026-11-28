@@ -45,6 +45,7 @@ class SiteInfo {
   final int type;
   final String api;
   final dynamic ext;
+  final String jar;
   final bool isDexSpider;
   final int searchable;
   final int changeable;
@@ -56,11 +57,14 @@ class SiteInfo {
     required this.type,
     required this.api,
     this.ext = '',
+    this.jar = '',
     this.isDexSpider = false,
     this.searchable = 1,
     this.changeable = 1,
     this.categories = const [],
   });
+
+  String effectiveJar(String globalJar) => jar.isNotEmpty ? jar : globalJar;
 
   String get extString {
     if (ext == null) return '';
@@ -69,7 +73,7 @@ class SiteInfo {
     return ext.toString();
   }
 
-  String get fingerprint => '$key:$api:$name';
+  String get fingerprint => '$key:$api:$name:$jar';
 
   Map<String, dynamic> toJson() => {
         'key': key,
@@ -77,6 +81,7 @@ class SiteInfo {
         'type': type,
         'api': api,
         'ext': ext,
+        if (jar.isNotEmpty) 'jar': jar,
         'isDexSpider': isDexSpider,
         'searchable': searchable,
         'changeable': changeable,
@@ -90,6 +95,7 @@ class SiteInfo {
       type: (m['type'] as num?)?.toInt() ?? 0,
       api: (m['api'] ?? '').toString(),
       ext: m['ext'] ?? '',
+      jar: (m['jar'] ?? '').toString(),
       isDexSpider: m['isDexSpider'] == true,
       searchable: (m['searchable'] as num?)?.toInt() ?? 1,
       changeable: (m['changeable'] as num?)?.toInt() ?? 1,

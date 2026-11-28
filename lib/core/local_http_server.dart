@@ -31,6 +31,17 @@ class LocalHttpServer {
   static final _resolveCache = <String, String>{};
   static final _adsCache =
       <String, ({AdAnalysisResult result, DateTime ts})>{};
+  static final Map<String, String> _spiderJarFiles = {};
+
+  static void registerSpiderJar(String token, String filePath) {
+    _spiderJarFiles[token] = filePath;
+  }
+
+  static String? spiderJarUrl(String token, {String? md5Hex}) {
+    if (port <= 0) return null;
+    final suffix = (md5Hex != null && md5Hex.isNotEmpty) ? ';md5;$md5Hex' : '';
+    return 'http://127.0.0.1:$port/api/spider-jar/$token.jar$suffix';
+  }
 
   static final Dio _dio = Dio(
     BaseOptions(
@@ -85,6 +96,11 @@ class LocalHttpServer {
         return;
       }
 
+      if (path.startsWith('/api/spider-jar/')) {
+        await _handleSpiderJar(req, path);
+        return;
+      }
+
       req.response.statusCode = 404;
       await req.response.close();
     } catch (_) {
@@ -127,6 +143,29 @@ class LocalHttpServer {
       }
     });
     return out;
+  }
+
+  static Future<void> _handleSpiderJar(HttpRequest req, String path) async {
+    final token = path
+        .substring('/api/spider-jar/'.length)
+        .replaceAll(RegExp(r'\.jar$', caseSensitive: false), '');
+    final filePath = _spiderJarFiles[token];
+    if (filePath == null) {
+      req.response.statusCode = 404;
+      await req.response.close();
+      return;
+    }
+    final file = File(filePath);
+    if (!file.existsSync()) {
+      req.response.statusCode = 404;
+      await req.response.close();
+      return;
+    }
+    req.response.headers.set('Content-Type', 'application/java-archive');
+    req.response.headers.set('Cache-Control', 'no-store');
+    req.response.contentLength = file.lengthSync();
+    await req.response.addStream(file.openRead());
+    await req.response.close();
   }
 
   static Future<void> _handleSeg(HttpRequest req) async {

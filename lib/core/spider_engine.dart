@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'jvm_bridge.dart';
 import 'models.dart';
+import 'spider_jar_resolver.dart';
 
 class SpiderEngine {
   SpiderEngine._();
@@ -86,6 +87,7 @@ class SpiderEngine {
     int timeoutMs = 60000,
     int attempts = 2,
   }) async {
+    final resolvedJar = await SpiderJarResolver.resolve(jar);
     Object? last;
     for (var i = 0; i < attempts; i++) {
       try {
@@ -93,7 +95,7 @@ class SpiderEngine {
           siteKey: site.key,
           api: site.api,
           ext: site.extString,
-          jar: jar,
+          jar: resolvedJar,
           method: method,
           params: params,
           timeoutMs: timeoutMs,
@@ -110,13 +112,18 @@ class SpiderEngine {
     throw last!;
   }
 
-  static Future<bool> ensureLoaded(SiteInfo site, String jar) {
+  static Future<bool> ensureLoaded(
+    SiteInfo site,
+    String jar, {
+    int timeoutMs = 180000,
+  }) async {
+    final resolvedJar = await SpiderJarResolver.resolve(jar);
     return JvmBridge.loadSite(
       siteKey: site.key,
       api: site.api,
       ext: site.extString,
-      jar: jar,
-      timeoutMs: 180000,
+      jar: resolvedJar,
+      timeoutMs: timeoutMs,
     );
   }
 

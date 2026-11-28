@@ -20,6 +20,7 @@ import 'paths.dart';
 import 'player_launcher.dart';
 import 'settings_store.dart';
 import 'spider_engine.dart';
+import 'spider_jar_resolver.dart';
 import 'updater.dart';
 
 enum ListMode { home, category, search, favorites, history }
@@ -99,7 +100,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.29',
+    this.version = '3.18.30',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -169,7 +170,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.29',
+      current: '3.18.30',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -539,12 +540,17 @@ class AppController extends StateNotifier<AppState> {
   }
 
   void _clearAllConfigCache() {
+    SpiderJarResolver.clearMemoryCache();
     try {
       final dir = Directory(AppPaths.cacheDir);
       if (dir.existsSync()) {
         for (final ent in dir.listSync().whereType<File>()) {
           ent.deleteSync();
         }
+      }
+      final spidersDir = Directory(p.join(AppPaths.cacheDir, 'spiders'));
+      if (spidersDir.existsSync()) {
+        spidersDir.deleteSync(recursive: true);
       }
     } catch (_) {}
   }
@@ -611,7 +617,8 @@ class AppController extends StateNotifier<AppState> {
       ..sort((a, b) =>
           (a.key == activeKey ? 0 : 1) - (b.key == activeKey ? 0 : 1));
     if (list.isEmpty) return;
-    final fp = '${list.map((s) => s.key).join('|')}#${state.spiderJar}';
+    final fp =
+        '${list.map((s) => '${s.key}:${s.effectiveJar(state.spiderJar)}').join('|')}#${state.spiderJar}';
     if (_preloadRunning || _preloadFingerprint == fp) return;
 
     _preloadTotal = list.length;
@@ -627,11 +634,9 @@ class AppController extends StateNotifier<AppState> {
       while (queue.isNotEmpty) {
         final s = queue.removeAt(0);
         try {
-          final ok = await JvmBridge.loadSite(
-            siteKey: s.key,
-            api: s.api,
-            ext: s.extString,
-            jar: state.spiderJar,
+          final ok = await SpiderEngine.ensureLoaded(
+            s,
+            s.effectiveJar(state.spiderJar),
             timeoutMs: 240000,
           );
           if (ok) {
@@ -1039,7 +1044,7 @@ class AppController extends StateNotifier<AppState> {
         final t0 = DateTime.now();
         var ok = false;
         try {
-          await SpiderEngine.home(s, state.spiderJar)
+          await SpiderEngine.home(s, s.effectiveJar(state.spiderJar))
               .timeout(const Duration(seconds: 30));
           ok = true;
         } catch (_) {
@@ -1101,7 +1106,7 @@ class AppController extends StateNotifier<AppState> {
 
     try {
       final home = site.isDexSpider
-          ? await SpiderEngine.home(site, state.spiderJar)
+          ? await SpiderEngine.home(site, site.effectiveJar(state.spiderJar))
           : await CmsEngine.getHome(site);
       if (myHomeSeq != _homeSeq ||
           siteAtStart != state.activeSiteKey ||
@@ -1205,7 +1210,8 @@ class AppController extends StateNotifier<AppState> {
     try {
       final extend = state.spiderFilterSel[tid];
       final data = site.isDexSpider
-          ? await SpiderEngine.category(site, tid, 1, extend, state.spiderJar)
+          ? await SpiderEngine.category(
+              site, tid, 1, extend, site.effectiveJar(state.spiderJar))
           : await CmsEngine.getCategory(site, tid, 1);
       if (siteAtStart != state.activeSiteKey || state.activeCategoryId != tid) {
         return;
@@ -1252,7 +1258,8 @@ class AppController extends StateNotifier<AppState> {
     try {
       final extend = state.spiderFilterSel[tid];
       final data = site.isDexSpider
-          ? await SpiderEngine.category(site, tid, next, extend, state.spiderJar)
+          ? await SpiderEngine.category(
+              site, tid, next, extend, site.effectiveJar(state.spiderJar))
           : await CmsEngine.getCategory(site, tid, next);
       if (siteAtStart != state.activeSiteKey || state.activeCategoryId != tid) {
         return;
@@ -1354,7 +1361,8 @@ class AppController extends StateNotifier<AppState> {
 
     try {
       final list = site.isDexSpider
-          ? await SpiderEngine.search(site, wd, 1, state.spiderJar)
+          ? await SpiderEngine.search(
+              site, wd, 1, site.effectiveJar(state.spiderJar))
           : await CmsEngine.search(site, wd, 1);
       if (mySeq != _searchSeq) return;
       final favKeys = _favoriteKeySet();
@@ -1434,7 +1442,8 @@ class AppController extends StateNotifier<AppState> {
         if (mySeq != _searchSeq) return;
         final site = spiderSites[spiderCursor++];
         try {
-          final r = await SpiderEngine.search(site, wd, 1, state.spiderJar)
+          final r = await SpiderEngine.search(
+                  site, wd, 1, site.effectiveJar(state.spiderJar))
               .timeout(const Duration(seconds: 45));
           if (mySeq != _searchSeq) return;
           for (final v in r) {
@@ -1686,8 +1695,9 @@ class AppController extends StateNotifier<AppState> {
 
       VideoDetail? detail;
       if (target.isDexSpider) {
+        final effectiveJar = target.effectiveJar(state.spiderJar);
         try {
-          detail = await SpiderEngine.getDetail(target, id, state.spiderJar);
+          detail = await SpiderEngine.getDetail(target, id, effectiveJar);
         } catch (_) {
           detail = null;
         }
@@ -1695,7 +1705,7 @@ class AppController extends StateNotifier<AppState> {
         if (detail == null && vodName.trim().isNotEmpty) {
           try {
             detail = await SpiderEngine.resolveByTitle(
-                target, vodName.trim(), state.spiderJar);
+                target, vodName.trim(), effectiveJar);
           } catch (_) {}
         }
       } else {
@@ -1919,7 +1929,8 @@ class AppController extends StateNotifier<AppState> {
       final site = state.sites.where((s) => s.key == detail.siteKey).firstOrNull;
       if (site != null) {
         try {
-          final r = await SpiderEngine.play(site, flag, url, state.spiderJar);
+          final r = await SpiderEngine.play(
+              site, flag, url, site.effectiveJar(state.spiderJar));
           if (myToken != _playToken) return;
           if (r == null || r.url.isEmpty) throw Exception('站源未返回播放地址');
           if (r.parse == 1) {
@@ -2590,7 +2601,8 @@ class AppController extends StateNotifier<AppState> {
         final t0 = DateTime.now();
         try {
           final candidates = site.isDexSpider
-              ? await SpiderEngine.search(site, name, 1, state.spiderJar)
+              ? await SpiderEngine.search(
+                      site, name, 1, site.effectiveJar(state.spiderJar))
                   .timeout(const Duration(seconds: 45))
               : await CmsEngine.search(site, name, 1)
                   .timeout(const Duration(seconds: 9));
@@ -2606,7 +2618,8 @@ class AppController extends StateNotifier<AppState> {
           if (match == null) continue;
 
           final d = site.isDexSpider
-              ? await SpiderEngine.getDetail(site, match.vodId, state.spiderJar)
+              ? await SpiderEngine.getDetail(
+                      site, match.vodId, site.effectiveJar(state.spiderJar))
                   .timeout(const Duration(seconds: 45))
               : await CmsEngine.getDetail(site, match.vodId)
                   .timeout(const Duration(seconds: 9));
@@ -2961,6 +2974,7 @@ class AppController extends StateNotifier<AppState> {
   Future<void> restartJvm() async {
     showToast('正在重启 JVM 站源服务…', 2500);
     try {
+      SpiderJarResolver.clearMemoryCache();
       JvmBridge.stop();
       await Future.delayed(const Duration(milliseconds: 500));
       await JvmBridge.ensureStarted();
@@ -2975,6 +2989,7 @@ class AppController extends StateNotifier<AppState> {
       CacheCleaner.getCacheInfo();
 
   double cleanAppCacheNow() {
+    SpiderJarResolver.clearMemoryCache();
     final r = CacheCleaner.cleanCache();
     showToast('🧹 已清理 ${r.freedMB} MB 缓存空间');
     return r.freedMB;
