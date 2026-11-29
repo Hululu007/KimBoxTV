@@ -218,7 +218,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                           color: KimTheme.cardBg,
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
-                            color: KimTheme.cyan.withValues(alpha: 0.45),
+                            color: KimTheme.cyan.withValues(alpha: 0.5),
                           ),
                         ),
                         child: Row(
@@ -528,9 +528,12 @@ class _SourcePillState extends State<_SourcePill> {
   @override
   Widget build(BuildContext context) {
     final bg = widget.selected
-        ? const Color(0xFFD8E0EA)
-        : (_hovered ? KimTheme.secondaryBtnHover : KimTheme.cardBg);
-    final fg = widget.selected ? const Color(0xFF151920) : KimTheme.text;
+        ? (_hovered ? KimTheme.cyanLight : KimTheme.cyan)
+        : KimTheme.cardBg;
+    final borderColor = (widget.selected || _hovered)
+        ? KimTheme.cyan
+        : KimTheme.border;
+    final fg = widget.selected ? KimTheme.cyanTextDark : KimTheme.text;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -542,9 +545,7 @@ class _SourcePillState extends State<_SourcePill> {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: widget.selected ? Colors.transparent : KimTheme.border,
-            ),
+            border: Border.all(color: borderColor),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -600,12 +601,16 @@ class _EpisodeTileState extends State<_EpisodeTile> {
   Widget build(BuildContext context) {
     final Color bg;
     final Color border;
+    final double borderWidth;
     if (widget.highlighted) {
-      bg = _hovered ? const Color(0xFF424E5C) : KimTheme.secondaryBtnHover;
-      border = KimTheme.cyan.withValues(alpha: _hovered ? 0.9 : 0.7);
+      bg = KimTheme.cyan.withValues(alpha: _hovered ? 0.30 : 0.20);
+      border = KimTheme.cyan;
+      borderWidth = 1.5;
     } else {
-      bg = _hovered ? KimTheme.secondaryBtn : KimTheme.cardBg;
-      border = _hovered ? KimTheme.borderHover : KimTheme.border;
+      // 鼠标预选前/悬停保持原卡片底色不变，仅高亮 KimTheme.cyan 边框
+      bg = KimTheme.cardBg;
+      border = _hovered ? KimTheme.cyan : KimTheme.border;
+      borderWidth = _hovered ? 1.5 : 1;
     }
 
     return Tooltip(
@@ -624,7 +629,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
               borderRadius: BorderRadius.circular(6),
               border: Border.all(
                 color: border,
-                width: widget.highlighted ? 1.5 : 1,
+                width: borderWidth,
               ),
             ),
             child: Row(
