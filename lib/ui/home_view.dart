@@ -1099,7 +1099,7 @@ class _VideoCardState extends State<_VideoCard> {
             color: KimTheme.cardBg,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
-              color: _hovered ? KimTheme.borderHover : KimTheme.border,
+              color: _hovered ? Colors.white : KimTheme.border,
             ),
             boxShadow: _hovered
                 ? [
@@ -1108,9 +1108,19 @@ class _VideoCardState extends State<_VideoCard> {
                       blurRadius: 24,
                       offset: const Offset(0, 8),
                     ),
+                    BoxShadow(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      blurRadius: 10,
+                    ),
                   ]
                 : null,
           ),
+          foregroundDecoration: _hovered
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.white, width: 2),
+                )
+              : null,
           clipBehavior: Clip.antiAlias,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
