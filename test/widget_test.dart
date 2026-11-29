@@ -20,6 +20,7 @@ import 'package:kimbox_tv/core/spider_jar_resolver.dart';
 import 'package:kimbox_tv/ui/home_view.dart';
 import 'package:kimbox_tv/ui/player_view.dart';
 import 'package:kimbox_tv/ui/widgets/poster_image_provider.dart';
+import 'package:kimbox_tv/ui/widgets/vod_detail_dialog.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -904,7 +905,192 @@ void main() {
       );
       expect(cleanHtmlText(null), '');
     });
+
+    test(
+        'AppController clickPlayMode persists and history episode matching picks recorded source & episode',
+        () async {
+      final tmp = await Directory.systemTemp.createTemp('kimbox_play_mode_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final settingsPath = p.join(tmp.path, 'settings.json');
+      final store = LocalSettingsStore()..load(customFilePath: settingsPath);
+      expect(store.getString('tvbox_click_play_mode'), isNull);
+      await store.setString('tvbox_click_play_mode', 'direct');
+      final reloaded = LocalSettingsStore()..load(customFilePath: settingsPath);
+      expect(reloaded.getString('tvbox_click_play_mode'), 'direct');
+
+      final detail = VideoDetail(
+        vodId: '100',
+        vodName: '宝珠',
+        vodPic: '',
+        vodRemarks: '更新至第21集',
+        typeName: '国产剧',
+        content: '测试剧情简介',
+        director: '导演甲',
+        actor: '演员乙',
+        year: '2026',
+        area: '中国大陆',
+        siteKey: 's1',
+        playSources: const [
+          PlaySource(
+            sourceName: 'liangzi',
+            episodes: [Episode(title: '第01集', url: 'https://a/1.m3u8')],
+          ),
+          PlaySource(
+            sourceName: 'lzm3u8',
+            episodes: [
+              Episode(title: '第01集', url: 'https://b/1.m3u8'),
+              Episode(title: '第02集', url: 'https://b/2.m3u8'),
+              Episode(title: '第03集', url: 'https://b/3.m3u8'),
+            ],
+          ),
+        ],
+        history: const HistoryItem(
+          siteKey: 's1',
+          vodId: '100',
+          vodName: '宝珠',
+          vodPic: '',
+          source: 'lzm3u8',
+          epName: '第03集',
+          epIndex: 2,
+          epUrl: 'https://b/3.m3u8',
+          position: 125,
+          duration: 2400,
+          updatedAt: 1,
+        ),
+      );
+
+      final srcIdx = AppController.resolveInitialSourceIndex(detail);
+      expect(srcIdx, 1);
+      final match = AppController.resolveHistoryEpisodeMatch(detail, srcIdx);
+      expect(match?.epIdx, 2);
+      expect(match?.resumeAt, 125.0);
+      expect(AppController.resolveHistoryEpisodeMatch(detail, 0), isNull);
+    });
+
+    testWidgets(
+        'VodDetailDialog highlights history episode 3 and triggers resume playback on tap',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final detail = VideoDetail(
+        vodId: '100',
+        vodName: '宝珠',
+        vodPic: '',
+        vodRemarks: '更新至第21集',
+        typeName: '国产剧',
+        content: '一段清晰完整的剧情简介',
+        director: '郭锋',
+        actor: '主演甲',
+        year: '2026',
+        area: '中国大陆',
+        siteKey: 's1',
+        playSources: const [
+          PlaySource(
+            sourceName: 'liangzi',
+            episodes: [Episode(title: '第01集', url: 'https://a/1.m3u8')],
+          ),
+          PlaySource(
+            sourceName: 'lzm3u8',
+            episodes: [
+              Episode(title: '第01集', url: 'https://b/1.m3u8'),
+              Episode(title: '第02集', url: 'https://b/2.m3u8'),
+              Episode(title: '第03集', url: 'https://b/3.m3u8'),
+            ],
+          ),
+        ],
+        history: const HistoryItem(
+          siteKey: 's1',
+          vodId: '100',
+          vodName: '宝珠',
+          vodPic: '',
+          source: 'lzm3u8',
+          epName: '第03集',
+          epIndex: 2,
+          epUrl: 'https://b/3.m3u8',
+          position: 125,
+          duration: 2400,
+          updatedAt: 1,
+        ),
+      );
+
+      final recordedPlays =
+          <({String vodId, int sourceIdx, int epIdx, double resumeAt})>[];
+      final container = ProviderContainer(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _DetailPlaySpyController(recordedPlays),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(appControllerProvider).clickPlayMode, 'info');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => showVodDetailModal(
+                    ctx,
+                    item: VideoItem(vodId: '100', vodName: '宝珠'),
+                    preloadedDetail: detail,
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('选集播放'), findsOneWidget);
+      expect(find.text('共 3 集'), findsOneWidget);
+      expect(find.text('一段清晰完整的剧情简介'), findsOneWidget);
+      expect(find.text('上次播放：第03集 · lzm3u8 · 2:05'), findsOneWidget);
+      // Only history episode 第03集 renders the play arrow highlight icon.
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+
+      await tester.tap(find.text('第03集'));
+      await tester.pumpAndSettle();
+
+      expect(recordedPlays.length, 1);
+      expect(recordedPlays.single.vodId, '100');
+      expect(recordedPlays.single.sourceIdx, 1);
+      expect(recordedPlays.single.epIdx, 2);
+      expect(recordedPlays.single.resumeAt, 125.0);
+    });
   });
+}
+
+class _DetailPlaySpyController extends AppController {
+  final List<({String vodId, int sourceIdx, int epIdx, double resumeAt})> plays;
+  _DetailPlaySpyController(this.plays);
+
+  @override
+  Future<void> playFromPreloadedDetail(
+    VideoDetail detail, {
+    required int sourceIdx,
+    required int epIdx,
+    double resumeAt = 0.0,
+  }) async {
+    plays.add((
+      vodId: detail.vodId,
+      sourceIdx: sourceIdx,
+      epIdx: epIdx,
+      resumeAt: resumeAt,
+    ));
+  }
 }
 
 class _SearchSpyController extends AppController {

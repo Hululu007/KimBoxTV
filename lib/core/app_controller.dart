@@ -54,6 +54,7 @@ class AppState {
   final int totalCount;
 
   final String searchScope; // 'all' | 'site'
+  final String clickPlayMode; // 'info' | 'direct'
   final bool refreshingHome;
   final String? toastText;
   final int toastSeq;
@@ -100,7 +101,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.32',
+    this.version = '3.18.33',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -125,6 +126,7 @@ class AppState {
     this.pagecount = 1,
     this.totalCount = 0,
     this.searchScope = 'all',
+    this.clickPlayMode = 'info',
     this.refreshingHome = false,
     this.toastText,
     this.toastSeq = 0,
@@ -170,7 +172,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.32',
+      current: '3.18.33',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -215,6 +217,7 @@ class AppState {
     int? pagecount,
     int? totalCount,
     String? searchScope,
+    String? clickPlayMode,
     bool? refreshingHome,
     String? toastText,
     bool clearToast = false,
@@ -289,6 +292,7 @@ class AppState {
       pagecount: pagecount ?? this.pagecount,
       totalCount: totalCount ?? this.totalCount,
       searchScope: searchScope ?? this.searchScope,
+      clickPlayMode: clickPlayMode ?? this.clickPlayMode,
       refreshingHome: refreshingHome ?? this.refreshingHome,
       toastText: clearToast ? null : (toastText ?? this.toastText),
       toastSeq: toastSeq ?? this.toastSeq,
@@ -411,6 +415,11 @@ class AppController extends StateNotifier<AppState> {
 
     _prefs.load();
     final scope = _prefs.getString('tvbox_scope') ?? 'all';
+    final rawClickPlayMode = _prefs.getString('tvbox_click_play_mode') ?? 'info';
+    final clickPlayMode =
+        (rawClickPlayMode == 'direct' || rawClickPlayMode == 'info')
+            ? rawClickPlayMode
+            : 'info';
     final playerPref = _prefs.getString('tvbox_player') ?? '';
     final autoNext = _prefs.getString('tvbox_autonext') != '0';
     final adFilter = _prefs.getString('tvbox_adfilter') != '0';
@@ -448,6 +457,7 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(
       version: version,
       searchScope: scope,
+      clickPlayMode: clickPlayMode,
       externalPlayers: players,
       selectedExternalPlayerId: selectedPlayer,
       autoNextEnabled: autoNext,
@@ -1655,6 +1665,199 @@ class AppController extends StateNotifier<AppState> {
     return (source: source, episode: source.episodes[epIdx]);
   }
 
+  void setClickPlayMode(String mode) {
+    final normalized = mode == 'direct' ? 'direct' : 'info';
+    _prefs.setString('tvbox_click_play_mode', normalized);
+    state = state.copyWith(clickPlayMode: normalized);
+  }
+
+  /// Resolves default play source index: history source > first `.m3u8` source > 0.
+  static int resolveInitialSourceIndex(VideoDetail detail) {
+    if (detail.playSources.isEmpty) return 0;
+    final hist = detail.history;
+    if (hist != null && hist.source.isNotEmpty) {
+      final idx = detail.playSources.indexWhere((s) => s.sourceName == hist.source);
+      if (idx >= 0) return idx;
+    }
+    final m3u8Idx = detail.playSources.indexWhere((s) =>
+        s.episodes.isNotEmpty &&
+        RegExp(r'\.m3u8', caseSensitive: false).hasMatch(s.episodes.first.url));
+    return m3u8Idx >= 0 ? m3u8Idx : 0;
+  }
+
+  /// Resolves which episode in [detail.playSources[sourceIdx]] matches [detail.history].
+  static ({int epIdx, double resumeAt})? resolveHistoryEpisodeMatch(
+    VideoDetail detail,
+    int sourceIdx,
+  ) {
+    final hist = detail.history;
+    if (hist == null ||
+        sourceIdx < 0 ||
+        sourceIdx >= detail.playSources.length) {
+      return null;
+    }
+    final source = detail.playSources[sourceIdx];
+    if (source.episodes.isEmpty) return null;
+    if (hist.source.isNotEmpty && hist.source != source.sourceName) {
+      return null;
+    }
+    var epIdx = hist.epIndex.clamp(0, source.episodes.length - 1);
+    if (hist.epName.isNotEmpty && source.episodes[epIdx].title != hist.epName) {
+      final byName =
+          source.episodes.indexWhere((e) => e.title.trim() == hist.epName.trim());
+      if (byName >= 0) epIdx = byName;
+    }
+    final resumeAt = hist.position > 0 ? hist.position : 0.0;
+    return (epIdx: epIdx, resumeAt: resumeAt);
+  }
+
+  Future<({VideoDetail? detail, String? error})> _loadDetailRaw(
+    String id, {
+    String? siteKey,
+    String vodName = '',
+  }) async {
+    final key =
+        (siteKey != null && siteKey.isNotEmpty) ? siteKey : state.activeSiteKey;
+    final target = state.sites.where((s) => s.key == key).firstOrNull;
+    if (target == null) {
+      return (detail: null, error: '该影片所属站点不存在: $key');
+    }
+
+    VideoDetail? detail;
+    if (target.isDexSpider) {
+      final effectiveJar = target.effectiveJar(state.spiderJar);
+      try {
+        detail = await SpiderEngine.getDetail(target, id, effectiveJar);
+      } catch (_) {
+        detail = null;
+      }
+      if (detail == null && vodName.trim().isNotEmpty) {
+        try {
+          detail = await SpiderEngine.resolveByTitle(
+              target, vodName.trim(), effectiveJar);
+        } catch (_) {}
+      }
+    } else {
+      detail = await CmsEngine.getDetail(target, id);
+    }
+
+    if (detail == null) {
+      return (
+        detail: null,
+        error: target.isDexSpider
+            ? '该虫包站的搜索结果无法取详情（站源索引不互通），请切回首页从它的分类列表进入'
+            : '获取详情失败: 该片可能已下架',
+      );
+    }
+
+    final hist = TvboxDb.getHistory(key, id);
+    final faved = TvboxDb.hasFavorite(key, id);
+    return (
+      detail: VideoDetail(
+        vodId: detail.vodId,
+        vodName: detail.vodName,
+        vodPic: detail.vodPic,
+        vodRemarks: detail.vodRemarks,
+        typeName: detail.typeName,
+        content: detail.content,
+        director: detail.director,
+        actor: detail.actor,
+        year: detail.year,
+        area: detail.area,
+        playSources: detail.playSources,
+        spider: detail.spider,
+        siteKey: key,
+        history: hist,
+        favorited: faved,
+      ),
+      error: null,
+    );
+  }
+
+  Future<({VideoDetail? detail, String? error})> fetchDetailForPreview(
+    String id, {
+    String? siteKey,
+    String vodName = '',
+  }) async {
+    try {
+      return await _loadDetailRaw(id, siteKey: siteKey, vodName: vodName);
+    } catch (e) {
+      return (detail: null, error: '加载影片详情出错: $e');
+    }
+  }
+
+  Future<void> playFromPreloadedDetail(
+    VideoDetail detail, {
+    required int sourceIdx,
+    required int epIdx,
+    double resumeAt = 0.0,
+  }) async {
+    ++_detailSeq;
+    _playToken++;
+    _stopMpvPolling();
+    unawaited(mpvService.stop());
+
+    _pendingEpIdx = epIdx;
+    _pendingPos = resumeAt > 0 ? resumeAt : null;
+    mpvService.ensureInitialized();
+
+    final safeSourceIdx = detail.playSources.isEmpty
+        ? 0
+        : sourceIdx.clamp(0, detail.playSources.length - 1);
+    final mark = TvboxDb.getShowMark(detail.vodName) ?? const ShowMark();
+    if (detail.siteKey.isNotEmpty && detail.siteKey != state.activeSiteKey) {
+      state = state.copyWith(activeSiteKey: detail.siteKey);
+    }
+
+    state = state.copyWith(
+      playerOpen: true,
+      currentDetail: detail,
+      currentSourceIdx: safeSourceIdx,
+      panelCollapsed: true,
+      showMark: mark,
+      sameSources: const [],
+      sameSourcesLoading: false,
+      clearSameSourcesError: true,
+      clearAdDebug: true,
+      clearLastProbe: true,
+    );
+
+    _selectSourceAndPlay(
+      safeSourceIdx,
+      isManualSwitch: false,
+      targetPos: resumeAt > 0 ? resumeAt : null,
+    );
+    unawaited(loadAllSources(detail.vodName, detail.siteKey));
+  }
+
+  bool toggleDetailFavorite(VideoDetail detail) {
+    final faved = TvboxDb.toggleFavorite(
+      siteKey: detail.siteKey,
+      vodId: detail.vodId,
+      vodName: detail.vodName,
+      vodPic: detail.vodPic,
+      remarks: detail.vodRemarks,
+    );
+    detail.favorited = faved;
+    final updated = state.videos.map((v) {
+      if (v.vodId == detail.vodId &&
+          (v.siteKey ?? state.activeSiteKey) == detail.siteKey) {
+        return v.copyWith(faved: faved);
+      }
+      return v;
+    }).toList();
+    state = state.copyWith(
+      videos: updated,
+      currentDetail: (state.currentDetail != null &&
+              state.currentDetail!.vodId == detail.vodId &&
+              state.currentDetail!.siteKey == detail.siteKey)
+          ? (state.currentDetail!..favorited = faved)
+          : state.currentDetail,
+    );
+    showToast(faved ? '已加入收藏' : '已取消收藏', 1400);
+    return faved;
+  }
+
   Future<void> openDetail(
     String id, {
     String? siteKey,
@@ -1684,86 +1887,24 @@ class AppController extends StateNotifier<AppState> {
     showToast('正在获取影片详情...', 6000);
 
     try {
-      final key = (siteKey != null && siteKey.isNotEmpty)
-          ? siteKey
-          : state.activeSiteKey;
-      final target = state.sites.where((s) => s.key == key).firstOrNull;
-      if (target == null) {
-        showToast('该影片所属站点不存在: $key', 4000);
-        return;
-      }
-
-      VideoDetail? detail;
-      if (target.isDexSpider) {
-        final effectiveJar = target.effectiveJar(state.spiderJar);
-        try {
-          detail = await SpiderEngine.getDetail(target, id, effectiveJar);
-        } catch (_) {
-          detail = null;
-        }
-        if (myDetailSeq != _detailSeq || !state.playerOpen) return;
-        if (detail == null && vodName.trim().isNotEmpty) {
-          try {
-            detail = await SpiderEngine.resolveByTitle(
-                target, vodName.trim(), effectiveJar);
-          } catch (_) {}
-        }
-      } else {
-        detail = await CmsEngine.getDetail(target, id);
-      }
+      final loaded =
+          await _loadDetailRaw(id, siteKey: siteKey, vodName: vodName);
       if (myDetailSeq != _detailSeq || !state.playerOpen) return;
 
-      if (detail == null) {
+      final fullDetail = loaded.detail;
+      if (fullDetail == null) {
         _pendingEpIdx = null;
         _pendingPos = null;
-        showToast(
-          target.isDexSpider
-              ? '该虫包站的搜索结果无法取详情（站源索引不互通），请切回首页从它的分类列表进入'
-              : '获取详情失败: 该片可能已下架',
-          5000,
-        );
+        showToast(loaded.error ?? '获取详情失败', 5000);
         return;
       }
 
-      final hist = TvboxDb.getHistory(key, id);
-      final faved = TvboxDb.hasFavorite(key, id);
-      final fullDetail = VideoDetail(
-        vodId: detail.vodId,
-        vodName: detail.vodName,
-        vodPic: detail.vodPic,
-        vodRemarks: detail.vodRemarks,
-        typeName: detail.typeName,
-        content: detail.content,
-        director: detail.director,
-        actor: detail.actor,
-        year: detail.year,
-        area: detail.area,
-        playSources: detail.playSources,
-        spider: detail.spider,
-        siteKey: key,
-        history: hist,
-        favorited: faved,
-      );
-
       final mark = TvboxDb.getShowMark(fullDetail.vodName) ?? const ShowMark();
-      if (key != state.activeSiteKey) {
-        state = state.copyWith(activeSiteKey: key);
+      if (fullDetail.siteKey != state.activeSiteKey) {
+        state = state.copyWith(activeSiteKey: fullDetail.siteKey);
       }
 
-      var sourceIdx = 0;
-      if (fullDetail.playSources.isNotEmpty) {
-        if (hist != null && hist.source.isNotEmpty) {
-          final idx = fullDetail.playSources
-              .indexWhere((s) => s.sourceName == hist.source);
-          if (idx >= 0) sourceIdx = idx;
-        } else {
-          final idx = fullDetail.playSources.indexWhere((s) =>
-              s.episodes.isNotEmpty &&
-              RegExp(r'\.m3u8', caseSensitive: false)
-                  .hasMatch(s.episodes.first.url));
-          if (idx >= 0) sourceIdx = idx;
-        }
-      }
+      final sourceIdx = resolveInitialSourceIndex(fullDetail);
 
       state = state.copyWith(
         currentDetail: fullDetail,
@@ -1772,7 +1913,7 @@ class AppController extends StateNotifier<AppState> {
       );
 
       _selectSourceAndPlay(sourceIdx, isManualSwitch: false, targetPos: null);
-      unawaited(loadAllSources(fullDetail.vodName, key));
+      unawaited(loadAllSources(fullDetail.vodName, fullDetail.siteKey));
     } catch (e) {
       if (myDetailSeq != _detailSeq) return;
       _pendingEpIdx = null;
@@ -1815,11 +1956,12 @@ class AppController extends StateNotifier<AppState> {
     } else if (isManualSwitch) {
       startIdx = state.currentEpIdx.clamp(0, source.episodes.length - 1);
       if (targetPos != null && targetPos > 0) resumeAt = targetPos;
-    } else if (detail.history != null &&
-        (detail.history!.source.isEmpty ||
-            detail.history!.source == source.sourceName)) {
-      startIdx = detail.history!.epIndex.clamp(0, source.episodes.length - 1);
-      resumeAt = detail.history!.position;
+    } else {
+      final histMatch = resolveHistoryEpisodeMatch(detail, sourceIdx);
+      if (histMatch != null) {
+        startIdx = histMatch.epIdx;
+        resumeAt = histMatch.resumeAt;
+      }
     }
 
     state = state.copyWith(
@@ -2466,16 +2608,7 @@ class AppController extends StateNotifier<AppState> {
   void toggleCurrentFavorite() {
     final detail = state.currentDetail;
     if (detail == null) return;
-    final faved = TvboxDb.toggleFavorite(
-      siteKey: detail.siteKey,
-      vodId: detail.vodId,
-      vodName: detail.vodName,
-      vodPic: detail.vodPic,
-      remarks: detail.vodRemarks,
-    );
-    detail.favorited = faved;
-    state = state.copyWith(currentDetail: detail);
-    showToast(faved ? '已加入收藏' : '已取消收藏', 1400);
+    toggleDetailFavorite(detail);
   }
 
   /* ==================== 片头 / 片尾标记 ==================== */

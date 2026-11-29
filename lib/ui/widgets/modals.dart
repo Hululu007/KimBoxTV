@@ -792,6 +792,48 @@ class _ConfigManagerDialogState extends ConsumerState<_ConfigManagerDialog> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              // 播放设置
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    '播放设置：',
+                    style: TextStyle(fontSize: 12, color: KimTheme.textMuted),
+                  ),
+                  KimButton(
+                    label: '信息',
+                    variant: st.clickPlayMode == 'info'
+                        ? KimButtonVariant.cyan
+                        : KimButtonVariant.ghost,
+                    fontSize: 12,
+                    tooltip: '点击影片先弹出简介与选集弹窗（默认）',
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    onPressed: () => ctrl.setClickPlayMode('info'),
+                  ),
+                  KimButton(
+                    label: '直接播放',
+                    variant: st.clickPlayMode == 'direct'
+                        ? KimButtonVariant.cyan
+                        : KimButtonVariant.ghost,
+                    fontSize: 12,
+                    tooltip: '点击影片跳过详情弹窗直接进入播放',
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    onPressed: () => ctrl.setClickPlayMode('direct'),
+                  ),
+                  Text(
+                    st.clickPlayMode == 'info'
+                        ? '点击影片先看简介选集（历史列表始终直接续播）'
+                        : '点击影片直接进入播放',
+                    style: const TextStyle(
+                        fontSize: 12, color: KimTheme.textMuted),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               Container(
                 width: double.infinity,

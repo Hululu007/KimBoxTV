@@ -10,6 +10,7 @@ import '../core/search_suggest_service.dart';
 import 'theme.dart';
 import 'widgets/common_widgets.dart';
 import 'widgets/modals.dart';
+import 'widgets/vod_detail_dialog.dart';
 
 class HomeView extends ConsumerStatefulWidget {
   const HomeView({super.key});
@@ -369,11 +370,20 @@ class _HomeViewState extends ConsumerState<HomeView>
                                       child: _VideoCard(
                                         item: v,
                                         showDelete: isStatic,
-                                        onTap: () => ctrl.openDetail(
-                                          v.vodId,
-                                          siteKey: v.siteKey ?? st.activeSiteKey,
-                                          vodName: v.vodName,
-                                        ),
+                                        onTap: () {
+                                          if (st.listMode != ListMode.history &&
+                                              st.clickPlayMode == 'info') {
+                                            showVodDetailModal(context,
+                                                item: v);
+                                          } else {
+                                            ctrl.openDetail(
+                                              v.vodId,
+                                              siteKey:
+                                                  v.siteKey ?? st.activeSiteKey,
+                                              vodName: v.vodName,
+                                            );
+                                          }
+                                        },
                                         onToggleFav: () => ctrl.toggleCardFavorite(v),
                                         onDelete: isStatic
                                             ? () async {
