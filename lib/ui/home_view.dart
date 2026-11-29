@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
+import '../core/search_suggest_service.dart';
 import 'theme.dart';
 import 'widgets/common_widgets.dart';
 import 'widgets/modals.dart';
@@ -18,9 +21,17 @@ class HomeView extends ConsumerStatefulWidget {
 class _HomeViewState extends ConsumerState<HomeView>
     with SingleTickerProviderStateMixin {
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  final LayerLink _searchLayerLink = LayerLink();
   final ScrollController _scrollCtrl = ScrollController();
   late final AnimationController _spinCtrl;
   bool _showBackTop = false;
+  OverlayEntry? _suggestOverlay;
+  Timer? _suggestDebounce;
+  List<SearchSuggestion> _suggestions = const [];
+  int _highlightIdx = -1;
+  int _suggestSeq = 0;
+  bool _suggestLoading = false;
 
   @override
   void initState() {
@@ -29,6 +40,7 @@ class _HomeViewState extends ConsumerState<HomeView>
       vsync: this,
       duration: const Duration(milliseconds: 600),
     );
+    _searchFocus.addListener(_onSearchFocusChanged);
     ref.listenManual<bool>(
       appControllerProvider.select((s) => s.refreshingHome),
       (_, refreshing) {
@@ -47,10 +59,213 @@ class _HomeViewState extends ConsumerState<HomeView>
 
   @override
   void dispose() {
+    _suggestDebounce?.cancel();
+    _hideSuggestions();
+    _searchFocus.removeListener(_onSearchFocusChanged);
+    _searchFocus.dispose();
     _searchCtrl.dispose();
     _scrollCtrl.dispose();
     _spinCtrl.dispose();
     super.dispose();
+  }
+
+  void _onSearchFocusChanged() {
+    if (!mounted) return;
+    if (_searchFocus.hasFocus &&
+        _searchCtrl.text.trim().isNotEmpty &&
+        _suggestions.isNotEmpty) {
+      _showOrUpdateSuggestOverlay();
+    } else if (!_searchFocus.hasFocus) {
+      _hideSuggestions();
+    }
+  }
+
+  void _hideSuggestions() {
+    _highlightIdx = -1;
+    _suggestOverlay?.remove();
+    _suggestOverlay = null;
+  }
+
+  void _onSearchChanged(String raw) {
+    final q = raw.trim();
+    _suggestDebounce?.cancel();
+    _suggestSeq++;
+    if (q.isEmpty) {
+      _suggestions = const [];
+      if (_suggestLoading && mounted) {
+        setState(() => _suggestLoading = false);
+      }
+      _hideSuggestions();
+      return;
+    }
+
+    final mySeq = _suggestSeq;
+    _suggestDebounce = Timer(const Duration(milliseconds: 220), () async {
+      if (!mounted || mySeq != _suggestSeq) return;
+      setState(() => _suggestLoading = true);
+      final list = await SearchSuggestService.suggest(q, limit: 10);
+      if (!mounted || mySeq != _suggestSeq) return;
+      setState(() => _suggestLoading = false);
+      if (_searchCtrl.text.trim() != q || !_searchFocus.hasFocus) return;
+      _suggestions = list;
+      _highlightIdx = -1;
+      if (list.isEmpty) {
+        _hideSuggestions();
+      } else {
+        _showOrUpdateSuggestOverlay();
+      }
+    });
+  }
+
+  void _pickSuggestion(SearchSuggestion item, AppController ctrl) {
+    _suggestDebounce?.cancel();
+    _suggestSeq++;
+    _searchCtrl.text = item.title;
+    _searchCtrl.selection = TextSelection.collapsed(offset: item.title.length);
+    _suggestions = const [];
+    if (_suggestLoading && mounted) {
+      setState(() => _suggestLoading = false);
+    }
+    _hideSuggestions();
+    _searchFocus.unfocus();
+    ctrl.doSearch(item.title);
+  }
+
+  void _submitSearch(String raw, AppController ctrl) {
+    _suggestDebounce?.cancel();
+    _suggestSeq++;
+    if (_suggestLoading && mounted) {
+      setState(() => _suggestLoading = false);
+    }
+    _hideSuggestions();
+    ctrl.doSearch(raw);
+  }
+
+  KeyEventResult _handleSearchKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (_suggestOverlay == null || _suggestions.isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _highlightIdx = (_highlightIdx + 1) % _suggestions.length;
+      _suggestOverlay?.markNeedsBuild();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _highlightIdx = _highlightIdx <= 0
+          ? _suggestions.length - 1
+          : _highlightIdx - 1;
+      _suggestOverlay?.markNeedsBuild();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      _hideSuggestions();
+      return KeyEventResult.handled;
+    }
+    if ((key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        _highlightIdx >= 0 &&
+        _highlightIdx < _suggestions.length) {
+      _pickSuggestion(
+        _suggestions[_highlightIdx],
+        ref.read(appControllerProvider.notifier),
+      );
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _showOrUpdateSuggestOverlay() {
+    if (_suggestOverlay != null) {
+      _suggestOverlay!.markNeedsBuild();
+      return;
+    }
+    final overlay = Overlay.of(context, rootOverlay: true);
+    _suggestOverlay = OverlayEntry(
+      builder: (ctx) {
+        if (_suggestions.isEmpty) return const SizedBox.shrink();
+        final ctrl = ref.read(appControllerProvider.notifier);
+        return Positioned(
+          width: 280,
+          child: CompositedTransformFollower(
+            link: _searchLayerLink,
+            showWhenUnlinked: false,
+            offset: const Offset(0, 40),
+            child: TapRegion(
+              groupId: 'search_suggest',
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  constraints: const BoxConstraints(maxHeight: 340),
+                  decoration: BoxDecoration(
+                    color: KimTheme.cardBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: KimTheme.border),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 7, 10, 5),
+                        child: Row(
+                          children: const [
+                            Icon(Icons.auto_awesome,
+                                size: 13, color: KimTheme.cyan),
+                            SizedBox(width: 5),
+                            Text(
+                              '联想片名（支持首拼 / 拼音 / 关键字）',
+                              style: TextStyle(
+                                color: KimTheme.textMuted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1, color: KimTheme.border),
+                      Flexible(
+                        child: ListView.builder(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          shrinkWrap: true,
+                          itemCount: _suggestions.length,
+                          itemBuilder: (_, idx) {
+                            final item = _suggestions[idx];
+                            final highlighted = idx == _highlightIdx;
+                            return _SuggestRow(
+                              item: item,
+                              highlighted: highlighted,
+                              onHover: (hovering) {
+                                if (hovering && _highlightIdx != idx) {
+                                  _highlightIdx = idx;
+                                  _suggestOverlay?.markNeedsBuild();
+                                }
+                              },
+                              onTap: () => _pickSuggestion(item, ctrl),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    overlay.insert(_suggestOverlay!);
   }
 
   void _onScroll() {
@@ -454,37 +669,96 @@ class _HomeViewState extends ConsumerState<HomeView>
                           if (v != null) ctrl.saveSearchScope(v);
                         },
                       ),
-                      SizedBox(
-                        width: 210,
-                        height: 36,
-                        child: TextField(
-                          controller: _searchCtrl,
-                          onSubmitted: (v) => ctrl.doSearch(v),
-                          style: const TextStyle(
-                              fontSize: 14, color: KimTheme.text),
-                          decoration: InputDecoration(
-                            hintText: '搜索影片...',
-                            hintStyle: const TextStyle(
-                                color: KimTheme.textMuted, fontSize: 14),
-                            filled: true,
-                            fillColor: KimTheme.cardBg,
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(6),
-                              borderSide:
-                                  const BorderSide(color: KimTheme.border),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(6),
-                              borderSide:
-                                  const BorderSide(color: KimTheme.border),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(6),
-                              borderSide:
-                                  const BorderSide(color: KimTheme.accent),
+                      CompositedTransformTarget(
+                        link: _searchLayerLink,
+                        child: TapRegion(
+                          groupId: 'search_suggest',
+                          onTapOutside: (_) {
+                            _hideSuggestions();
+                            _searchFocus.unfocus();
+                          },
+                          child: Focus(
+                            skipTraversal: true,
+                            onKeyEvent: _handleSearchKeyEvent,
+                            child: SizedBox(
+                              width: 210,
+                              height: 36,
+                              child: ValueListenableBuilder<TextEditingValue>(
+                                valueListenable: _searchCtrl,
+                                builder: (_, val, _) {
+                                  Widget? suffix;
+                                  if (_suggestLoading) {
+                                    suffix = const Padding(
+                                      padding: EdgeInsets.all(10),
+                                      child: SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 1.8,
+                                          color: KimTheme.cyan,
+                                        ),
+                                      ),
+                                    );
+                                  } else if (val.text.isNotEmpty) {
+                                    suffix = IconButton(
+                                      tooltip: '清空',
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                          minWidth: 28, minHeight: 28),
+                                      icon: const Icon(Icons.close,
+                                          size: 15, color: KimTheme.textMuted),
+                                      onPressed: () {
+                                        _searchCtrl.clear();
+                                        _onSearchChanged('');
+                                        _searchFocus.requestFocus();
+                                      },
+                                    );
+                                  }
+                                  return TextField(
+                                    controller: _searchCtrl,
+                                    focusNode: _searchFocus,
+                                    groupId: 'search_suggest',
+                                    onTapOutside: (_) {},
+                                    onChanged: _onSearchChanged,
+                                    onSubmitted: (v) => _submitSearch(v, ctrl),
+                                    style: const TextStyle(
+                                        fontSize: 14, color: KimTheme.text),
+                                    decoration: InputDecoration(
+                                      hintText: '搜索影片 / 首拼...',
+                                      hintStyle: const TextStyle(
+                                          color: KimTheme.textMuted,
+                                          fontSize: 13),
+                                      filled: true,
+                                      fillColor: KimTheme.cardBg,
+                                      isDense: true,
+                                      contentPadding: const EdgeInsets.only(
+                                          left: 12,
+                                          right: 4,
+                                          top: 8,
+                                          bottom: 8),
+                                      suffixIcon: suffix,
+                                      suffixIconConstraints:
+                                          const BoxConstraints(
+                                              minWidth: 30, minHeight: 30),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(6),
+                                        borderSide: const BorderSide(
+                                            color: KimTheme.border),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(6),
+                                        borderSide: const BorderSide(
+                                            color: KimTheme.border),
+                                      ),
+                                      focusedBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(6),
+                                        borderSide: const BorderSide(
+                                            color: KimTheme.accent),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
                           ),
                         ),
@@ -492,7 +766,8 @@ class _HomeViewState extends ConsumerState<HomeView>
                       KimButton(
                         label: '搜索',
                         variant: KimButtonVariant.secondary,
-                        onPressed: () => ctrl.doSearch(_searchCtrl.text),
+                        onPressed: () =>
+                            _submitSearch(_searchCtrl.text, ctrl),
                       ),
                       KimButton(
                         variant: KimButtonVariant.secondary,
@@ -1064,6 +1339,80 @@ class _BackToTopButtonState extends State<_BackToTopButton> {
               '↑',
               style: TextStyle(color: Colors.white, fontSize: 20, height: 1),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SuggestRow extends StatelessWidget {
+  final SearchSuggestion item;
+  final bool highlighted;
+  final ValueChanged<bool> onHover;
+  final VoidCallback onTap;
+
+  const _SuggestRow({
+    required this.item,
+    required this.highlighted,
+    required this.onHover,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => onHover(true),
+      onExit: (_) => onHover(false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          color: highlighted
+              ? KimTheme.accent.withValues(alpha: 0.22)
+              : Colors.transparent,
+          child: Row(
+            children: [
+              Icon(
+                Icons.search,
+                size: 14,
+                color: highlighted ? KimTheme.cyan : KimTheme.textMuted,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: highlighted ? Colors.white : KimTheme.text,
+                    fontSize: 13,
+                    fontWeight:
+                        highlighted ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+              ),
+              if (item.subtitle != null && item.subtitle!.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: KimTheme.cyan.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    item.subtitle!,
+                    style: const TextStyle(
+                      color: KimTheme.cyan,
+                      fontSize: 10,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ),

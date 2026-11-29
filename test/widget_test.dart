@@ -14,8 +14,10 @@ import 'package:kimbox_tv/core/local_http_server.dart';
 import 'package:kimbox_tv/core/models.dart';
 import 'package:kimbox_tv/core/mpv_player_service.dart';
 import 'package:kimbox_tv/core/paths.dart';
+import 'package:kimbox_tv/core/search_suggest_service.dart';
 import 'package:kimbox_tv/core/settings_store.dart';
 import 'package:kimbox_tv/core/spider_jar_resolver.dart';
+import 'package:kimbox_tv/ui/home_view.dart';
 import 'package:kimbox_tv/ui/player_view.dart';
 import 'package:kimbox_tv/ui/widgets/poster_image_provider.dart';
 import 'package:path/path.dart' as p;
@@ -808,5 +810,97 @@ void main() {
       expect(ctrl.mpvService.onNativeMouseMove, isNull);
       expect(viewportCalls.any((m) => m['visible'] == false), isTrue);
     });
+
+    test(
+        'SearchSuggestService merges pinyin initials results, prioritizes clean titles, and deduplicates',
+        () {
+      final youku = <String, dynamic>{
+        'q': 'swkhrml',
+        'r': [
+          {'w': '十万狂花入梦来', 'k': 5},
+          {'w': '十万狂花入梦来花絮', 'k': 4},
+          {'w': '十万狂花入梦来深度解读', 'k': 4},
+        ],
+      };
+      final iqiyi = <String, dynamic>{
+        'code': 'A00000',
+        'data': [
+          {'name': '十万狂花入梦来深度解读', 'cname': '', 'year': 2010},
+          {'name': '十万狂花入梦来', 'cname': '电视剧', 'year': 2026},
+          {'name': '流浪地球', 'cname': '电影', 'year': 2019},
+        ],
+      };
+
+      final list = SearchSuggestService.parseAndMerge(youku, iqiyi, limit: 10);
+      expect(list.first.title, '十万狂花入梦来');
+      expect(list.first.subtitle, '电视剧 · 2026');
+      final titles = list.map((e) => e.title).toList();
+      // Exact duplicate merged across sources rather than repeated.
+      expect(titles.where((t) => t == '十万狂花入梦来').length, 1);
+      expect(titles.where((t) => t == '十万狂花入梦来深度解读').length, 1);
+      // Clean movie entry ranks above derivative clips/commentary noise.
+      expect(titles.indexOf('流浪地球'), lessThan(titles.indexOf('十万狂花入梦来花絮')));
+    });
+
+    testWidgets(
+        'HomeView clicking suggestion replaces pinyin initials with Chinese title and searches it',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SearchSuggestService.clearCache();
+      SearchSuggestService.seedCache('swkhrml', const [
+        SearchSuggestion(title: '十万狂花入梦来', subtitle: '电视剧 · 2026', score: 150),
+        SearchSuggestion(title: '十万狂花入梦来新剧', score: 70),
+      ]);
+      addTearDown(SearchSuggestService.clearCache);
+
+      final searchedKeywords = <String>[];
+      final container = ProviderContainer(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _SearchSpyController(searchedKeywords),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: HomeView()),
+        ),
+      );
+      await tester.pump();
+
+      final field = find.byType(TextField);
+      await tester.tap(field);
+      await tester.enterText(field, 'swkhrml');
+      await tester.pump(const Duration(milliseconds: 260));
+      await tester.pump();
+
+      final option = find.text('十万狂花入梦来');
+      expect(option, findsOneWidget);
+
+      await tester.tap(option);
+      await tester.pump();
+
+      final ctrl = tester.widget<TextField>(field).controller!;
+      expect(ctrl.text, '十万狂花入梦来');
+      expect(searchedKeywords, ['十万狂花入梦来']);
+    });
   });
+}
+
+class _SearchSpyController extends AppController {
+  final List<String> log;
+  _SearchSpyController(this.log);
+
+  @override
+  Future<void> doSearch(String rawKeyword) {
+    log.add(rawKeyword);
+    return super.doSearch(rawKeyword);
+  }
 }
