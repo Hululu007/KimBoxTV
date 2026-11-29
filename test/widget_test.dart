@@ -891,6 +891,19 @@ void main() {
       expect(ctrl.text, '十万狂花入梦来');
       expect(searchedKeywords, ['十万狂花入梦来']);
     });
+
+    test(
+        'cleanHtmlText strips tags, decodes named/numeric/double-encoded HTML entities, and collapses &nbsp; runs',
+        () {
+      const dirty =
+          '<p>&nbsp;&nbsp;&nbsp;&nbsp;第一段&amp;nbsp;内容&#65;&ldquo;测试&rdquo;</p><br/>'
+          '<p>&nbsp;&nbsp;第二段&hellip;&#x4E2D;&#x6587;&nbsp;</p>';
+      expect(
+        cleanHtmlText(dirty),
+        '第一段 内容A“测试”\n第二段…中文',
+      );
+      expect(cleanHtmlText(null), '');
+    });
   });
 }
 

@@ -310,9 +310,7 @@ class CmsEngine {
       }
     }
 
-    final content = (raw['vod_content'] ?? '')
-        .toString()
-        .replaceAll(RegExp(r'<[^>]+>'), '');
+    final content = cleanHtmlText(raw['vod_content']);
 
     return VideoDetail(
       vodId: item.vodId,

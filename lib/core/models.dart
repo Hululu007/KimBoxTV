@@ -595,3 +595,77 @@ class AdDebugSnapshot {
     required this.removed,
   });
 }
+
+const Map<String, String> _kHtmlNamedEntities = {
+  'nbsp': ' ',
+  'ensp': ' ',
+  'emsp': ' ',
+  'thinsp': ' ',
+  'amp': '&',
+  'lt': '<',
+  'gt': '>',
+  'quot': '"',
+  'apos': "'",
+  'ldquo': '“',
+  'rdquo': '”',
+  'lsquo': '‘',
+  'rsquo': '’',
+  'mdash': '—',
+  'ndash': '–',
+  'hellip': '…',
+  'middot': '·',
+  'bull': '•',
+  'copy': '©',
+  'reg': '®',
+};
+
+final RegExp _kBlockBreakTagRe =
+    RegExp(r'<\s*(?:br\s*/?|/\s*(?:p|div|li|tr|h[1-6]))\s*>', caseSensitive: false);
+final RegExp _kHtmlTagRe = RegExp(r'<[^>]+>');
+final RegExp _kHtmlEntityRe =
+    RegExp(r'&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z]+));');
+
+String _decodeHtmlEntitiesOnce(String s) {
+  return s.replaceAllMapped(_kHtmlEntityRe, (m) {
+    final dec = m.group(1);
+    if (dec != null) {
+      final code = int.tryParse(dec);
+      if (code != null && (code == 9 || code == 10 || code >= 32) && code <= 0x10FFFF) {
+        return code == 160 ? ' ' : String.fromCharCode(code);
+      }
+      return '';
+    }
+    final hex = m.group(2);
+    if (hex != null) {
+      final code = int.tryParse(hex, radix: 16);
+      if (code != null && (code == 9 || code == 10 || code >= 32) && code <= 0x10FFFF) {
+        return code == 160 ? ' ' : String.fromCharCode(code);
+      }
+      return '';
+    }
+    final name = m.group(3)?.toLowerCase();
+    return _kHtmlNamedEntities[name] ?? m.group(0)!;
+  });
+}
+
+/// Strips HTML tags, decodes named/numeric entities (e.g. `&nbsp;`),
+/// preserves paragraph breaks, and collapses excess horizontal whitespace.
+String cleanHtmlText(dynamic raw) {
+  if (raw == null) return '';
+  var text = raw
+      .toString()
+      .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF]'), '')
+      .replaceAll(_kBlockBreakTagRe, '\n')
+      .replaceAll(_kHtmlTagRe, '');
+  // Run two passes to clean double-encoded entities such as `&amp;nbsp;`.
+  text = _decodeHtmlEntitiesOnce(text);
+  if (text.contains('&')) {
+    text = _decodeHtmlEntitiesOnce(text);
+  }
+  final lines = text
+      .split('\n')
+      .map((line) => line.replaceAll(RegExp(r'[\u00A0\u3000\s]+'), ' ').trim())
+      .where((line) => line.isNotEmpty)
+      .toList(growable: false);
+  return lines.join('\n');
+}

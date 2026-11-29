@@ -216,9 +216,7 @@ class SpiderEngine {
       vodPic: item.vodPic,
       vodRemarks: item.vodRemarks,
       typeName: item.typeName,
-      content: (raw['vod_content'] ?? '')
-          .toString()
-          .replaceAll(RegExp(r'<[^>]+>'), ''),
+      content: cleanHtmlText(raw['vod_content']),
       director: (raw['vod_director'] ?? '').toString(),
       actor: (raw['vod_actor'] ?? '').toString(),
       year: (raw['vod_year'] ?? '').toString(),

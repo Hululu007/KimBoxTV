@@ -5,6 +5,19 @@
 
 ---
 
+## v3.18.32
+- **版本**：`3.18.32`
+- **日期**：`2026-11-29`
+- **标题**：清理影片详情简介中的 HTML 实体（如 `&nbsp;`）与富文本多余空白
+- **背景**：部分 CMS / 虫包站源返回的 `vod_content`（剧情简介）直接源自网页富文本（夹杂 `<p>&nbsp;&nbsp;&nbsp;&nbsp;...</p>`、`<br/>`、`&ldquo;`、`&#39;` 等），此前详情解析仅剥离 `<...>` 标签而未解码 HTML 实体，导致播放页简介中充斥大段 `&nbsp;` 字样影响阅读。
+- **改动**：
+  - **共享 HTML 富文本清洗工具（`models.dart`）**：新增 `cleanHtmlText`，先将 `<br>`、`</p>`、`</div>` 等块级闭合标签保留为换行，剥离剩余 HTML 标签后执行两轮命名/十进制/十六进制（含双重转义 `&amp;nbsp;`）HTML 实体解码，最后合并连续 `&nbsp;` / 全角空格 / 多余空白并保留清晰分段；
+  - **统一详情解析入口（`cms_engine.dart`、`spider_engine.dart`）**：将 `CmsEngine.getDetail` 与 `SpiderEngine.getDetail` 的 `vod_content` 清洗逻辑统一切换为 `cleanHtmlText`。
+- **验证**：在 `widget_test.dart` 补全 `cleanHtmlText` 标签剥离、命名/数字/双重实体解码与 `&nbsp;` 折叠单元测试；`flutter analyze` 无报错、`flutter test`（25/25）全通过，Windows Release 实机验证简介展示清爽后打包发布。
+- **已知边界 / 回滚方式**：如源站本身简介文本中包含人为重复粘贴的两段文字，仅规范空白与段落格式、不擅自删减正文句段；如需回退版本可还原至 `v3.18.31`。
+
+---
+
 ## v3.18.31
 - **版本**：`3.18.31`
 - **日期**：`2026-11-29`
