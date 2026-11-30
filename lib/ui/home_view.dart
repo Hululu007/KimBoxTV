@@ -1022,6 +1022,12 @@ class _TabPillState extends State<_TabPill> {
           decoration: BoxDecoration(
             color: widget.active ? KimTheme.accent : Colors.transparent,
             borderRadius: BorderRadius.circular(20),
+            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
+          ),
+          foregroundDecoration: kimHoverBorderForeground(
+            Colors.white,
+            _hovered,
+            radius: 20,
           ),
           child: Text(
             widget.label,
@@ -1065,7 +1071,8 @@ class _FilterChipState extends State<_FilterChip> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
           decoration: BoxDecoration(
             color: widget.active
@@ -1074,6 +1081,12 @@ class _FilterChipState extends State<_FilterChip> {
                     ? Colors.white.withValues(alpha: 0.12)
                     : Colors.white.withValues(alpha: 0.06)),
             borderRadius: BorderRadius.circular(999),
+            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
+          ),
+          foregroundDecoration: kimHoverBorderForeground(
+            Colors.white,
+            _hovered,
+            radius: 999,
           ),
           child: Text(
             widget.label,

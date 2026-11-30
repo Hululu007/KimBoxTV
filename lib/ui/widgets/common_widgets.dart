@@ -48,7 +48,7 @@ class KimButton extends StatefulWidget {
     this.fontSize = 14,
     this.tooltip,
     this.hasRedDot = false,
-    this.hoverBorderColor,
+    this.hoverBorderColor = Colors.white,
   });
 
   @override
@@ -158,7 +158,7 @@ class KimSelectItem<T> {
   });
 }
 
-class KimDropdown<T> extends StatelessWidget {
+class KimDropdown<T> extends StatefulWidget {
   final T? value;
   final List<KimSelectItem<T>> items;
   final ValueChanged<T?>? onChanged;
@@ -185,91 +185,157 @@ class KimDropdown<T> extends StatelessWidget {
   });
 
   @override
+  State<KimDropdown<T>> createState() => _KimDropdownState<T>();
+}
+
+class _KimDropdownState<T> extends State<KimDropdown<T>> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    final currentLabel = items
-            .where((e) => e.value == value)
+    final enabled = widget.onChanged != null;
+    final currentLabel = widget.items
+            .where((e) => e.value == widget.value)
             .firstOrNull
             ?.label ??
-        (items.isNotEmpty ? items.first.label : emptyText);
+        (widget.items.isNotEmpty ? widget.items.first.label : widget.emptyText);
 
-    final box = PopupMenuButton<T>(
-      enabled: onChanged != null,
-      tooltip: '',
-      color: KimTheme.cardBg,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
-        side: const BorderSide(color: KimTheme.border),
-      ),
-      onOpened: onTapOpen,
-      onSelected: (v) => onChanged?.call(v),
-      itemBuilder: (ctx) {
-        return items.map((item) {
-          final selected = item.value == value;
-          return PopupMenuItem<T>(
-            value: item.value,
-            enabled: item.enabled,
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              decoration: BoxDecoration(
-                color: selected ? KimTheme.accent : Colors.transparent,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                item.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: !item.enabled
-                      ? const Color(0xFF7A8794)
-                      : (selected ? Colors.white : const Color(0xFFE6EDF3)),
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-                ),
-              ),
-            ),
-          );
-        }).toList();
-      },
-      child: Container(
-        constraints: BoxConstraints(
-          minWidth: minWidth ?? 0,
-          maxWidth: maxWidth ?? double.infinity,
-        ),
-        padding: padding,
-        decoration: BoxDecoration(
-          color: KimTheme.cardBg,
+    final box = MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: PopupMenuButton<T>(
+        enabled: enabled,
+        tooltip: '',
+        color: KimTheme.cardBg,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: KimTheme.border),
+          side: const BorderSide(color: KimTheme.border),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                currentLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: KimTheme.text,
-                  fontSize: fontSize,
+        onOpened: widget.onTapOpen,
+        onSelected: (v) => widget.onChanged?.call(v),
+        itemBuilder: (ctx) {
+          return widget.items.map((item) {
+            final selected = item.value == widget.value;
+            return PopupMenuItem<T>(
+              value: item.value,
+              enabled: item.enabled,
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              child: _KimDropdownItemTile(
+                label: item.label,
+                selected: selected,
+                enabled: item.enabled,
+              ),
+            );
+          }).toList();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          constraints: BoxConstraints(
+            minWidth: widget.minWidth ?? 0,
+            maxWidth: widget.maxWidth ?? double.infinity,
+          ),
+          padding: widget.padding,
+          decoration: BoxDecoration(
+            color: KimTheme.cardBg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: KimTheme.border),
+            boxShadow: kimHoverBorderShadow(Colors.white, enabled && _hovered),
+          ),
+          foregroundDecoration:
+              kimHoverBorderForeground(Colors.white, enabled && _hovered),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  currentLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: KimTheme.text,
+                    fontSize: widget.fontSize,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 4),
-            const Icon(Icons.keyboard_arrow_down,
-                size: 16, color: KimTheme.textMuted),
-          ],
+              const SizedBox(width: 4),
+              const Icon(Icons.keyboard_arrow_down,
+                  size: 16, color: KimTheme.textMuted),
+            ],
+          ),
         ),
       ),
     );
 
-    if (tooltip != null && tooltip!.isNotEmpty) {
-      return Tooltip(message: tooltip!, child: box);
+    if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {
+      return Tooltip(message: widget.tooltip!, child: box);
     }
     return box;
+  }
+}
+
+class _KimDropdownItemTile extends StatefulWidget {
+  final String label;
+  final bool selected;
+  final bool enabled;
+
+  const _KimDropdownItemTile({
+    required this.label,
+    required this.selected,
+    required this.enabled,
+  });
+
+  @override
+  State<_KimDropdownItemTile> createState() => _KimDropdownItemTileState();
+}
+
+class _KimDropdownItemTileState extends State<_KimDropdownItemTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final activeHover = widget.enabled && _hovered;
+    return MouseRegion(
+      cursor:
+          widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: widget.selected
+              ? KimTheme.accent
+              : (activeHover
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.transparent),
+          borderRadius: BorderRadius.circular(5),
+          boxShadow: kimHoverBorderShadow(Colors.white, activeHover),
+        ),
+        foregroundDecoration: kimHoverBorderForeground(
+          Colors.white,
+          activeHover,
+          radius: 5,
+        ),
+        child: Text(
+          widget.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 13,
+            color: !widget.enabled
+                ? const Color(0xFF7A8794)
+                : (widget.selected || activeHover
+                    ? Colors.white
+                    : const Color(0xFFE6EDF3)),
+            fontWeight: widget.selected ? FontWeight.w600 : FontWeight.normal,
+          ),
+        ),
+      ),
+    );
   }
 }
 

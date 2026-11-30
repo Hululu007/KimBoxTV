@@ -314,32 +314,38 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                           ),
                         ],
                         const Spacer(),
-                        if (detail != null)
-                          IconButton(
+                        if (detail != null) ...[
+                          KimButton(
+                            variant: KimButtonVariant.ghost,
                             tooltip: detail.favorited ? '取消收藏' : '加入收藏',
-                            icon: Icon(
-                              detail.favorited
-                                  ? Icons.star_rounded
-                                  : Icons.star_outline_rounded,
-                              size: 21,
-                              color: detail.favorited
-                                  ? const Color(0xFFF5C451)
-                                  : KimTheme.textMuted,
-                            ),
+                            padding: const EdgeInsets.all(6),
                             onPressed: () {
                               setState(() {
                                 ctrl.toggleDetailFavorite(detail);
                               });
                             },
+                            child: Icon(
+                              detail.favorited
+                                  ? Icons.star_rounded
+                                  : Icons.star_outline_rounded,
+                              size: 20,
+                              color: detail.favorited
+                                  ? const Color(0xFFF5C451)
+                                  : KimTheme.textMuted,
+                            ),
                           ),
-                        IconButton(
+                          const SizedBox(width: 6),
+                        ],
+                        KimButton(
+                          variant: KimButtonVariant.ghost,
                           tooltip: '关闭',
-                          icon: const Icon(
+                          padding: const EdgeInsets.all(6),
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Icon(
                             Icons.close_rounded,
-                            size: 20,
+                            size: 19,
                             color: KimTheme.textMuted,
                           ),
-                          onPressed: () => Navigator.of(context).pop(),
                         ),
                       ],
                     ),
@@ -530,9 +536,7 @@ class _SourcePillState extends State<_SourcePill> {
     final bg = widget.selected
         ? (_hovered ? KimTheme.cyanLight : KimTheme.cyan)
         : KimTheme.cardBg;
-    final borderColor = (widget.selected || _hovered)
-        ? KimTheme.cyan
-        : KimTheme.border;
+    final borderColor = widget.selected ? KimTheme.cyan : KimTheme.border;
     final fg = widget.selected ? KimTheme.cyanTextDark : KimTheme.text;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -540,12 +544,19 @@ class _SourcePillState extends State<_SourcePill> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: borderColor),
+            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
+          ),
+          foregroundDecoration: kimHoverBorderForeground(
+            Colors.white,
+            _hovered,
+            radius: 16,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -607,10 +618,9 @@ class _EpisodeTileState extends State<_EpisodeTile> {
       border = KimTheme.cyan;
       borderWidth = 1.5;
     } else {
-      // 鼠标预选前/悬停保持原卡片底色不变，仅高亮 KimTheme.cyan 边框
       bg = KimTheme.cardBg;
-      border = _hovered ? KimTheme.cyan : KimTheme.border;
-      borderWidth = _hovered ? 1.5 : 1;
+      border = KimTheme.border;
+      borderWidth = 1;
     }
 
     return Tooltip(
@@ -621,7 +631,8 @@ class _EpisodeTileState extends State<_EpisodeTile> {
         onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
           onTap: widget.onTap,
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
@@ -631,7 +642,10 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                 color: border,
                 width: borderWidth,
               ),
+              boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
             ),
+            foregroundDecoration:
+                kimHoverBorderForeground(Colors.white, _hovered),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [

@@ -105,14 +105,16 @@ class UpdateAvailableDialog extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  IconButton(
+                  KimButton(
+                    variant: KimButtonVariant.ghost,
                     tooltip: '关闭',
-                    icon: const Icon(
+                    padding: const EdgeInsets.all(6),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Icon(
                       Icons.close_rounded,
-                      size: 20,
+                      size: 18,
                       color: KimTheme.textMuted,
                     ),
-                    onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),

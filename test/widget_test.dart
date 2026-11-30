@@ -1597,6 +1597,297 @@ void main() {
         expect(fgDec.border?.top.color, Colors.white);
       }
     });
+
+    testWidgets(
+        'UpdateAvailableDialog and KimButton variants show white border on mouse hover',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final spy = _UpdateSpyController();
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(body: UpdateAvailableDialog()),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      for (final targetFinder in [
+        find.byIcon(Icons.close_rounded),
+        find.text('GitHub 发布页 ↗'),
+        find.text('忽略此版本'),
+        find.text('稍后再说'),
+        find.text('立即更新'),
+      ]) {
+        await mouse.moveTo(tester.getCenter(targetFinder));
+        await tester.pumpAndSettle();
+        final animated = tester.widget<AnimatedContainer>(
+          find
+              .ancestor(
+                of: targetFinder,
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        final fgDec = animated.foregroundDecoration! as BoxDecoration;
+        expect(fgDec.border?.top.color, Colors.white);
+      }
+    });
+
+    testWidgets(
+        'HomeView category pills and filter chips show white border on mouse hover',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final spy = _UpdateSpyController();
+      spy.state = spy.state.copyWith(
+        updatePopupEnabled: false,
+        listMode: ListMode.category,
+        activeCategoryId: '1',
+        categories: const [
+          CategoryItem(typeId: '1', typeName: '动作片'),
+          CategoryItem(typeId: '2', typeName: '喜剧片'),
+        ],
+        spiderFilters: const {
+          '1': [
+            SpiderFilterGroup(
+              key: 'year',
+              name: '年份',
+              values: [SpiderFilterValue(n: '2026', v: '2026')],
+            ),
+          ],
+        },
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: HomeView()),
+        ),
+      );
+      await tester.pump();
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      for (final label in ['⭐ 收藏', '🕘 历史', '动作片', '喜剧片', '全部', '2026']) {
+        final finder = find.text(label);
+        await mouse.moveTo(tester.getCenter(finder));
+        await tester.pumpAndSettle();
+        final animated = tester.widget<AnimatedContainer>(
+          find
+              .ancestor(
+                of: finder,
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        final fgDec = animated.foregroundDecoration! as BoxDecoration;
+        expect(fgDec.border?.top.color, Colors.white);
+      }
+    });
+
+    testWidgets(
+        'KimDropdown trigger and menu items show white border on hover and select on tap',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      String selected = 's1';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: StatefulBuilder(
+                builder: (ctx, setState) => KimDropdown<String>(
+                  value: selected,
+                  items: const [
+                    KimSelectItem(value: 's1', label: '📺 TV-暴风采集 · 519ms'),
+                    KimSelectItem(value: 's2', label: '📺 TV-量子 · 555ms'),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => selected = v);
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      final triggerFinder = find.text('📺 TV-暴风采集 · 519ms');
+      await mouse.moveTo(tester.getCenter(triggerFinder));
+      await tester.pumpAndSettle();
+      final triggerAnimated = tester.widget<AnimatedContainer>(
+        find
+            .ancestor(
+              of: triggerFinder,
+              matching: find.byType(AnimatedContainer),
+            )
+            .first,
+      );
+      expect(
+        (triggerAnimated.foregroundDecoration! as BoxDecoration)
+            .border
+            ?.top
+            .color,
+        Colors.white,
+      );
+
+      // Open dropdown menu and hover second item
+      await tester.tap(triggerFinder);
+      await tester.pumpAndSettle();
+
+      final itemFinder = find.text('📺 TV-量子 · 555ms');
+      expect(itemFinder, findsOneWidget);
+      await mouse.moveTo(tester.getCenter(itemFinder));
+      await tester.pumpAndSettle();
+      final itemAnimated = tester.widget<AnimatedContainer>(
+        find
+            .ancestor(
+              of: itemFinder,
+              matching: find.byType(AnimatedContainer),
+            )
+            .first,
+      );
+      expect(
+        (itemAnimated.foregroundDecoration! as BoxDecoration)
+            .border
+            ?.top
+            .color,
+        Colors.white,
+      );
+
+      await tester.tap(itemFinder);
+      await tester.pumpAndSettle();
+      expect(selected, 's2');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'VodDetailDialog right pane lines, episodes, favorite and close buttons show white hover border',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final detail = VideoDetail(
+        vodId: '100',
+        vodName: '宝珠',
+        playSources: const [
+          PlaySource(
+            sourceName: 'liangzi',
+            episodes: [Episode(title: '第01集', url: 'https://a/1.m3u8')],
+          ),
+          PlaySource(
+            sourceName: 'lzm3u8',
+            episodes: [
+              Episode(title: '第01集', url: 'https://b/1.m3u8'),
+              Episode(title: '第03集', url: 'https://b/3.m3u8'),
+            ],
+          ),
+        ],
+        history: const HistoryItem(
+          siteKey: 's1',
+          vodId: '100',
+          vodName: '宝珠',
+          vodPic: '',
+          source: 'lzm3u8',
+          epName: '第03集',
+          epIndex: 1,
+          epUrl: 'https://b/3.m3u8',
+          position: 125,
+          duration: 2400,
+          updatedAt: 1,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _DetailPlaySpyController(const []),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => showVodDetailModal(
+                    ctx,
+                    item: VideoItem(vodId: '100', vodName: '宝珠'),
+                    preloadedDetail: detail,
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      for (final finder in [
+        find.byIcon(Icons.star_outline_rounded),
+        find.byIcon(Icons.close_rounded),
+        find.text('liangzi'),
+        find.text('lzm3u8'),
+        find.text('第01集'),
+        find.text('第03集'),
+      ]) {
+        await mouse.moveTo(tester.getCenter(finder));
+        await tester.pumpAndSettle();
+        final animated = tester.widget<AnimatedContainer>(
+          find
+              .ancestor(
+                of: finder,
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        final fgDec = animated.foregroundDecoration! as BoxDecoration;
+        expect(fgDec.border?.top.color, Colors.white);
+      }
+    });
   });
 }
 
