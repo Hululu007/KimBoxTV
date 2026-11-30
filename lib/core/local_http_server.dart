@@ -51,6 +51,74 @@ class LocalHttpServer {
     ),
   );
 
+  static bool _isSameOrSubHost(String a, String b) {
+    final la = a.toLowerCase();
+    final lb = b.toLowerCase();
+    if (la.isEmpty || lb.isEmpty) return false;
+    return la == lb || lb.endsWith('.$la') || la.endsWith('.$lb');
+  }
+
+  static Future<Response<T>> _getGuarded<T>(
+    String initialUrl, {
+    required ResponseType responseType,
+    required Duration receiveTimeout,
+    Duration? sendTimeout,
+    required Map<String, String> headers,
+    int maxRedirects = 5,
+  }) async {
+    var currentUrl = initialUrl;
+    var reqHeaders = Map<String, String>.from(headers);
+    for (var hop = 0; hop <= maxRedirects; hop++) {
+      final curUri = Uri.tryParse(currentUrl);
+      if (curUri == null ||
+          !RegExp(r'^https?$', caseSensitive: false).hasMatch(curUri.scheme) ||
+          curUri.host.isEmpty ||
+          _isPrivateHost(curUri.host)) {
+        throw HttpException('Blocked unsafe URL host', uri: curUri);
+      }
+      final resp = await _dio.get<T>(
+        currentUrl,
+        options: Options(
+          responseType: responseType,
+          receiveTimeout: receiveTimeout,
+          sendTimeout: sendTimeout,
+          headers: reqHeaders,
+          followRedirects: false,
+        ),
+      );
+      final status = resp.statusCode ?? 0;
+      final loc = resp.headers.value('location')?.trim();
+      if (status >= 300 && status < 400 && loc != null && loc.isNotEmpty) {
+        if (responseType == ResponseType.stream && resp.data is ResponseBody) {
+          try {
+            await (resp.data as ResponseBody).stream.drain<void>();
+          } catch (_) {}
+        }
+        if (hop == maxRedirects) {
+          throw HttpException('Too many redirects', uri: curUri);
+        }
+        final nextUri = curUri.resolve(loc);
+        if (!RegExp(r'^https?$', caseSensitive: false).hasMatch(nextUri.scheme) ||
+            nextUri.host.isEmpty ||
+            _isPrivateHost(nextUri.host)) {
+          throw HttpException('Blocked redirect host', uri: nextUri);
+        }
+        if (!_isSameOrSubHost(curUri.host, nextUri.host)) {
+          reqHeaders = Map<String, String>.fromEntries(
+            reqHeaders.entries.where((e) {
+              final lk = e.key.toLowerCase();
+              return lk != 'cookie' && lk != 'authorization';
+            }),
+          );
+        }
+        currentUrl = nextUri.toString();
+        continue;
+      }
+      return resp;
+    }
+    throw const HttpException('Redirect loop');
+  }
+
   static Future<void> start() async {
     if (_server != null) return;
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -168,11 +236,27 @@ class LocalHttpServer {
     await req.response.close();
   }
 
+  static ({int status, String error, Uri? uri}) validateProxyTarget(
+      String target) {
+    final trimmed = target.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(trimmed) ||
+        uri == null ||
+        uri.host.isEmpty) {
+      return (status: 400, error: 'bad url', uri: null);
+    }
+    if (_isPrivateHost(uri.host)) {
+      return (status: 403, error: 'forbidden host', uri: null);
+    }
+    return (status: 200, error: '', uri: uri);
+  }
+
   static Future<void> _handleSeg(HttpRequest req) async {
     final target = (req.uri.queryParameters['u'] ?? '').trim();
-    if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(target)) {
-      req.response.statusCode = 400;
-      req.response.write('bad url');
+    final check = validateProxyTarget(target);
+    if (check.status != 200 || check.uri == null) {
+      req.response.statusCode = check.status;
+      req.response.write(check.error);
       await req.response.close();
       return;
     }
@@ -194,14 +278,12 @@ class LocalHttpServer {
 
     var headersSent = false;
     try {
-      final resp = await _dio.get<ResponseBody>(
+      final resp = await _getGuarded<ResponseBody>(
         target,
-        options: Options(
-          responseType: ResponseType.stream,
-          receiveTimeout: const Duration(seconds: 30),
-          sendTimeout: const Duration(seconds: 30),
-          headers: headers,
-        ),
+        responseType: ResponseType.stream,
+        receiveTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+        headers: headers,
       );
       final status = resp.statusCode ?? 502;
       if (status < 200 || status >= 400) {
@@ -354,24 +436,38 @@ class LocalHttpServer {
       for (final ref in referers) {
         try {
           final resp = await _withImgSlot(host, () {
-            return _dio.get<List<int>>(
+            return _getGuarded<ResponseBody>(
               cand,
-              options: Options(
-                responseType: ResponseType.bytes,
-                receiveTimeout: const Duration(seconds: 12),
-                headers: {
-                  'User-Agent': desktopUa,
-                  'Referer': ref,
-                  'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-                  if (!isDouban) ...urlHeaders,
-                },
-              ),
+              responseType: ResponseType.stream,
+              receiveTimeout: const Duration(seconds: 12),
+              headers: {
+                'User-Agent': desktopUa,
+                'Referer': ref,
+                'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+                if (!isDouban) ...urlHeaders,
+              },
             );
           });
           final status = resp.statusCode ?? 500;
-          if (status < 200 || status >= 300 || resp.data == null) continue;
-          final bytes = Uint8List.fromList(resp.data!);
-          if (bytes.length > 6 * 1024 * 1024) continue;
+          final stream = resp.data?.stream;
+          if (status < 200 || status >= 300 || stream == null) {
+            try {
+              await stream?.drain<void>();
+            } catch (_) {}
+            continue;
+          }
+          const maxImgBytes = 6 * 1024 * 1024;
+          final builder = BytesBuilder(copy: false);
+          var tooBig = false;
+          await for (final chunk in stream) {
+            if (builder.length + chunk.length > maxImgBytes) {
+              tooBig = true;
+              break;
+            }
+            builder.add(chunk);
+          }
+          if (tooBig) continue;
+          final bytes = builder.takeBytes();
           var type = (resp.headers.value('content-type') ?? 'image/jpeg')
               .split(';')[0]
               .trim();
@@ -407,7 +503,7 @@ class LocalHttpServer {
     }
 
     req.response.statusCode = 302;
-    req.response.headers.set('Location', url);
+    req.response.headers.set('Location', url.replaceAll(RegExp(r'[\r\n]'), ''));
     await req.response.close();
   }
 
@@ -571,7 +667,12 @@ class LocalHttpServer {
     }
 
     if (extraHeaders.isNotEmpty) {
-      served = HlsAdFilter.proxyUris(served, extraHeaders, port);
+      served = HlsAdFilter.proxyUris(
+        served,
+        extraHeaders,
+        port,
+        baseUrl: finalUrl,
+      );
     }
 
     _pruneHlsCache();
@@ -777,10 +878,12 @@ class LocalHttpServer {
       final chunks = <int>[];
       final stream = resp.data?.stream;
       if (stream != null) {
-        await for (final c in stream.timeout(const Duration(seconds: 4))) {
-          chunks.addAll(c);
-          if (chunks.length >= 4096) break;
-        }
+        try {
+          await for (final c in stream.timeout(const Duration(seconds: 4))) {
+            chunks.addAll(c);
+            if (chunks.length >= 4096) break;
+          }
+        } on TimeoutException catch (_) {}
       }
       final head = chunks.take(4096).toList();
       final text = utf8.decode(head, allowMalformed: true);

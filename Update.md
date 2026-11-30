@@ -5,6 +5,21 @@
 
 ---
 
+## v3.18.37
+- **版本**：`3.18.37`
+- **日期**：`2026-11-30`
+- **标题**：全面体检修复播放状态并发竞争、本地代理 SSRF/内存边界、Win32 双击误暂停与 UI 生命周期缺陷
+- **背景**：在 `v3.18.36` 后的全仓代码体检中，发现多处跨异步竞态、Win32 原生消息时序、本地 HTTP 代理安全/内存与 UI 生命周期边界隐患（包含切集/停播错乱、退出播放后历史偶发回写、双击全屏后误暂停、重定向绕过私网限制与大字体下卡片溢出等）。
+- **改动**：
+  - **播放控制与状态并发收敛（`app_controller.dart`、`mpv_player_service.dart`、`jvm_bridge.dart`）**：为加载链路与播放器操作引入 `_catSeq` 与 `_opSeq` 序号守卫；在 `playEpisode`、`closePlayer` 与 `_maybeAutoNext` 中完整重置计时器、`_eofHandled` 与详情/轨道/调试状态，并为 `saveHistory()` 增加 `playerOpen` 守卫；修复 `JvmBridge` 并发启停导致的状态标识与孤儿进程残留问题，并为异步更新/刷新链路补齐 `mounted` 与 `applyUpdate()` 异常兜底；
+  - **Win32 原生宿主交互与事件隔离（`native_mpv_host.h`、`native_mpv_host.cpp`）**：新增 `suppress_next_lbutton_up_` 屏蔽双击全屏（`WM_LBUTTONDBLCLK`）后随附 `WM_LBUTTONUP` 触发的误单击暂停；新增 `expecting_start_file_` 与 `media_gen_` 隔离旧片源迟到的 `MPV_EVENT_END_FILE` 切集事件；
+  - **本地 HTTP 代理与解析加固（`local_http_server.dart`、`hls_ad_filter.dart`、`config_parser.dart`）**：为 `/api/seg` 与 `/api/img` 新增首跳及 5 跳内重定向目标私网/环回校验与跨站凭据（`Cookie`/`Authorization`）剥离，`/api/img` 改用流式分块读取并强制 6 MB 上限，`sniffMedia` 超时保留已读前段字节；正确解析协议相对 URI（`//...`）并防护畸形配置与异常 `sites` 类型；
+  - **更新弹窗与界面生命周期优化（`modals.dart`、`update_dialog.dart`、`home_view.dart`、`player_view.dart`）**：增加 `cleanUpdateCache()` 同步清除角标状态，弹窗应用更新失败时不误关对话框；关闭弹窗/下拉菜单后通过 `!videoObscured` 补触发更新提醒；全屏控制栏计时器避开模态弹窗遮挡，卡片 Grid 信息区高度随系统字体缩放适配。
+- **验证**：新增 6 项核心与控件回归测试覆盖上述修复，`flutter analyze --no-fatal-infos` 无问题、`flutter test`（35/35）全通过，Windows Release 构建验收通过。
+- **已知边界 / 回滚方式**：本次为缺陷修复与稳定性加固版本，不涉及数据库结构变更；如需回退版本可还原至 `v3.18.36`。
+
+---
+
 ## v3.18.36
 - **版本**：`3.18.36`
 - **日期**：`2026-11-30`

@@ -334,9 +334,12 @@ class HlsAdFilter {
     final base = Uri.tryParse(baseUrl);
     String toAbs(String u) {
       if (u.isEmpty) return u;
-      if (RegExp(r'^(https?:)?//', caseSensitive: false).hasMatch(u) ||
+      if (RegExp(r'^https?://', caseSensitive: false).hasMatch(u) ||
           RegExp(r'^data:', caseSensitive: false).hasMatch(u)) {
         return u;
+      }
+      if (u.startsWith('//') && (base == null || base.scheme.isEmpty)) {
+        return 'https:$u';
       }
       if (base == null) return u;
       try {
@@ -461,16 +464,46 @@ class HlsAdFilter {
     );
   }
 
+  static bool _isSameOrSubHost(String a, String b) {
+    final la = a.toLowerCase();
+    final lb = b.toLowerCase();
+    if (la.isEmpty || lb.isEmpty) return false;
+    return la == lb || lb.endsWith('.$la') || la.endsWith('.$lb');
+  }
+
   static String proxyUris(
     String text,
     Map<String, String> headers,
-    int port,
-  ) {
-    final hParam = headers.isNotEmpty
+    int port, {
+    String? baseUrl,
+  }) {
+    final baseHost = baseUrl != null
+        ? (Uri.tryParse(baseUrl)?.host.toLowerCase() ?? '')
+        : '';
+    final fullHParam = headers.isNotEmpty
         ? '&h=${Uri.encodeQueryComponent(jsonEncode(headers))}'
         : '';
-    String enc(String u) =>
-        'http://127.0.0.1:$port/api/seg?u=${Uri.encodeQueryComponent(u)}$hParam';
+    final crossOriginHeaders = Map<String, String>.fromEntries(
+      headers.entries.where((e) {
+        final lk = e.key.toLowerCase();
+        return lk != 'cookie' && lk != 'authorization';
+      }),
+    );
+    final crossHParam = crossOriginHeaders.isNotEmpty
+        ? '&h=${Uri.encodeQueryComponent(jsonEncode(crossOriginHeaders))}'
+        : '';
+
+    String enc(String rawU) {
+      final u = rawU.startsWith('//') ? 'https:$rawU' : rawU;
+      var hParam = fullHParam;
+      if (baseHost.isNotEmpty && fullHParam.isNotEmpty) {
+        final targetHost = Uri.tryParse(u)?.host.toLowerCase() ?? '';
+        if (targetHost.isNotEmpty && !_isSameOrSubHost(baseHost, targetHost)) {
+          hParam = crossHParam;
+        }
+      }
+      return 'http://127.0.0.1:$port/api/seg?u=${Uri.encodeQueryComponent(u)}$hParam';
+    }
 
     return text.split(RegExp(r'\r?\n')).map((line) {
       final s = line.trim();
@@ -480,14 +513,15 @@ class HlsAdFilter {
           RegExp(r'URI="([^"]+)"'),
           (m) {
             final uriVal = m.group(1) ?? '';
-            if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(uriVal)) {
+            if (!RegExp(r'^(?:https?:)?//', caseSensitive: false)
+                .hasMatch(uriVal)) {
               return m.group(0)!;
             }
             return 'URI="${enc(uriVal)}"';
           },
         );
       }
-      return RegExp(r'^https?://', caseSensitive: false).hasMatch(s)
+      return RegExp(r'^(?:https?:)?//', caseSensitive: false).hasMatch(s)
           ? enc(s)
           : line;
     }).join('\n');

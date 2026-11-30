@@ -1209,22 +1209,270 @@ void main() {
       await tester.pumpAndSettle();
       expect(spy.skipCalls, 1);
     });
+
+    test(
+        'ConfigParser safely handles non-list sites and malformed base URLs',
+        () {
+      final parsed = ConfigParser.parseText('{"sites": "not-a-list"}');
+      expect(parsed.sites, isEmpty);
+
+      final resolved = ConfigParser.resolveResourceSpec(
+        'lib/spider.jar',
+        'http://[::invalid',
+      );
+      expect(resolved, 'lib/spider.jar');
+    });
+
+    test(
+        'HlsAdFilter resolves // protocol-relative URIs and strips cross-origin credentials',
+        () {
+      const raw = '#EXTM3U\n'
+          '#EXT-X-KEY:METHOD=AES-128,URI="//keys.origin.example.com/k.key"\n'
+          '//sub.origin.example.com/seg1.ts\n'
+          '//other-cdn.example.net/seg2.ts\n';
+      final abs = HlsAdFilter.absolutizePlaylist(
+        raw,
+        'https://origin.example.com/live/index.m3u8',
+      );
+      expect(abs.contains('URI="https://keys.origin.example.com/k.key"'), true);
+      expect(abs.contains('https://sub.origin.example.com/seg1.ts'), true);
+
+      final proxied = HlsAdFilter.proxyUris(
+        abs,
+        const {
+          'Cookie': 'sid=secret',
+          'Authorization': 'Bearer tok',
+          'Referer': 'https://origin.example.com/',
+        },
+        8899,
+        baseUrl: 'https://origin.example.com/live/index.m3u8',
+      );
+      final lines = proxied.split('\n');
+      final sameSubSeg = lines.firstWhere((l) => l.contains('seg1.ts'));
+      final crossSeg = lines.firstWhere((l) => l.contains('seg2.ts'));
+      final sameH = Uri.parse(sameSubSeg).queryParameters['h']!;
+      final crossH = Uri.parse(crossSeg).queryParameters['h']!;
+      expect(sameH.contains('Cookie'), true);
+      expect(sameH.contains('Authorization'), true);
+      expect(crossH.contains('Cookie'), false);
+      expect(crossH.contains('Authorization'), false);
+      expect(crossH.contains('Referer'), true);
+    });
+
+    test('LocalHttpServer validateProxyTarget rejects private/loopback targets with 403',
+        () {
+      expect(LocalHttpServer.validateProxyTarget('ftp://example.com/a').status, 400);
+      expect(LocalHttpServer.validateProxyTarget('http://127.0.0.1:8080/secret').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('http://169.254.169.254/latest').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('http://localhost/admin').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('https://cdn.example.com/seg.ts').status, 200);
+    });
+
+    test(
+        'AppController closePlayer clears stale player/detail state and cleanUpdateCache clears downloaded badge',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('kimbox_ctrl_reg_');
+      String? prevUpdatesDir;
+      String? prevAppRoot;
+      try {
+        prevUpdatesDir = AppPaths.updatesDir;
+      } catch (_) {}
+      try {
+        prevAppRoot = AppPaths.appRoot;
+      } catch (_) {}
+      AppPaths.appRoot = tmp.path;
+      AppPaths.updatesDir = p.join(tmp.path, 'updates');
+      Directory(AppPaths.updatesDir).createSync(recursive: true);
+      File(p.join(AppPaths.updatesDir, 'KimBoxTV_v3.18.36_Setup.exe'))
+          .writeAsBytesSync(const [1, 2, 3, 4]);
+
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+
+      addTearDown(() {
+        if (prevUpdatesDir != null) AppPaths.updatesDir = prevUpdatesDir;
+        if (prevAppRoot != null) AppPaths.appRoot = prevAppRoot;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+
+      final ctrl = _UpdateSpyController(
+        downloaded: (
+          name: 'KimBoxTV_v3.18.36_Setup.exe',
+          path: 'C:/fake/setup.exe',
+          size: 4,
+        ),
+      );
+      addTearDown(ctrl.dispose);
+
+      ctrl.state = ctrl.state.copyWith(
+        playerOpen: true,
+        currentDetail: VideoDetail(
+          siteKey: 's1',
+          vodId: 'v1',
+          vodName: '测试',
+          playSources: const [],
+        ),
+        currentSourceIdx: 2,
+        currentEpIdx: 5,
+        tracks: const [
+          MpvTrackItem(
+            type: 'sub',
+            id: '1',
+            title: '中文',
+            lang: 'zh',
+            codec: 'ass',
+            external: false,
+          ),
+        ],
+        currentSubId: '1',
+        currentAudioId: '2',
+        mpv: const MpvStateSnapshot(position: 42.0, duration: 120.0),
+        adDebug: const AdDebugSnapshot(
+          title: '测试',
+          url: 'https://example.com/a.m3u8',
+          proxy: true,
+          duration: 120.0,
+          ranges: [],
+          chunks: [],
+          mode: 'cut',
+          wantCut: true,
+          cut: false,
+          cuts: [],
+          removed: 0.0,
+        ),
+        lastProbe: const ProbeResult(disc: 1, segments: 20, duration: 120),
+        adHitIndex: 0,
+        adSkipLocked: true,
+      );
+
+      await ctrl.closePlayer();
+      expect(ctrl.state.playerOpen, false);
+      expect(ctrl.state.currentDetail, isNull);
+      expect(ctrl.state.currentSourceIdx, 0);
+      expect(ctrl.state.currentEpIdx, 0);
+      expect(ctrl.state.tracks, isEmpty);
+      expect(ctrl.state.currentSubId, 'no');
+      expect(ctrl.state.currentAudioId, '');
+      expect(ctrl.state.mpv.position, 0.0);
+      expect(ctrl.state.adDebug, isNull);
+      expect(ctrl.state.lastProbe, isNull);
+      expect(ctrl.state.adHitIndex, -1);
+      expect(ctrl.state.adSkipLocked, false);
+
+      ctrl.saveHistory();
+
+      expect(ctrl.state.updateStatus.downloaded, isNotNull);
+      ctrl.cleanUpdateCache();
+      expect(ctrl.state.updateStatus.downloaded, isNull);
+      expect(Directory(AppPaths.updatesDir).listSync(), isEmpty);
+    });
+
+    testWidgets(
+        'UpdateAvailableDialog keeps dialog open if applyUpdate returns false',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final spy = _UpdateSpyController(
+        downloaded: (
+          name: 'KimBoxTV-portable.zip',
+          path: 'C:/fake/KimBoxTV-portable.zip',
+          size: 128000000,
+        ),
+        mode: 'portable',
+        applyResult: false,
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(body: UpdateAvailableDialog()),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('打开更新目录'));
+      await tester.pump();
+      expect(spy.applyCalls, 1);
+      expect(find.byType(UpdateAvailableDialog), findsOneWidget);
+    });
+
+    testWidgets('HomeView video cards do not overflow under 1.6x text scale',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final spy = _UpdateSpyController();
+      spy.state = spy.state.copyWith(
+        listMode: ListMode.search,
+        videos: [
+          VideoItem(
+            vodId: 'v1',
+            vodName: '超长测试片名第一行超长测试片名第二行一定要换行显示测试',
+            vodRemarks: '更新至25集',
+            siteName: '极速影视资源站点名称',
+            sources: 3,
+          ),
+        ],
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(1.6)),
+              child: HomeView(),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('超长测试片名'), findsOneWidget);
+    });
   });
 }
 
 class _UpdateSpyController extends AppController {
   int downloadCalls = 0;
   int skipCalls = 0;
+  int applyCalls = 0;
+  final bool applyResult;
 
-  _UpdateSpyController() {
+  _UpdateSpyController({
+    ({String name, String path, int size})? downloaded,
+    String mode = 'installer',
+    this.applyResult = true,
+  }) {
     state = state.copyWith(
-      updateStatus: const UpdateStatusSnapshot(
+      updateStatus: UpdateStatusSnapshot(
         current: '3.18.35',
-        mode: 'installer',
+        mode: mode,
         checking: false,
         lastCheck: 1,
         hasUpdate: true,
-        latest: ReleaseInfo(
+        latest: const ReleaseInfo(
           version: '3.18.36',
           tag: 'v3.18.36',
           notes: '支持一键下载更新与进度展示',
@@ -1232,11 +1480,12 @@ class _UpdateSpyController extends AppController {
           publishedAt: '2026-11-30',
           assets: [],
         ),
-        asset: UpdateAsset(
+        asset: const UpdateAsset(
           name: 'KimBoxTV_v3.18.36_Setup.exe',
           url: '',
           size: 128000000,
         ),
+        downloaded: downloaded,
         downloading: false,
         progress: 0,
         error: '',
@@ -1247,6 +1496,12 @@ class _UpdateSpyController extends AppController {
   @override
   Future<void> startUpdateDownload() async {
     downloadCalls++;
+  }
+
+  @override
+  Future<bool> applyUpdate() async {
+    applyCalls++;
+    return applyResult;
   }
 
   @override

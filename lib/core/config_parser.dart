@@ -301,7 +301,11 @@ class ConfigParser {
     final cleanBase = _stripWrappingQuotes(baseUrl.trim());
     String resolved;
     if (_isHttpUrl(cleanBase)) {
-      resolved = Uri.parse(cleanBase).resolve(urlPart).toString();
+      try {
+        resolved = Uri.parse(cleanBase).resolve(urlPart).toString();
+      } catch (_) {
+        resolved = urlPart;
+      }
     } else {
       resolved = p.normalize(p.join(p.dirname(cleanBase), urlPart));
     }
@@ -310,7 +314,7 @@ class ConfigParser {
 
   static ParsedConfig formatConfig(Map<String, dynamic> obj, String baseUrl) {
     final seenKeys = <String>{};
-    final rawSites = (obj['sites'] as List?) ?? const [];
+    final rawSites = obj['sites'] is List ? obj['sites'] as List : const [];
     final sites = <SiteInfo>[];
 
     for (var idx = 0; idx < rawSites.length; idx++) {

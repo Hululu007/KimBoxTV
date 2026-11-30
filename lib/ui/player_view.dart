@@ -132,6 +132,11 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     ++_obscureSeq;
     _obscureTimer?.cancel();
     _waitingObscureFrame = false;
+    if (!mounted || !context.mounted) return;
+    final st = ref.read(appControllerProvider);
+    if (st.isFullscreen && !st.mpv.paused && _barsVisible) {
+      _showBars();
+    }
   }
 
   @override
@@ -169,7 +174,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       _barHideTimer = Timer(const Duration(milliseconds: 2500), () {
         if (!mounted || !context.mounted) return;
         final cur = ref.read(appControllerProvider);
-        if (!cur.isFullscreen || cur.mpv.paused) return;
+        if (!cur.isFullscreen || cur.mpv.paused || cur.videoObscured) return;
         setState(() {
           _barsVisible = false;
           _hideCursor = true;

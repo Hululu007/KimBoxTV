@@ -57,12 +57,13 @@ class _HomeViewState extends ConsumerState<HomeView>
       },
       fireImmediately: true,
     );
-    ref.listenManual<(bool, String?, bool, bool)>(
+    ref.listenManual<(bool, String?, bool, bool, bool)>(
       appControllerProvider.select((s) => (
             s.updateStatus.hasUpdate,
             s.updateStatus.latest?.version,
             s.updatePopupEnabled,
             s.playerOpen,
+            !s.videoObscured,
           )),
       (_, _) => _scheduleCheckUpdateDialog(),
       fireImmediately: true,
@@ -374,11 +375,15 @@ class _HomeViewState extends ConsumerState<HomeView>
                                 math.max(1, ((w + gap) / (170 + gap)).floor());
                             final cardW = (w - gap * (cols - 1)) / cols;
                             final posterH = cardW * 1.4;
-                            final infoH = (st.listMode == ListMode.search ||
+                            final textScale = MediaQuery.textScalerOf(context)
+                                .scale(1.0)
+                                .clamp(1.0, 2.0);
+                            final baseInfoH = (st.listMode == ListMode.search ||
                                     st.listMode == ListMode.favorites ||
                                     st.listMode == ListMode.history)
                                 ? 82.0
                                 : 64.0;
+                            final infoH = baseInfoH * textScale;
                             final ratio = cardW / (posterH + infoH);
                             final isStatic = st.listMode == ListMode.favorites ||
                                 st.listMode == ListMode.history;

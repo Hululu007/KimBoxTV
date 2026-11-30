@@ -40,8 +40,8 @@ class UpdateAvailableDialog extends ConsumerWidget {
     } else if (upd.downloaded != null) {
       primaryLabel = upd.mode == 'installer' ? '立即安装' : '打开更新目录';
       primaryAction = () async {
-        await ctrl.applyUpdate();
-        if (context.mounted && upd.mode != 'installer') {
+        final ok = await ctrl.applyUpdate();
+        if (context.mounted && ok && upd.mode != 'installer') {
           Navigator.of(context).pop();
         }
       };

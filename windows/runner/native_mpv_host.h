@@ -91,6 +91,8 @@ class NativeMpvHost {
   std::atomic<bool> stop_events_{false};
   std::atomic<bool> playback_started_{false};
   std::atomic<bool> eof_reached_{false};
+  std::atomic<bool> expecting_start_file_{false};
+  std::atomic<uint64_t> media_gen_{0};
 
   std::mutex meta_mu_;
   std::string render_backend_ = "native_gpu";
@@ -99,6 +101,7 @@ class NativeMpvHost {
   int viewport_h_ = 0;
   bool visible_ = false;
   bool hide_cursor_ = false;
+  bool suppress_next_lbutton_up_ = false;
   POINT last_mouse_pt_{-1, -1};
   ULONGLONG last_move_tick_ = 0;
 

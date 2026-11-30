@@ -160,6 +160,7 @@ class JvmBridge {
 
     final completer = Completer<int>();
     _starting = completer.future;
+    _stopping = false;
 
     final t0 = DateTime.now();
     final args = [
@@ -180,6 +181,15 @@ class JvmBridge {
         workingDirectory: jvmDir,
         runInShell: false,
       );
+      if (_starting != completer.future) {
+        try {
+          proc.kill();
+        } catch (_) {}
+        if (!completer.isCompleted) {
+          completer.completeError(JvmException('服务已停止'));
+        }
+        return await completer.future;
+      }
       _proc = proc;
       try {
         await _processJobChannel.invokeMethod('adopt', proc.pid);
@@ -243,9 +253,9 @@ class JvmBridge {
         if (!done) {
           done = true;
           timer.cancel();
-          _starting = null;
+          if (_starting == completer.future) _starting = null;
           _lastError = _stopping ? '服务已停止' : '服务启动失败（code=$code）';
-          if (isCurrent) _stopping = false;
+          if (isCurrent || _proc == null) _stopping = false;
           if (!completer.isCompleted) {
             completer.completeError(JvmException(_lastError));
           }
@@ -269,11 +279,12 @@ class JvmBridge {
             _lastError = 'JVM 反复崩溃，已停止自动重启';
           }
         }
-        if (isCurrent) _stopping = false;
+        if (isCurrent || _proc == null) _stopping = false;
       });
     } catch (e) {
       _lastError = e.toString();
-      _starting = null;
+      if (_starting == completer.future) _starting = null;
+      _stopping = false;
       if (!completer.isCompleted) {
         completer.completeError(JvmException(_lastError));
       }

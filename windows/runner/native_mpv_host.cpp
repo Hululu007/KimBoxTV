@@ -400,14 +400,18 @@ void NativeMpvHost::EventLoop() {
         }
       }
     } else if (ev->event_id == kMpvEventStartFile) {
+      expecting_start_file_.store(false);
       eof_reached_.store(false);
     } else if (ev->event_id == kMpvEventEndFile && ev->data) {
       const auto* ef = static_cast<const MpvEventEndFile*>(ev->data);
-      if (ef->reason == 0 /* EOF */ || ef->reason == 4 /* ERROR */) {
+      if ((ef->reason == 0 /* EOF */ || ef->reason == 4 /* ERROR */) &&
+          !expecting_start_file_.load() && playback_started_.load()) {
+        const uint64_t gen = media_gen_.load();
         eof_reached_.store(true);
         if (host_hwnd_) {
           ::PostMessageW(host_hwnd_, kWmMpvEnded,
-                         static_cast<WPARAM>(ef->reason), 0);
+                         static_cast<WPARAM>(ef->reason),
+                         static_cast<LPARAM>(gen));
         }
       }
     }
@@ -493,11 +497,17 @@ LRESULT NativeMpvHost::HandleHostMessage(HWND hwnd,
       break;
     }
     case WM_LBUTTONDOWN: {
+      suppress_next_lbutton_up_ = false;
       if (!visible_ || !playback_started_.load()) return 0;
       if (flutter_hwnd_) ::SetFocus(flutter_hwnd_);
       return 0;
     }
     case WM_LBUTTONUP: {
+      if (suppress_next_lbutton_up_) {
+        suppress_next_lbutton_up_ = false;
+        ::KillTimer(hwnd, kTapTimerId);
+        return 0;
+      }
       if (!visible_ || !playback_started_.load()) {
         ::KillTimer(hwnd, kTapTimerId);
         return 0;
@@ -509,6 +519,7 @@ LRESULT NativeMpvHost::HandleHostMessage(HWND hwnd,
       return 0;
     }
     case WM_LBUTTONDBLCLK: {
+      suppress_next_lbutton_up_ = true;
       ::KillTimer(hwnd, kTapTimerId);
       if (!visible_ || !playback_started_.load()) return 0;
       if (flutter_hwnd_) ::SetFocus(flutter_hwnd_);
@@ -543,7 +554,8 @@ LRESULT NativeMpvHost::HandleHostMessage(HWND hwnd,
       return 0;
     }
     case kWmMpvEnded: {
-      if (channel_) {
+      if (channel_ && playback_started_.load() &&
+          static_cast<uint64_t>(lp) == media_gen_.load()) {
         channel_->InvokeMethod(
             "onEndFile",
             std::make_unique<flutter::EncodableValue>(static_cast<int>(wp)));
@@ -562,6 +574,7 @@ void NativeMpvHost::SetViewport(int x,
                                 bool hide_cursor) {
   if (!EnsureWindowCreated()) return;
   hide_cursor_ = hide_cursor;
+  if (!visible) suppress_next_lbutton_up_ = false;
   if (w < 1) w = 1;
   if (h < 1) h = 1;
   viewport_w_ = w;
@@ -643,6 +656,8 @@ bool NativeMpvHost::OpenMedia(const std::string& url,
   int pause_flag = 0;
   g_procs.set_property(ctx_, "pause", kMpvFormatFlag, &pause_flag);
 
+  media_gen_.fetch_add(1);
+  expecting_start_file_.store(true);
   eof_reached_.store(false);
   playback_started_.store(true);
 
@@ -668,6 +683,8 @@ void NativeMpvHost::ApplyHwdec(const std::string& mode) {
 void NativeMpvHost::StopPlayback() {
   {
     std::lock_guard<std::mutex> lock(mpv_mu_);
+    media_gen_.fetch_add(1);
+    expecting_start_file_.store(false);
     playback_started_.store(false);
     eof_reached_.store(false);
     if (ctx_) {

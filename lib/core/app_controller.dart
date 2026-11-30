@@ -102,7 +102,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.36',
+    this.version = '3.18.37',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -173,7 +173,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.36',
+      current: '3.18.37',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -380,6 +380,7 @@ class AppController extends StateNotifier<AppState> {
   int _playToken = 0;
   int _detailSeq = 0;
   int _homeSeq = 0;
+  int _catSeq = 0;
   int _allSourcesSeq = 0;
   int _searchSeq = 0;
   bool _pollingMpv = false;
@@ -489,7 +490,7 @@ class AppController extends StateNotifier<AppState> {
 
     // Auto-check updates 8s after startup + every 30min
     Future.delayed(const Duration(seconds: 8), () {
-      _startupUpdateCheck();
+      if (mounted) unawaited(_startupUpdateCheck());
     });
     _periodicUpdateTimer = Timer.periodic(
       const Duration(minutes: 30),
@@ -696,6 +697,7 @@ class AppController extends StateNotifier<AppState> {
     if (oldSpider.isNotEmpty) {
       await JvmBridge.resetAll().catchError((_) => false);
     }
+    if (!mounted || state.currentConfigId != row.id) return;
     if (hasCached) {
       final picked = _pickDefaultSite(cached.sites, row.defaultSite);
       state = state.copyWith(
@@ -772,6 +774,7 @@ class AppController extends StateNotifier<AppState> {
       unawaited(fetchRemote());
     }
 
+    if (!mounted || state.currentConfigId != row.id) return;
     if (state.sites.isNotEmpty) {
       CategoryScanner.invalidateCatCache(row.id, state.sites);
       await CategoryScanner.seedFromBaseline(row.id, state.sites);
@@ -1096,7 +1099,7 @@ class AppController extends StateNotifier<AppState> {
       showToast('刷新失败：$e', 3000);
     } finally {
       Future.delayed(const Duration(milliseconds: 600), () {
-        state = state.copyWith(refreshingHome: false);
+        if (mounted) state = state.copyWith(refreshingHome: false);
       });
     }
   }
@@ -1171,7 +1174,9 @@ class AppController extends StateNotifier<AppState> {
         footerText: _formatFooter(ListMode.home, '', 1, home.pagecount, home.total),
       );
     } catch (e) {
-      if (siteAtStart != state.activeSiteKey) return;
+      if (!mounted || myHomeSeq != _homeSeq || siteAtStart != state.activeSiteKey) {
+        return;
+      }
       state = state.copyWith(
         listLoading: false,
         statusMessage: '加载视频失败: $e',
@@ -1212,6 +1217,7 @@ class AppController extends StateNotifier<AppState> {
     final site = state.activeSite;
     if (site == null) return;
     final siteAtStart = site.key;
+    final myCatSeq = ++_catSeq;
 
     state = state.copyWith(
       listMode: ListMode.category,
@@ -1231,7 +1237,11 @@ class AppController extends StateNotifier<AppState> {
           ? await SpiderEngine.category(
               site, tid, 1, extend, site.effectiveJar(state.spiderJar))
           : await CmsEngine.getCategory(site, tid, 1);
-      if (siteAtStart != state.activeSiteKey || state.activeCategoryId != tid) {
+      if (!mounted ||
+          myCatSeq != _catSeq ||
+          siteAtStart != state.activeSiteKey ||
+          state.activeCategoryId != tid ||
+          state.listMode != ListMode.category) {
         return;
       }
       final favKeys = _favoriteKeySet();
@@ -1250,7 +1260,13 @@ class AppController extends StateNotifier<AppState> {
             ListMode.category, tid, 1, data.pagecount, data.total),
       );
     } catch (e) {
-      if (siteAtStart != state.activeSiteKey) return;
+      if (!mounted ||
+          myCatSeq != _catSeq ||
+          siteAtStart != state.activeSiteKey ||
+          state.activeCategoryId != tid ||
+          state.listMode != ListMode.category) {
+        return;
+      }
       state = state.copyWith(
         listLoading: false,
         statusMessage: '加载分类失败: $e',
@@ -1267,6 +1283,7 @@ class AppController extends StateNotifier<AppState> {
     final next = state.page + 1;
     final tid = state.activeCategoryId;
     final siteAtStart = site.key;
+    final myCatSeq = _catSeq;
 
     state = state.copyWith(
       listLoading: true,
@@ -1279,7 +1296,11 @@ class AppController extends StateNotifier<AppState> {
           ? await SpiderEngine.category(
               site, tid, next, extend, site.effectiveJar(state.spiderJar))
           : await CmsEngine.getCategory(site, tid, next);
-      if (siteAtStart != state.activeSiteKey || state.activeCategoryId != tid) {
+      if (!mounted ||
+          myCatSeq != _catSeq ||
+          siteAtStart != state.activeSiteKey ||
+          state.activeCategoryId != tid ||
+          state.listMode != ListMode.category) {
         return;
       }
       final favKeys = _favoriteKeySet();
@@ -1287,7 +1308,10 @@ class AppController extends StateNotifier<AppState> {
         v.faved = favKeys.contains('${site.key}|${v.vodId}');
       }
       final combined = [...state.videos, ...data.list];
-      final pc = data.pagecount > 0 ? data.pagecount : state.pagecount;
+      // 防止空页返回或页数上限异常导致首页滚动监听死循环请求后续空页
+      final pc = data.list.isEmpty
+          ? next
+          : (data.pagecount > 0 ? data.pagecount : state.pagecount);
       state = state.copyWith(
         listLoading: false,
         page: next,
@@ -1297,7 +1321,11 @@ class AppController extends StateNotifier<AppState> {
             _formatFooter(ListMode.category, tid, next, pc, state.totalCount),
       );
     } catch (e) {
-      if (siteAtStart != state.activeSiteKey || state.activeCategoryId != tid) {
+      if (!mounted ||
+          myCatSeq != _catSeq ||
+          siteAtStart != state.activeSiteKey ||
+          state.activeCategoryId != tid ||
+          state.listMode != ListMode.category) {
         return;
       }
       state = state.copyWith(
@@ -1355,6 +1383,7 @@ class AppController extends StateNotifier<AppState> {
   Future<void> doSearch(String rawKeyword) async {
     final wd = rawKeyword.trim();
     if (wd.isEmpty) return;
+    ++_catSeq;
     final mySeq = ++_searchSeq;
 
     if (state.searchScope == 'all') {
@@ -1545,6 +1574,7 @@ class AppController extends StateNotifier<AppState> {
   }
 
   void showFavorites() {
+    ++_catSeq;
     final favs = TvboxDb.listFavorites();
     final list = favs
         .map((f) => VideoItem(
@@ -1560,6 +1590,7 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(
       listMode: ListMode.favorites,
       activeCategoryId: '__fav__',
+      listLoading: false,
       videos: list,
       clearStatusMessage: list.isNotEmpty,
       statusMessage: list.isEmpty ? '还没有收藏。进入影片播放页后点右上角「☆ 收藏」。' : null,
@@ -1568,6 +1599,7 @@ class AppController extends StateNotifier<AppState> {
   }
 
   void showHistory() {
+    ++_catSeq;
     final hist = TvboxDb.listHistory(limit: 100);
     final favKeys = _favoriteKeySet();
     final list = hist
@@ -1588,6 +1620,7 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(
       listMode: ListMode.history,
       activeCategoryId: '__hist__',
+      listLoading: false,
       videos: list,
       clearStatusMessage: list.isNotEmpty,
       statusMessage: list.isEmpty ? '还没有播放记录。' : null,
@@ -2060,11 +2093,23 @@ class AppController extends StateNotifier<AppState> {
     bool spiderDirect = false,
   }) async {
     final myToken = ++_playToken;
+    _stopMpvPolling();
+    _tailSkipTimer?.cancel();
+    _tailSkipTimer = null;
+    _eofHandled = false;
+    _sawProgress = false;
     var url = rawUrl;
     var myHeaders = Map<String, String>.from(extraHeaders ?? const {});
     _lastGoodPos = resumeAt > 1 ? resumeAt : 0;
     _mediaHeaders = myHeaders;
     var fromSpider = spiderDirect;
+    state = state.copyWith(
+      mpv: MpvStateSnapshot(position: resumeAt > 0 ? resumeAt : 0),
+      clearAdDebug: true,
+      clearLastProbe: true,
+      adHitIndex: -1,
+      adSkipLocked: false,
+    );
 
     final detail = state.currentDetail;
     final activeForSpider =
@@ -2109,9 +2154,6 @@ class AppController extends StateNotifier<AppState> {
       }
     }
 
-    _tailSkipTimer?.cancel();
-    _tailSkipTimer = null;
-    _eofHandled = false;
     _sawProgress = false;
     showToast('正在加载视频...', 1500);
 
@@ -2265,26 +2307,29 @@ class AppController extends StateNotifier<AppState> {
         hwdecMode: state.hwdecMode,
         renderResMode: state.renderResMode,
       );
-      if (myToken != _playToken || !state.playerOpen) return;
+      if (!mounted || myToken != _playToken || !state.playerOpen) {
+        unawaited(mpvService.stop());
+        return;
+      }
       _startMpvPolling();
       Future.delayed(const Duration(milliseconds: 1500), () {
-        if (myToken == _playToken && state.playerOpen) {
+        if (mounted && myToken == _playToken && state.playerOpen) {
           unawaited(_refreshMpvMetaOnce());
         }
       });
       Future.delayed(const Duration(seconds: 3), () {
-        if (myToken == _playToken && state.playerOpen) {
+        if (mounted && myToken == _playToken && state.playerOpen) {
           unawaited(refreshTracks());
         }
       });
       Future.delayed(const Duration(seconds: 8), () {
-        if (myToken == _playToken && state.playerOpen) {
+        if (mounted && myToken == _playToken && state.playerOpen) {
           unawaited(refreshTracks());
         }
       });
       unawaited(_probeAndWarn(finalUrl, myToken, hlsResult: hlsResult, isHls: isHls));
     } catch (e) {
-      if (myToken == _playToken) {
+      if (mounted && myToken == _playToken) {
         showToast('mpv 启动失败：$e', 5000);
       }
     }
@@ -2322,20 +2367,25 @@ class AppController extends StateNotifier<AppState> {
   void _startMpvPolling() {
     _mpvPollTimer?.cancel();
     _pollingMpv = false;
+    final myToken = _playToken;
     _mpvPollTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
-      if (!state.playerOpen || _pollingMpv) return;
+      if (!mounted || !state.playerOpen || myToken != _playToken || _pollingMpv) {
+        return;
+      }
       _pollingMpv = true;
       try {
         final snap = await mpvService.pollState();
-        if (!state.playerOpen) return;
+        if (!mounted || !state.playerOpen || myToken != _playToken) return;
         if (snap.position > 5) _sawProgress = true;
         state = state.copyWith(mpv: snap);
 
         if (!_eofHandled) {
           if (_maybeSkipAd(snap.position)) return;
+          _updateAdHitDebug(snap.position);
+          _maybeAutoNext(snap);
+        } else {
+          _updateAdHitDebug(snap.position);
         }
-        _updateAdHitDebug(snap.position);
-        _maybeAutoNext(snap);
         saveHistory(force: false);
       } finally {
         _pollingMpv = false;
@@ -2467,16 +2517,24 @@ class AppController extends StateNotifier<AppState> {
     }
     final ep = source.episodes[next];
     final tokenBefore = _playToken;
-    state = state.copyWith(currentEpIdx: next);
+    _stopMpvPolling();
+    _lastGoodPos = 0;
+    state = state.copyWith(
+      currentEpIdx: next,
+      mpv: const MpvStateSnapshot(),
+      clearAdDebug: true,
+      clearLastProbe: true,
+    );
     showToast('即将播放：${ep.title}', 2600);
     Future.delayed(const Duration(milliseconds: 800), () {
-      if (state.playerOpen && _playToken == tokenBefore) {
+      if (mounted && state.playerOpen && _playToken == tokenBefore) {
         unawaited(playEpisode(ep.url, resumeAt: 0));
       }
     });
   }
 
   void saveHistory({bool force = false}) {
+    if (!state.playerOpen) return;
     final detail = state.currentDetail;
     final cur =
         _activePlayItem(detail, state.currentSourceIdx, state.currentEpIdx);
@@ -2542,7 +2600,11 @@ class AppController extends StateNotifier<AppState> {
     _detailSeq++;
     _playToken++;
     _tailSkipTimer?.cancel();
+    _tailSkipTimer = null;
     _stopMpvPolling();
+    _lastGoodPos = 0;
+    _eofHandled = false;
+    _sawProgress = false;
     await mpvService.stop();
 
     if (state.isFullscreen) {
@@ -2557,6 +2619,19 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(
       playerOpen: false,
       isFullscreen: false,
+      clearCurrentDetail: true,
+      currentSourceIdx: 0,
+      currentEpIdx: 0,
+      panelCollapsed: true,
+      mpv: const MpvStateSnapshot(),
+      tracks: const [],
+      currentSubId: 'no',
+      currentAudioId: '',
+      mpvMeta: const MpvMetaSnapshot(),
+      clearAdDebug: true,
+      clearLastProbe: true,
+      adHitIndex: -1,
+      adSkipLocked: false,
     );
 
     if (shouldReloadHome) {
@@ -2797,7 +2872,9 @@ class AppController extends StateNotifier<AppState> {
     _sourceCache[cacheKey] = (at: DateTime.now(), list: results);
     if (_sourceCache.length > 200) _sourceCache.remove(_sourceCache.keys.first);
 
-    if (mySeq != _allSourcesSeq || state.currentDetail?.vodName != name) return;
+    if (!mounted || mySeq != _allSourcesSeq || state.currentDetail?.vodName != name) {
+      return;
+    }
     state = state.copyWith(
       sameSources: results,
       sameSourcesLoading: false,
@@ -3088,6 +3165,7 @@ class AppController extends StateNotifier<AppState> {
 
   Future<void> _startupUpdateCheck() async {
     final s = await AppUpdater.check(force: true);
+    if (!mounted) return;
     _syncUpdateBadge(s);
     if (s.hasUpdate && s.latest != null && !state.updatePopupEnabled) {
       final ver = s.latest!.version;
@@ -3113,7 +3191,7 @@ class AppController extends StateNotifier<AppState> {
     if (force || (!s.checking && (s.latest == null && s.error.isEmpty || stale))) {
       s = await AppUpdater.check(force: force);
     }
-    _syncUpdateBadge(s);
+    if (mounted) _syncUpdateBadge(s);
     return s;
   }
 
@@ -3130,6 +3208,7 @@ class AppController extends StateNotifier<AppState> {
     showToast('开始下载新版本…', 3000);
     unawaited(
       AppUpdater.download().then((s) {
+        if (!mounted) return;
         _syncUpdateBadge(s);
         if (s.error.isNotEmpty) {
           showToast('下载失败：${s.error}', 6000);
@@ -3137,27 +3216,52 @@ class AppController extends StateNotifier<AppState> {
           showToast('新版本下载完成', 3500);
         }
       }).catchError((Object e) {
-        showToast('下载失败：$e', 6000);
+        if (mounted) showToast('下载失败：$e', 6000);
       }),
     );
     _updDownloadTimer?.cancel();
     _updDownloadTimer = Timer.periodic(const Duration(milliseconds: 300), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
       final s = AppUpdater.status();
       state = state.copyWith(updateStatus: s);
       if (!s.downloading) t.cancel();
     });
   }
 
-  Future<void> applyUpdate() async {
-    final r = await AppUpdater.apply();
-    if (r.action == 'installer') {
-      showToast('安装程序即将弹出，按提示完成安装，装完会自动启动新版本', 8000);
-      Future.delayed(const Duration(milliseconds: 1200), () {
-        exit(0);
-      });
-    } else {
-      showToast('已打开 data\\updates 文件夹：请把 zip 解压覆盖当前程序目录，然后重新打开', 10000);
+  Future<bool> applyUpdate() async {
+    try {
+      final r = await AppUpdater.apply();
+      if (!mounted) return false;
+      if (r.action == 'installer') {
+        showToast('安装程序即将弹出，按提示完成安装，装完会自动启动新版本', 8000);
+        Future.delayed(const Duration(milliseconds: 1200), () {
+          exit(0);
+        });
+      } else {
+        showToast('已打开 data\\updates 文件夹：请把 zip 解压覆盖当前程序目录，然后重新打开', 10000);
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        _syncUpdateBadge(AppUpdater.status());
+        showToast('应用更新失败：$e', 5000);
+      }
+      return false;
     }
+  }
+
+  ({int removed, int bytes}) cleanUpdateCache() {
+    final r = AppUpdater.cleanCache();
+    final s = AppUpdater.status();
+    if (mounted) _syncUpdateBadge(s);
+    showToast(
+      '已清理 ${r.removed} 个安装包，释放 ${(r.bytes / 1048576).round()} MB',
+      4000,
+    );
+    return r;
   }
 
   Future<void> restartJvm() async {

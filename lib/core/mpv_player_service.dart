@@ -230,6 +230,7 @@ class MpvPlayerService {
   double _lastRawPos = 0;
   DateTime _selfSeekUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool _playbackStarted = false;
+  int _opSeq = 0;
   bool _muted = false;
   double _volumeBeforeMute = 100;
   double _nativeVolume = 100;
@@ -542,6 +543,7 @@ class MpvPlayerService {
     String renderResMode = 'auto',
   }) async {
     ensureInitialized();
+    final op = ++_opSeq;
     _renderResMode =
         ['auto', '720', '1080'].contains(renderResMode) ? renderResMode : 'auto';
     _sourceWidth = 0;
@@ -575,8 +577,16 @@ class MpvPlayerService {
           }) ??
           false;
       if (!ok) {
-        _playbackStarted = false;
+        if (op == _opSeq) _playbackStarted = false;
         throw Exception('原生 libmpv 初始化或打开流失败，可在设置切回纹理兼容模式');
+      }
+      if (op != _opSeq) {
+        if (!_playbackStarted) {
+          try {
+            await _nativeChannel.invokeMethod('stop');
+          } catch (_) {}
+        }
+        return;
       }
       if (_muted) {
         await _nativeChannel.invokeMethod('setMute', {'muted': true});
@@ -606,6 +616,7 @@ class MpvPlayerService {
         ? Duration(milliseconds: (startPos * 1000).round())
         : null;
 
+    if (op != _opSeq) return;
     await player.open(
       Media(
         url,
@@ -614,6 +625,11 @@ class MpvPlayerService {
       ),
       play: true,
     );
+    if (op != _opSeq && !_playbackStarted) {
+      try {
+        await player.stop();
+      } catch (_) {}
+    }
   }
 
   Future<void> seekAbsolute(double seconds) async {
@@ -666,19 +682,23 @@ class MpvPlayerService {
   }
 
   Future<void> stop() async {
+    final op = ++_opSeq;
     _playbackStarted = false;
     _nativeEndSignaled = false;
     if (isNativeEngine) {
-      await setNativeViewport(visible: false);
       try {
         await _nativeChannel.invokeMethod('stop');
       } catch (_) {}
+      if (op != _opSeq) return;
+      await setNativeViewport(visible: false);
+      if (op != _opSeq) return;
       await clearNativeOverlays();
       return;
     }
     if (!_initialized) return;
     try {
       await player.pause();
+      if (op != _opSeq) return;
       await player.stop();
     } catch (_) {}
   }
@@ -781,10 +801,8 @@ class MpvPlayerService {
     }
 
     final inSelfSeek = DateTime.now().isBefore(_selfSeekUntil);
-    // 检测时间轴跳变（跨过 HLS DISCONTINUITY 后 time-pos 回零），用户主动 seek 窗口内不触发跳变补偿
-    if (!inSelfSeek &&
-        (rawVal - _lastRawPos).abs() > 15 &&
-        _lastRawPos > 0) {
+    // 仅当 HLS DISCONTINUITY 导致播放位置从较高秒数回零重置时才补偿时间轴，避免慢速 seek 触发误补偿
+    if (!inSelfSeek && rawVal < 20 && (_lastRawPos - rawVal) > 15) {
       final lastAbs = _lastRawPos + _timeOffset;
       _timeOffset = lastAbs - rawVal;
     }

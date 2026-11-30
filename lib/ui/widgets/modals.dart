@@ -717,12 +717,8 @@ class _ConfigManagerDialogState extends ConsumerState<_ConfigManagerDialog> {
                     padding: const EdgeInsets.symmetric(
                         horizontal: 10, vertical: 5),
                     onPressed: () {
-                      final r = AppUpdater.cleanCache();
+                      ctrl.cleanUpdateCache();
                       setState(_refreshLocalStats);
-                      ctrl.showToast(
-                        '已清理 ${r.removed} 个安装包，释放 ${(r.bytes / 1048576).round()} MB',
-                        4000,
-                      );
                     },
                   ),
                   KimButton(
