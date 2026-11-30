@@ -755,6 +755,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
             backgroundColor: KimTheme.accent,
             hoverBackgroundColor: KimTheme.accentHover,
             borderColor: KimTheme.accentHover,
+            hoverBorderColor: Colors.white,
             onTap: ctrl.closePlayer,
           ),
           const SizedBox(width: 4),
@@ -1021,7 +1022,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                 const SizedBox(width: 12),
                 KimButton(
                   label: st.panelCollapsed ? '展开 ▾' : '收起 ▴',
-                  variant: KimButtonVariant.ghost,
+                  variant: KimButtonVariant.primary,
+                  hoverBorderColor: Colors.white,
                   fontSize: 12,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -1128,57 +1130,14 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children: st.sameSources.map((s) {
-                          final active = s.siteKey == st.activeSiteKey;
-                          final metaColor = active
-                              ? Colors.white.withValues(alpha: 0.85)
-                              : (s.ms < 1000
-                                  ? KimTheme.green
-                                  : (s.ms < 2500
-                                      ? const Color(0xFF9FB3C0)
-                                      : KimTheme.amber));
-                          return Tooltip(
-                            message:
-                                '${s.siteName}\n线路: ${s.lines.join(' / ')}\n集数: ${s.episodes}\n响应: ${s.ms}ms',
-                            child: InkWell(
-                              canRequestFocus: false,
+                        children: [
+                          for (final s in st.sameSources)
+                            _SameSourceChip(
+                              source: s,
+                              active: s.siteKey == st.activeSiteKey,
                               onTap: () => ctrl.switchToSameSource(s),
-                              borderRadius: BorderRadius.circular(6),
-                              child: Container(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 240),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: active
-                                      ? KimTheme.accent
-                                      : const Color(0xFF252A31),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      s.siteName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          fontSize: 12, color: Colors.white),
-                                    ),
-                                    Text(
-                                      '${s.ms}ms · ${s.lines.length} 线路',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: metaColor,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             ),
-                          );
-                        }).toList(),
+                        ],
                       ),
 
                     const SizedBox(height: 8),
@@ -1348,6 +1307,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                         KimButton(
                           label: '🚀 用 PC 播放器播放',
                           variant: KimButtonVariant.primary,
+                          hoverBorderColor: Colors.white,
                           fontSize: 12,
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 6),
@@ -1770,6 +1730,7 @@ class _CtrlLabelButton extends StatefulWidget {
   final Color? backgroundColor;
   final Color? hoverBackgroundColor;
   final Color? borderColor;
+  final Color? hoverBorderColor;
 
   const _CtrlLabelButton({
     required this.label,
@@ -1778,6 +1739,7 @@ class _CtrlLabelButton extends StatefulWidget {
     this.backgroundColor,
     this.hoverBackgroundColor,
     this.borderColor,
+    this.hoverBorderColor,
   });
 
   @override
@@ -1810,7 +1772,10 @@ class _CtrlLabelButtonState extends State<_CtrlLabelButton> {
               color: bg,
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: border),
+              boxShadow: kimHoverBorderShadow(widget.hoverBorderColor, _hovered),
             ),
+            foregroundDecoration:
+                kimHoverBorderForeground(widget.hoverBorderColor, _hovered),
             alignment: Alignment.center,
             child: Text(
               widget.label,
@@ -2017,18 +1982,26 @@ class _SourceChip extends StatefulWidget {
 }
 
 class _SourceChipState extends State<_SourceChip> {
+  bool _hovered = false;
+
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             color: widget.active ? KimTheme.accent : const Color(0xFF252A31),
             borderRadius: BorderRadius.circular(6),
+            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
           ),
+          foregroundDecoration:
+              kimHoverBorderForeground(Colors.white, _hovered),
           child: Text(
             widget.label,
             style: TextStyle(
@@ -2069,18 +2042,20 @@ class _EpisodeChipState extends State<_EpisodeChip> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
           constraints: const BoxConstraints(maxWidth: 200),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: widget.active ? KimTheme.accent : const Color(0xFF242A32),
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
-              color: widget.active || _hovered
-                  ? KimTheme.accent
-                  : KimTheme.border,
+              color: widget.active ? KimTheme.accent : KimTheme.border,
             ),
+            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
           ),
+          foregroundDecoration:
+              kimHoverBorderForeground(Colors.white, _hovered),
           child: Text(
             widget.label,
             maxLines: 1,
@@ -2089,6 +2064,76 @@ class _EpisodeChipState extends State<_EpisodeChip> {
               fontSize: 14,
               fontWeight: widget.active ? FontWeight.bold : FontWeight.normal,
               color: KimTheme.text,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SameSourceChip extends StatefulWidget {
+  final SameSourceResult source;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _SameSourceChip({
+    required this.source,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  State<_SameSourceChip> createState() => _SameSourceChipState();
+}
+
+class _SameSourceChipState extends State<_SameSourceChip> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.source;
+    final metaColor = widget.active
+        ? Colors.white.withValues(alpha: 0.85)
+        : (s.ms < 1000
+            ? KimTheme.green
+            : (s.ms < 2500 ? const Color(0xFF9FB3C0) : KimTheme.amber));
+
+    return Tooltip(
+      message:
+          '${s.siteName}\n线路: ${s.lines.join(' / ')}\n集数: ${s.episodes}\n响应: ${s.ms}ms',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            constraints: const BoxConstraints(maxWidth: 240),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: widget.active ? KimTheme.accent : const Color(0xFF252A31),
+              borderRadius: BorderRadius.circular(6),
+              boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
+            ),
+            foregroundDecoration:
+                kimHoverBorderForeground(Colors.white, _hovered),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  s.siteName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                ),
+                Text(
+                  '${s.ms}ms · ${s.lines.length} 线路',
+                  style: TextStyle(fontSize: 10, color: metaColor),
+                ),
+              ],
             ),
           ),
         ),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +21,8 @@ import 'package:kimbox_tv/core/spider_jar_resolver.dart';
 import 'package:kimbox_tv/core/updater.dart';
 import 'package:kimbox_tv/ui/home_view.dart';
 import 'package:kimbox_tv/ui/player_view.dart';
+import 'package:kimbox_tv/ui/theme.dart';
+import 'package:kimbox_tv/ui/widgets/common_widgets.dart';
 import 'package:kimbox_tv/ui/widgets/poster_image_provider.dart';
 import 'package:kimbox_tv/ui/widgets/update_dialog.dart';
 import 'package:kimbox_tv/ui/widgets/vod_detail_dialog.dart';
@@ -1450,6 +1453,149 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.textContaining('超长测试片名'), findsOneWidget);
+    });
+
+    testWidgets(
+        'PlayerView 主页 and 展开 buttons share red styling and white hover border',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final spy = _UpdateSpyController();
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(body: PlayerView()),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final expandFinder = find.widgetWithText(KimButton, '展开 ▾');
+      expect(expandFinder, findsOneWidget);
+      final expandBtn = tester.widget<KimButton>(expandFinder);
+      expect(expandBtn.variant, KimButtonVariant.primary);
+      expect(expandBtn.hoverBorderColor, Colors.white);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      for (final targetFinder in [find.text('主页'), expandFinder]) {
+        await mouse.moveTo(tester.getCenter(targetFinder));
+        await tester.pumpAndSettle();
+        final animated = tester.widget<AnimatedContainer>(
+          find
+              .ancestor(
+                of: find.text(targetFinder == expandFinder ? '展开 ▾' : '主页'),
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        final dec = animated.decoration! as BoxDecoration;
+        expect(dec.color, KimTheme.accentHover);
+        final fgDec = animated.foregroundDecoration! as BoxDecoration;
+        expect(fgDec.border?.top.color, Colors.white);
+      }
+    });
+
+    testWidgets(
+        'PlayerView expanded panel sources, episodes, same-source cards, and external play show white hover border',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final spy = _UpdateSpyController();
+      spy.state = spy.state.copyWith(
+        playerOpen: true,
+        panelCollapsed: false,
+        currentDetail: VideoDetail(
+          vodId: 'v1',
+          vodName: '测试剧集',
+          playSources: const [
+            PlaySource(
+              sourceName: 'liangzi',
+              episodes: [
+                Episode(title: '第01集', url: 'https://example.com/1.m3u8'),
+              ],
+            ),
+          ],
+        ),
+        sameSources: const [
+          SameSourceResult(
+            siteKey: 's2',
+            siteName: 'TV-量子',
+            vodId: 'v2',
+            vodName: '测试剧集',
+            pic: '',
+            lines: ['lzm3u8'],
+            episodes: 1,
+            ms: 420,
+          ),
+        ],
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(body: PlayerView()),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      for (final label in ['liangzi', '第01集', 'TV-量子', '🚀 用 PC 播放器播放']) {
+        final finder = find.text(label);
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await mouse.moveTo(tester.getCenter(finder));
+        await tester.pumpAndSettle();
+        final animated = tester.widget<AnimatedContainer>(
+          find
+              .ancestor(
+                of: finder,
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        final fgDec = animated.foregroundDecoration! as BoxDecoration;
+        expect(fgDec.border?.top.color, Colors.white);
+      }
     });
   });
 }

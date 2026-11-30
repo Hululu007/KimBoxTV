@@ -2,6 +2,29 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import 'poster_image_provider.dart';
 
+List<BoxShadow>? kimHoverBorderShadow(Color? borderColor, bool active) {
+  if (!active || borderColor == null) return null;
+  return [
+    BoxShadow(
+      color: borderColor.withValues(alpha: 0.25),
+      blurRadius: 8,
+    ),
+  ];
+}
+
+BoxDecoration? kimHoverBorderForeground(
+  Color? borderColor,
+  bool active, {
+  double radius = 6,
+  double width = 1.5,
+}) {
+  if (!active || borderColor == null) return null;
+  return BoxDecoration(
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(color: borderColor, width: width),
+  );
+}
+
 enum KimButtonVariant { primary, secondary, ghost, cyan }
 
 class KimButton extends StatefulWidget {
@@ -13,6 +36,7 @@ class KimButton extends StatefulWidget {
   final double fontSize;
   final String? tooltip;
   final bool hasRedDot;
+  final Color? hoverBorderColor;
 
   const KimButton({
     super.key,
@@ -24,6 +48,7 @@ class KimButton extends StatefulWidget {
     this.fontSize = 14,
     this.tooltip,
     this.hasRedDot = false,
+    this.hoverBorderColor,
   });
 
   @override
@@ -68,6 +93,12 @@ class _KimButtonState extends State<KimButton> {
             border: widget.variant == KimButtonVariant.cyan
                 ? Border.all(color: KimTheme.cyan)
                 : null,
+            boxShadow:
+                kimHoverBorderShadow(widget.hoverBorderColor, !disabled && _hovered),
+          ),
+          foregroundDecoration: kimHoverBorderForeground(
+            widget.hoverBorderColor,
+            !disabled && _hovered,
           ),
           child: widget.child ??
               Text(
