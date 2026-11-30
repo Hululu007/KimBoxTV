@@ -98,10 +98,11 @@ class AppState {
   final JvmStatusSnapshot jvmStatus;
   final UpdateStatusSnapshot updateStatus;
   final bool hasUpdateBadge;
+  final bool updatePopupEnabled;
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.35',
+    this.version = '3.18.36',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -172,7 +173,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.35',
+      current: '3.18.36',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -182,6 +183,7 @@ class AppState {
       error: '',
     ),
     this.hasUpdateBadge = false,
+    this.updatePopupEnabled = true,
     this.bossKeyShortcut = 'Alt+Q',
   });
 
@@ -260,6 +262,7 @@ class AppState {
     JvmStatusSnapshot? jvmStatus,
     UpdateStatusSnapshot? updateStatus,
     bool? hasUpdateBadge,
+    bool? updatePopupEnabled,
     String? bossKeyShortcut,
   }) {
     return AppState(
@@ -334,6 +337,7 @@ class AppState {
       jvmStatus: jvmStatus ?? this.jvmStatus,
       updateStatus: updateStatus ?? this.updateStatus,
       hasUpdateBadge: hasUpdateBadge ?? this.hasUpdateBadge,
+      updatePopupEnabled: updatePopupEnabled ?? this.updatePopupEnabled,
       bossKeyShortcut: bossKeyShortcut ?? this.bossKeyShortcut,
     );
   }
@@ -407,6 +411,8 @@ class AppController extends StateNotifier<AppState> {
   final Map<String, ({DateTime at, List<SameSourceResult> list})> _sourceCache =
       {};
   bool _spiderPingRunning = false;
+  String _sessionPromptedUpdateVersion = '';
+  String _sessionToastUpdateVersion = '';
 
   Future<void> init(String version) async {
     AppUpdater.currentVersion = version;
@@ -438,6 +444,7 @@ class AppController extends StateNotifier<AppState> {
         ['native', 'texture'].contains(rawEngine) ? rawEngine : 'native';
     final osdVisible = _prefs.getString('tvbox_osd') == '1';
     final adDebugVisible = _prefs.getString('tvbox_addebug') == '1';
+    final updatePopupEnabled = _prefs.getString('tvbox_upd_popup') != '0';
 
     final players = PlayerLauncher.listAvailable();
     final selectedPlayer = players.any((p) => p.id == playerPref)
@@ -469,6 +476,7 @@ class AppController extends StateNotifier<AppState> {
       renderEngine: renderEngine,
       osdVisible: osdVisible,
       adDebugVisible: adDebugVisible,
+      updatePopupEnabled: updatePopupEnabled,
       bossKeyShortcut: BossKeyService.currentShortcut,
       configs: TvboxDb.listConfigs(),
       updateStatus: AppUpdater.status(),
@@ -3030,24 +3038,71 @@ class AppController extends StateNotifier<AppState> {
 
   /* ==================== 更新 / JVM / 缓存清理 / 摸鱼键 ==================== */
 
+  String get skippedUpdateVersion => _prefs.getString('tvbox_upd_seen') ?? '';
+
+  static bool shouldShowUpdateBadge({
+    required UpdateStatusSnapshot status,
+    required String skippedVersion,
+  }) {
+    return status.hasUpdate &&
+        status.downloaded == null &&
+        !status.downloading &&
+        status.latest?.version != skippedVersion;
+  }
+
+  static bool shouldAutoPromptUpdate({
+    required bool popupEnabled,
+    required bool playerOpen,
+    required UpdateStatusSnapshot status,
+    required String skippedVersion,
+    required String sessionPromptedVersion,
+  }) {
+    final ver = status.latest?.version ?? '';
+    return popupEnabled &&
+        !playerOpen &&
+        status.hasUpdate &&
+        ver.isNotEmpty &&
+        ver != skippedVersion &&
+        ver != sessionPromptedVersion;
+  }
+
+  void setUpdatePopupEnabled(bool enabled) {
+    _prefs.setString('tvbox_upd_popup', enabled ? '1' : '0');
+    state = state.copyWith(updatePopupEnabled: enabled);
+  }
+
+  bool consumeShouldShowUpdatePopup() {
+    final upd = state.updateStatus;
+    if (!shouldAutoPromptUpdate(
+      popupEnabled: state.updatePopupEnabled,
+      playerOpen: state.playerOpen,
+      status: upd,
+      skippedVersion: skippedUpdateVersion,
+      sessionPromptedVersion: _sessionPromptedUpdateVersion,
+    )) {
+      return false;
+    }
+    _sessionPromptedUpdateVersion = upd.latest!.version;
+    return true;
+  }
+
   Future<void> _startupUpdateCheck() async {
     final s = await AppUpdater.check(force: true);
     _syncUpdateBadge(s);
-    if (s.hasUpdate && s.latest != null) {
-      final seen = _prefs.getString('tvbox_upd_seen') ?? '';
-      if (seen != s.latest!.version) {
-        await _prefs.setString('tvbox_upd_seen', s.latest!.version);
-        showToast('发现新版本 v${s.latest!.version}，可在顶栏「管理 → 版本更新」一键更新', 7000);
+    if (s.hasUpdate && s.latest != null && !state.updatePopupEnabled) {
+      final ver = s.latest!.version;
+      if (skippedUpdateVersion != ver && _sessionToastUpdateVersion != ver) {
+        _sessionToastUpdateVersion = ver;
+        showToast('发现新版本 v$ver，可在顶栏「管理 → 版本更新」一键更新', 7000);
       }
     }
   }
 
   void _syncUpdateBadge(UpdateStatusSnapshot s) {
-    final seen = _prefs.getString('tvbox_upd_seen') ?? '';
-    final badge = s.hasUpdate &&
-        s.downloaded == null &&
-        !s.downloading &&
-        s.latest?.version != seen;
+    final badge = shouldShowUpdateBadge(
+      status: s,
+      skippedVersion: skippedUpdateVersion,
+    );
     state = state.copyWith(updateStatus: s, hasUpdateBadge: badge);
   }
 
@@ -3066,6 +3121,7 @@ class AppController extends StateNotifier<AppState> {
     final v = state.updateStatus.latest?.version;
     if (v == null || v.isEmpty) return;
     _prefs.setString('tvbox_upd_seen', v);
+    _sessionPromptedUpdateVersion = v;
     state = state.copyWith(hasUpdateBadge: false);
     showToast('已忽略 v$v，之后可在「管理 → 版本更新」里手动更新', 5000);
   }
@@ -3085,7 +3141,7 @@ class AppController extends StateNotifier<AppState> {
       }),
     );
     _updDownloadTimer?.cancel();
-    _updDownloadTimer = Timer.periodic(const Duration(milliseconds: 500), (t) {
+    _updDownloadTimer = Timer.periodic(const Duration(milliseconds: 300), (t) {
       final s = AppUpdater.status();
       state = state.copyWith(updateStatus: s);
       if (!s.downloading) t.cancel();

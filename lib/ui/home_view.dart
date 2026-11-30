@@ -10,6 +10,7 @@ import '../core/search_suggest_service.dart';
 import 'theme.dart';
 import 'widgets/common_widgets.dart';
 import 'widgets/modals.dart';
+import 'widgets/update_dialog.dart';
 import 'widgets/vod_detail_dialog.dart';
 
 class HomeView extends ConsumerStatefulWidget {
@@ -33,6 +34,7 @@ class _HomeViewState extends ConsumerState<HomeView>
   int _highlightIdx = -1;
   int _suggestSeq = 0;
   bool _suggestLoading = false;
+  bool _updateDialogOpen = false;
 
   @override
   void initState() {
@@ -55,7 +57,33 @@ class _HomeViewState extends ConsumerState<HomeView>
       },
       fireImmediately: true,
     );
+    ref.listenManual<(bool, String?, bool, bool)>(
+      appControllerProvider.select((s) => (
+            s.updateStatus.hasUpdate,
+            s.updateStatus.latest?.version,
+            s.updatePopupEnabled,
+            s.playerOpen,
+          )),
+      (_, _) => _scheduleCheckUpdateDialog(),
+      fireImmediately: true,
+    );
     _scrollCtrl.addListener(_onScroll);
+  }
+
+  void _scheduleCheckUpdateDialog() {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || _updateDialogOpen) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (!ref.read(appControllerProvider.notifier).consumeShouldShowUpdatePopup()) {
+        return;
+      }
+      _updateDialogOpen = true;
+      try {
+        await showUpdateAvailableDialog(context);
+      } finally {
+        _updateDialogOpen = false;
+      }
+    });
   }
 
   @override
@@ -625,7 +653,10 @@ class _HomeViewState extends ConsumerState<HomeView>
                         hasRedDot: st.hasUpdateBadge,
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 8),
-                        onPressed: () => showConfigManagerDialog(context),
+                        onPressed: () async {
+                          await showConfigManagerDialog(context);
+                          if (mounted) _scheduleCheckUpdateDialog();
+                        },
                       ),
                       const SizedBox(width: 4),
                       // 站点切换组

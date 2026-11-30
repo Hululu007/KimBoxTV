@@ -17,9 +17,11 @@ import 'package:kimbox_tv/core/paths.dart';
 import 'package:kimbox_tv/core/search_suggest_service.dart';
 import 'package:kimbox_tv/core/settings_store.dart';
 import 'package:kimbox_tv/core/spider_jar_resolver.dart';
+import 'package:kimbox_tv/core/updater.dart';
 import 'package:kimbox_tv/ui/home_view.dart';
 import 'package:kimbox_tv/ui/player_view.dart';
 import 'package:kimbox_tv/ui/widgets/poster_image_provider.dart';
+import 'package:kimbox_tv/ui/widgets/update_dialog.dart';
 import 'package:kimbox_tv/ui/widgets/vod_detail_dialog.dart';
 import 'package:path/path.dart' as p;
 
@@ -1070,7 +1072,187 @@ void main() {
       expect(recordedPlays.single.epIdx, 2);
       expect(recordedPlays.single.resumeAt, 125.0);
     });
+
+    test(
+        'AppController updatePopupEnabled gating respects popup toggle, playerOpen, skipped & session version',
+        () async {
+      final tmp = await Directory.systemTemp.createTemp('kimbox_upd_popup_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final settingsPath = p.join(tmp.path, 'settings.json');
+      final store = LocalSettingsStore()..load(customFilePath: settingsPath);
+      expect(store.getString('tvbox_upd_popup') != '0', isTrue);
+      await store.setString('tvbox_upd_popup', '0');
+      final reloaded = LocalSettingsStore()..load(customFilePath: settingsPath);
+      expect(reloaded.getString('tvbox_upd_popup') != '0', isFalse);
+
+      const snap = UpdateStatusSnapshot(
+        current: '3.18.35',
+        mode: 'installer',
+        checking: false,
+        lastCheck: 1,
+        hasUpdate: true,
+        latest: ReleaseInfo(
+          version: '3.18.36',
+          tag: 'v3.18.36',
+          notes: '新增弹窗更新提示',
+          htmlUrl: 'https://github.com/jacurtwong/KimBoxTV/releases/tag/v3.18.36',
+          publishedAt: '2026-11-30',
+          assets: [
+            UpdateAsset(
+              name: 'KimBoxTV_v3.18.36_Setup.exe',
+              url: 'https://example.com/setup.exe',
+              size: 128000000,
+            ),
+          ],
+        ),
+        asset: UpdateAsset(
+          name: 'KimBoxTV_v3.18.36_Setup.exe',
+          url: 'https://example.com/setup.exe',
+          size: 128000000,
+        ),
+        downloading: false,
+        progress: 0,
+        error: '',
+      );
+
+      expect(
+        AppController.shouldAutoPromptUpdate(
+          popupEnabled: true,
+          playerOpen: false,
+          status: snap,
+          skippedVersion: '',
+          sessionPromptedVersion: '',
+        ),
+        isTrue,
+      );
+      expect(
+        AppController.shouldAutoPromptUpdate(
+          popupEnabled: false,
+          playerOpen: false,
+          status: snap,
+          skippedVersion: '',
+          sessionPromptedVersion: '',
+        ),
+        isFalse,
+      );
+      expect(
+        AppController.shouldAutoPromptUpdate(
+          popupEnabled: true,
+          playerOpen: true,
+          status: snap,
+          skippedVersion: '',
+          sessionPromptedVersion: '',
+        ),
+        isFalse,
+      );
+      expect(
+        AppController.shouldAutoPromptUpdate(
+          popupEnabled: true,
+          playerOpen: false,
+          status: snap,
+          skippedVersion: '3.18.36',
+          sessionPromptedVersion: '',
+        ),
+        isFalse,
+      );
+      expect(
+        AppController.shouldShowUpdateBadge(
+          status: snap,
+          skippedVersion: '',
+        ),
+        isTrue,
+      );
+      expect(
+        AppController.shouldShowUpdateBadge(
+          status: snap,
+          skippedVersion: '3.18.36',
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets(
+        'UpdateAvailableDialog displays release notes and invokes direct download or skip',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final spy = _UpdateSpyController();
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(body: UpdateAvailableDialog()),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('发现新版本 v3.18.36'), findsOneWidget);
+      expect(find.text('支持一键下载更新与进度展示'), findsOneWidget);
+      expect(find.text('立即更新'), findsOneWidget);
+
+      await tester.tap(find.text('立即更新'));
+      await tester.pump();
+      expect(spy.downloadCalls, 1);
+
+      await tester.tap(find.text('忽略此版本'));
+      await tester.pumpAndSettle();
+      expect(spy.skipCalls, 1);
+    });
   });
+}
+
+class _UpdateSpyController extends AppController {
+  int downloadCalls = 0;
+  int skipCalls = 0;
+
+  _UpdateSpyController() {
+    state = state.copyWith(
+      updateStatus: const UpdateStatusSnapshot(
+        current: '3.18.35',
+        mode: 'installer',
+        checking: false,
+        lastCheck: 1,
+        hasUpdate: true,
+        latest: ReleaseInfo(
+          version: '3.18.36',
+          tag: 'v3.18.36',
+          notes: '支持一键下载更新与进度展示',
+          htmlUrl: '',
+          publishedAt: '2026-11-30',
+          assets: [],
+        ),
+        asset: UpdateAsset(
+          name: 'KimBoxTV_v3.18.36_Setup.exe',
+          url: '',
+          size: 128000000,
+        ),
+        downloading: false,
+        progress: 0,
+        error: '',
+      ),
+    );
+  }
+
+  @override
+  Future<void> startUpdateDownload() async {
+    downloadCalls++;
+  }
+
+  @override
+  void skipUpdateVersion() {
+    skipCalls++;
+  }
 }
 
 class _DetailPlaySpyController extends AppController {

@@ -725,6 +725,18 @@ class _ConfigManagerDialogState extends ConsumerState<_ConfigManagerDialog> {
                       );
                     },
                   ),
+                  KimButton(
+                    label: st.updatePopupEnabled ? '弹窗提醒：开启' : '弹窗提醒：关闭',
+                    variant: st.updatePopupEnabled
+                        ? KimButtonVariant.cyan
+                        : KimButtonVariant.ghost,
+                    fontSize: 12,
+                    tooltip: '发现新版本时自动弹出更新提示框（默认开启）',
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    onPressed: () =>
+                        ctrl.setUpdatePopupEnabled(!st.updatePopupEnabled),
+                  ),
                   Text(
                     '$updCacheText $updProgressSuffix',
                     style: const TextStyle(
