@@ -4,6 +4,12 @@
 
 ---
 
+## 演示视频
+
+https://github.com/user-attachments/assets/ea4a77e5-6b72-46b6-a816-e3ffa1584128
+
+---
+
 ## 播放器简介
 
 KimBoxTV 面向 Windows PC 桌面观影场景，在精简手机端冗余交互的同时保留完整的源管理与播放能力：
