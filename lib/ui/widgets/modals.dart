@@ -874,6 +874,127 @@ class _ConfigManagerDialogState extends ConsumerState<_ConfigManagerDialog> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              // 海报缓存自动清理：保留天数
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    '海报保留：',
+                    style: TextStyle(fontSize: 12, color: KimTheme.textMuted),
+                  ),
+                  for (final preset in const [
+                    (7, '7天'),
+                    (15, '15天'),
+                    (30, '30天'),
+                    (90, '90天'),
+                    (0, '不限'),
+                  ])
+                    KimButton(
+                      label: preset.$2,
+                      variant: st.posterCacheMaxDays == preset.$1
+                          ? KimButtonVariant.cyan
+                          : KimButtonVariant.ghost,
+                      fontSize: 12,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      onPressed: () => ctrl.setPosterCacheMaxDays(preset.$1),
+                    ),
+                  KimButton(
+                    label: const {0, 7, 15, 30, 90}
+                            .contains(st.posterCacheMaxDays)
+                        ? '自定义'
+                        : '自定义(${st.posterCacheMaxDays}天)',
+                    variant: const {0, 7, 15, 30, 90}
+                            .contains(st.posterCacheMaxDays)
+                        ? KimButtonVariant.ghost
+                        : KimButtonVariant.cyan,
+                    fontSize: 12,
+                    tooltip: '自定义本地海报缓存保留天数（0 表示不按天数清理）',
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    onPressed: () async {
+                      final ans = await showAskTextDialog(
+                        context,
+                        title: '自定义海报保留天数',
+                        hint: '输入保留天数（1～3650 天，输入 0 表示不按天数清理）',
+                        placeholder: '例如 45',
+                        prefill: '${st.posterCacheMaxDays}',
+                      );
+                      if (ans == null || !context.mounted) return;
+                      final parsed = int.tryParse(ans.value.trim());
+                      if (parsed == null || parsed < 0 || parsed > 3650) {
+                        ctrl.showToast('请输入 0～3650 的整数天数', 2600);
+                        return;
+                      }
+                      await ctrl.setPosterCacheMaxDays(parsed);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              // 海报缓存自动清理：容量上限
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    '海报上限：',
+                    style: TextStyle(fontSize: 12, color: KimTheme.textMuted),
+                  ),
+                  for (final preset in const [
+                    (200, '200MB'),
+                    (500, '500MB'),
+                    (1024, '1GB'),
+                    (2048, '2GB'),
+                    (0, '不限'),
+                  ])
+                    KimButton(
+                      label: preset.$2,
+                      variant: st.posterCacheMaxMb == preset.$1
+                          ? KimButtonVariant.cyan
+                          : KimButtonVariant.ghost,
+                      fontSize: 12,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      onPressed: () => ctrl.setPosterCacheMaxMb(preset.$1),
+                    ),
+                  KimButton(
+                    label: const {0, 200, 500, 1024, 2048}
+                            .contains(st.posterCacheMaxMb)
+                        ? '自定义'
+                        : '自定义(${st.posterCacheMaxMb}MB)',
+                    variant: const {0, 200, 500, 1024, 2048}
+                            .contains(st.posterCacheMaxMb)
+                        ? KimButtonVariant.ghost
+                        : KimButtonVariant.cyan,
+                    fontSize: 12,
+                    tooltip: '自定义本地海报磁盘容量上限（50～51200 MB，或 0 表示不限）',
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    onPressed: () async {
+                      final ans = await showAskTextDialog(
+                        context,
+                        title: '自定义海报缓存上限 (MB)',
+                        hint: '输入磁盘上限（50～51200 MB，或输入 0 表示不限容量）',
+                        placeholder: '例如 800',
+                        prefill: '${st.posterCacheMaxMb}',
+                      );
+                      if (ans == null || !context.mounted) return;
+                      final parsed = int.tryParse(ans.value.trim());
+                      if (parsed == null ||
+                          (parsed != 0 && (parsed < 50 || parsed > 51200))) {
+                        ctrl.showToast('请输入 0 或 50～51200 的整数 MB', 2600);
+                        return;
+                      }
+                      await ctrl.setPosterCacheMaxMb(parsed);
+                    },
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               Container(
                 width: double.infinity,
@@ -910,11 +1031,20 @@ class _ConfigManagerDialogState extends ConsumerState<_ConfigManagerDialog> {
                         final info = ctrl.getAppCacheInfo();
                         final locText =
                             info.path.isNotEmpty ? info.path : r'data\cache';
+                        final daysDesc = st.posterCacheMaxDays == 0
+                            ? '不限天数'
+                            : '${st.posterCacheMaxDays} 天';
+                        final mbDesc = st.posterCacheMaxMb == 0
+                            ? '不限大小'
+                            : (st.posterCacheMaxMb >= 1024 &&
+                                    st.posterCacheMaxMb % 1024 == 0
+                                ? '${st.posterCacheMaxMb ~/ 1024} GB'
+                                : '${st.posterCacheMaxMb} MB');
                         final ok = await showKimConfirmDialog(
                           context,
                           title: '清理缓存',
                           message:
-                              '检测到当前图片与运行缓存：${info.sizeMB} MB。\n\n• 存放位置：$locText\n• 说明：仅清理接口/分类快照缓存与内存海报缓存（及旧版遗留缓存），绝不影响您的配置源、收藏和播放历史。\n\n确定要立即清理缓存吗？',
+                              '检测到当前图片与运行缓存：${info.sizeMB} MB。\n\n• 存放位置：$locText\n• 自动策略：$daysDesc / $mbDesc\n• 说明：将清理本地海报磁盘缓存、豆瓣兜底快照、分类快照及内存图片缓存（及旧版遗留缓存），绝不影响您的配置源、收藏和播放历史。\n\n确定要立即清理缓存吗？',
                         );
                         if (ok && context.mounted) {
                           final freed = ctrl.cleanAppCacheNow();

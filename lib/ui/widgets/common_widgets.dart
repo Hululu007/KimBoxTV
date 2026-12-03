@@ -383,13 +383,9 @@ class _PosterImageState extends State<PosterImage> {
     }
 
     final canFallbackWithReferer = !_useRefererFallback &&
-        provider is! DoubanPosterImage &&
-        provider is! SitePosterImage &&
-        provider is! MemoryImage &&
-        provider is! ResizeImage;
-    final canFallbackResize = !_useRefererFallback &&
-        provider is ResizeImage &&
-        provider.imageProvider is NetworkImage;
+        provider is SitePosterImage &&
+        provider.source.headers.isEmpty &&
+        !provider.retryWithoutReferer;
 
     return Image(
       image: provider,
@@ -397,7 +393,7 @@ class _PosterImageState extends State<PosterImage> {
       gaplessPlayback: true,
       filterQuality: FilterQuality.low,
       errorBuilder: (_, _, _) {
-        if (canFallbackWithReferer || canFallbackResize) {
+        if (canFallbackWithReferer) {
           PaintingBinding.instance.imageCache.evict(provider);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) setState(() => _useRefererFallback = true);

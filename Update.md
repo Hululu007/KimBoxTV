@@ -5,6 +5,20 @@
 
 ---
 
+## v3.18.41
+- **版本**：`3.18.41`
+- **日期**：`2026-12-03`
+- **标题**：全站海报磁盘持久化缓存（可自定义自动清理策略）与豆瓣片单实时拉取＋离线快照降级保护
+- **背景**：此前 `DoubanPosterImage` 与站源普通海报均仅依赖进程内 `imageCache`，每次关闭软件即清空缓存并在下次启动时重新向图床并发全量拉图，既影响二次打开加载速度，也增加豆瓣图床频控风险；同时 `DoubanRepository` 采用 8 分钟固定内存缓存，未能兼顾「每次重开实时拉取最新片单」与「限流/断网时不白屏」的双重需求。
+- **改动**：
+  - **全站海报磁盘缓存与并发限流（`lib/core/poster_disk_cache.dart`、`lib/ui/widgets/poster_image_provider.dart`、`lib/ui/widgets/common_widgets.dart`）**：新增 `PosterDiskCache`，统一将豆瓣海报与全部普通站源海报按 URL SHA-256 原子落盘至 `data/cache/posters/`（仅在图片解码合法后写盘，避免防盗链错误页污染；坏文件解码失败自动剔除重下），命中缓存时 0 网络请求直接解码并刷新访问时间戳；将 `posterImageProvider` 普通直连地址统一收口至 `SitePosterImage`（保留失败后同域 `Referer` 自动回退），并为 `_sharedPosterClient` 配置 `maxConnectionsPerHost = 6` 及豆瓣/站源并发下载信号量防止突发并发触发风控；
+  - **豆瓣片单启动实时拉取＋兜底快照（`lib/core/douban_repository.dart`、`lib/core/app_controller.dart`）**：移除跨重启固定过期时效，每次打开软件首次加载榜单均实时向豆瓣请求最新片单（单次运行内切换分类仍复用内存缓存、手动点刷新仍强制直连）；成功数据自动持久化至 `data/cache/douban/lists/`，若遭遇断网或 `403/418/429` 频控则自动进入 10 分钟冷却保护并无缝降级展示上次缓存片单（底部标注「离线缓存」并轻提示）；
+  - **自定义自动清理策略与管理面板设置（`lib/core/app_controller.dart`、`lib/ui/widgets/modals.dart`）**：新增 `posterCacheMaxDays`（默认 `30 天`，`tvbox_poster_cache_days`）与 `posterCacheMaxMb`（默认 `500 MB`，`tvbox_poster_cache_max_mb`）持久化配置，启动 5 秒后后台低优先级自动按保留天数及最久未访问（LRU）淘汰超限海报（压回 90% 安全水位）；在「系统与配置管理」弹窗提供 `7天/15天/30天/90天/不限/自定义` 与 `200MB/500MB/1GB/2GB/不限/自定义` 选项，并保持与「清理缓存」一键清空联动。
+- **验证**：更新 `PosterImageProvider` 路由断言，新增 `PosterDiskCache` 命中/淘汰单测、`DoubanRepository` 跨重启实时拉取与 403/429 降级快照测试，以及「管理」弹窗海报保留天数/容量上限交互控件测试；`flutter analyze` 与 `flutter test` 全通过。
+- **已知边界 / 回滚方式**：磁盘缓存全部隔离于 `data/cache/` 下，可在「管理 → 清理缓存」随时手动一键清空；将「海报保留」或「海报上限」设为 `不限` 即停用对应维度的自动淘汰；如需代码回退可恢复至 `v3.18.40`。
+
+---
+
 ## v3.18.40
 - **版本**：`3.18.40`
 - **日期**：`2026-12-03`

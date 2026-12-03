@@ -19,6 +19,7 @@ import 'models.dart';
 import 'mpv_player_service.dart';
 import 'paths.dart';
 import 'player_launcher.dart';
+import 'poster_disk_cache.dart';
 import 'settings_store.dart';
 import 'spider_engine.dart';
 import 'spider_jar_resolver.dart';
@@ -101,10 +102,12 @@ class AppState {
   final bool hasUpdateBadge;
   final bool updatePopupEnabled;
   final bool doubanHotEnabled;
+  final int posterCacheMaxDays;
+  final int posterCacheMaxMb;
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.40',
+    this.version = '3.18.41',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -175,7 +178,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.40',
+      current: '3.18.41',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -187,6 +190,8 @@ class AppState {
     this.hasUpdateBadge = false,
     this.updatePopupEnabled = true,
     this.doubanHotEnabled = true,
+    this.posterCacheMaxDays = PosterDiskCache.defaultMaxAgeDays,
+    this.posterCacheMaxMb = PosterDiskCache.defaultMaxSizeMb,
     this.bossKeyShortcut = 'Alt+Q',
   });
 
@@ -270,6 +275,8 @@ class AppState {
     bool? hasUpdateBadge,
     bool? updatePopupEnabled,
     bool? doubanHotEnabled,
+    int? posterCacheMaxDays,
+    int? posterCacheMaxMb,
     String? bossKeyShortcut,
   }) {
     return AppState(
@@ -346,6 +353,8 @@ class AppState {
       hasUpdateBadge: hasUpdateBadge ?? this.hasUpdateBadge,
       updatePopupEnabled: updatePopupEnabled ?? this.updatePopupEnabled,
       doubanHotEnabled: doubanHotEnabled ?? this.doubanHotEnabled,
+      posterCacheMaxDays: posterCacheMaxDays ?? this.posterCacheMaxDays,
+      posterCacheMaxMb: posterCacheMaxMb ?? this.posterCacheMaxMb,
       bossKeyShortcut: bossKeyShortcut ?? this.bossKeyShortcut,
     );
   }
@@ -461,6 +470,16 @@ class AppController extends StateNotifier<AppState> {
     final adDebugVisible = _prefs.getString('tvbox_addebug') == '1';
     final updatePopupEnabled = _prefs.getString('tvbox_upd_popup') != '0';
     final doubanHotEnabled = _prefs.getString('tvbox_douban_hot') != '0';
+    final rawPosterDays =
+        int.tryParse(_prefs.getString('tvbox_poster_cache_days') ?? '');
+    final posterCacheMaxDays = rawPosterDays != null && rawPosterDays >= 0
+        ? rawPosterDays.clamp(0, 3650)
+        : PosterDiskCache.defaultMaxAgeDays;
+    final rawPosterMb =
+        int.tryParse(_prefs.getString('tvbox_poster_cache_max_mb') ?? '');
+    final posterCacheMaxMb = rawPosterMb != null && rawPosterMb >= 0
+        ? rawPosterMb.clamp(0, 51200)
+        : PosterDiskCache.defaultMaxSizeMb;
 
     final players = PlayerLauncher.listAvailable();
     final selectedPlayer = players.any((p) => p.id == playerPref)
@@ -494,6 +513,8 @@ class AppController extends StateNotifier<AppState> {
       adDebugVisible: adDebugVisible,
       updatePopupEnabled: updatePopupEnabled,
       doubanHotEnabled: doubanHotEnabled,
+      posterCacheMaxDays: posterCacheMaxDays,
+      posterCacheMaxMb: posterCacheMaxMb,
       bossKeyShortcut: BossKeyService.currentShortcut,
       configs: TvboxDb.listConfigs(),
       updateStatus: AppUpdater.status(),
@@ -503,6 +524,11 @@ class AppController extends StateNotifier<AppState> {
     await mpvService.setRenderEngine(renderEngine);
     unawaited(mpvService.setRenderResMode(renderRes));
     if (adDebugVisible) _startMpvMetaTimer();
+
+    // 启动后延迟在后台静默执行一次海报过期/超限自动清理，不阻塞首帧
+    Future.delayed(const Duration(seconds: 5), () {
+      if (mounted) unawaited(prunePosterCache());
+    });
 
     // Auto-check updates 8s after startup + every 30min
     Future.delayed(const Duration(seconds: 8), () {
@@ -1445,8 +1471,16 @@ class AppController extends StateNotifier<AppState> {
         videos: list,
         clearStatusMessage: list.isNotEmpty,
         statusMessage: list.isEmpty ? '暂无相关影片' : null,
-        footerText: _formatDoubanFooter(list.length, page.total, page.hasMore),
+        footerText: _formatDoubanFooter(
+          list.length,
+          page.total,
+          page.hasMore,
+          fromFallbackCache: page.fromFallbackCache,
+        ),
       );
+      if (page.fromFallbackCache) {
+        showToast('豆瓣暂不可用，已展示上次缓存片单', 3000);
+      }
     } catch (e) {
       if (!mounted ||
           myCatSeq != _catSeq ||
@@ -1500,9 +1534,16 @@ class AppController extends StateNotifier<AppState> {
         pagecount: pc,
         totalCount: page.total,
         videos: combined,
-        footerText:
-            _formatDoubanFooter(combined.length, page.total, _doubanHasMore),
+        footerText: _formatDoubanFooter(
+          combined.length,
+          page.total,
+          _doubanHasMore,
+          fromFallbackCache: page.fromFallbackCache,
+        ),
       );
+      if (page.fromFallbackCache) {
+        showToast('豆瓣暂不可用，已展示上次缓存片单', 3000);
+      }
     } catch (e) {
       if (!mounted ||
           myCatSeq != _catSeq ||
@@ -1518,12 +1559,18 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
-  String _formatDoubanFooter(int loaded, int total, bool hasMore) {
+  String _formatDoubanFooter(
+    int loaded,
+    int total,
+    bool hasMore, {
+    bool fromFallbackCache = false,
+  }) {
     if (loaded == 0) return '';
+    final suffix = fromFallbackCache ? '（离线缓存）' : '';
     if (!hasMore || total <= loaded) {
-      return '豆瓣热播 · 共 $loaded 部';
+      return '豆瓣热播 · 共 $loaded 部$suffix';
     }
-    return '豆瓣热播 · 已加载 $loaded / $total 部';
+    return '豆瓣热播 · 已加载 $loaded / $total 部$suffix';
   }
 
   Future<void> loadMore() async {
@@ -3543,9 +3590,48 @@ class AppController extends StateNotifier<AppState> {
 
   double cleanAppCacheNow() {
     SpiderJarResolver.clearMemoryCache();
+    _douban.clearCache();
     final r = CacheCleaner.cleanCache();
     showToast('🧹 已清理 ${r.freedMB} MB 缓存空间');
     return r.freedMB;
+  }
+
+  Future<({int removedFiles, int freedBytes, int remainingBytes})>
+      prunePosterCache() => PosterDiskCache.instance.prune(
+            maxAgeDays: state.posterCacheMaxDays,
+            maxSizeMb: state.posterCacheMaxMb,
+          );
+
+  Future<void> setPosterCacheMaxDays(int days) async {
+    final normalized = days.clamp(0, 3650);
+    await _prefs.setString('tvbox_poster_cache_days', '$normalized');
+    state = state.copyWith(posterCacheMaxDays: normalized);
+    final res = await prunePosterCache();
+    final freedHint = res.removedFiles > 0
+        ? '（已自动清理 ${res.removedFiles} 张过期海报）'
+        : '';
+    showToast(
+      normalized == 0
+          ? '海报缓存保留天数：不限'
+          : '海报缓存保留天数：$normalized 天$freedHint',
+      2600,
+    );
+  }
+
+  Future<void> setPosterCacheMaxMb(int mb) async {
+    final normalized = mb.clamp(0, 51200);
+    await _prefs.setString('tvbox_poster_cache_max_mb', '$normalized');
+    state = state.copyWith(posterCacheMaxMb: normalized);
+    final res = await prunePosterCache();
+    final freedHint = res.removedFiles > 0
+        ? '（已自动释放 ${(res.freedBytes / 1024 / 1024).toStringAsFixed(1)} MB）'
+        : '';
+    showToast(
+      normalized == 0
+          ? '海报缓存上限：不限'
+          : '海报缓存上限：${normalized >= 1024 && normalized % 1024 == 0 ? '${normalized ~/ 1024} GB' : '$normalized MB'}$freedHint',
+      2600,
+    );
   }
 
   /// 由全局控制器持有生命周期回调，避免管理弹窗关闭销毁 `ref` 后中断后台分类扫描。

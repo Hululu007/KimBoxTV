@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'paths.dart';
 
 /// 内置「豆瓣热播」虚拟站点标识：仅负责发现与点击搜索，不入 `state.sites`。
 const String kBuiltinDoubanSiteKey = 'builtin://douban';
@@ -81,15 +84,24 @@ class DoubanException implements Exception {
   String toString() => message;
 }
 
+class DoubanRateLimitException extends DoubanException {
+  final int statusCode;
+
+  const DoubanRateLimitException(this.statusCode)
+      : super('豆瓣接口触发频控（HTTP $statusCode），请稍后再试');
+}
+
 class DoubanPage {
   final List<DoubanItem> items;
   final int total;
   final int start;
+  final bool fromFallbackCache;
 
   const DoubanPage({
     required this.items,
     required this.total,
     required this.start,
+    this.fromFallbackCache = false,
   });
 
   int get nextStart => start + items.length;
@@ -100,12 +112,18 @@ class DoubanPage {
 
 typedef DoubanHttpGet = Future<String> Function(Uri uri);
 
-/// 豆瓣「热播」数据源：提供 8 分钟内存分页缓存与同键并发请求合并。
+/// 豆瓣「热播」数据源：每次启动首次打开实时拉取最新片单，会话内复用内存缓存，
+/// 同时将成功片单持久化为兜底快照，在断网或触发频控（403/418/429）时无缝降级展示。
 class DoubanRepository {
   DoubanRepository({
     DoubanHttpGet? httpGet,
-    this.cacheTtl = const Duration(minutes: 8),
-  }) : _httpGet = httpGet ?? _dioGet;
+    this.cacheTtl,
+    Directory? snapshotDir,
+    DateTime Function()? now,
+    this.rateLimitCooldown = const Duration(minutes: 10),
+  })  : _httpGet = httpGet ?? _dioGet,
+        _overrideSnapshotDir = snapshotDir,
+        _now = now ?? DateTime.now;
 
   static final DoubanRepository instance = DoubanRepository();
 
@@ -121,11 +139,15 @@ class DoubanRepository {
   static const int _maxCachedPages = 64;
 
   final DoubanHttpGet _httpGet;
-  final Duration cacheTtl;
+  final Duration? cacheTtl;
+  final Directory? _overrideSnapshotDir;
+  final DateTime Function() _now;
+  final Duration rateLimitCooldown;
 
   final Map<String, _CacheEntry> _cache = <String, _CacheEntry>{};
   final Map<String, Future<DoubanPage>> _inflight =
       <String, Future<DoubanPage>>{};
+  DateTime? _rateLimitedUntil;
 
   Future<DoubanPage> fetchPage(
     String collection, {
@@ -133,14 +155,18 @@ class DoubanRepository {
     int count = defaultPageSize,
     bool forceRefresh = false,
   }) {
+    if (forceRefresh) {
+      _rateLimitedUntil = null;
+    }
     final key = '$collection:$start:$count';
     final cached = _cache[key];
-    if (!forceRefresh && cached != null && !cached.isExpired) {
+    final now = _now();
+    if (!forceRefresh && cached != null && !cached.isExpiredAt(now)) {
       return Future<DoubanPage>.value(cached.page);
     }
     final pending = _inflight[key];
     if (pending != null) return pending;
-    final future = _fetch(collection, start, count, key);
+    final future = _fetch(collection, start, count, key, forceRefresh);
     _inflight[key] = future;
     return future.whenComplete(() => _inflight.remove(key));
   }
@@ -150,7 +176,17 @@ class DoubanRepository {
     int start,
     int count,
     String cacheKey,
+    bool forceRefresh,
   ) async {
+    final now = _now();
+    if (!forceRefresh &&
+        _rateLimitedUntil != null &&
+        now.isBefore(_rateLimitedUntil!)) {
+      final fallback = await _loadSnapshot(collection, start, count);
+      if (fallback != null) return fallback;
+      throw const DoubanException('豆瓣接口暂限流，请稍后再试');
+    }
+
     final uri = Uri.parse(
       '$_rexxarBase/$collection/items'
       '?start=$start&count=$count&items_only=1&for_mobile=1',
@@ -158,22 +194,109 @@ class DoubanRepository {
     final String body;
     try {
       body = await _httpGet(uri);
+    } on DoubanRateLimitException {
+      _rateLimitedUntil = _now().add(rateLimitCooldown);
+      final fallback = await _loadSnapshot(collection, start, count);
+      if (fallback != null) return fallback;
+      rethrow;
     } on DoubanException {
+      final fallback = await _loadSnapshot(collection, start, count);
+      if (fallback != null) return fallback;
       rethrow;
     } catch (error) {
+      final fallback = await _loadSnapshot(collection, start, count);
+      if (fallback != null) return fallback;
       throw DoubanException('豆瓣接口请求失败：$error');
     }
 
-    final page = parsePage(body, start: start);
+    final DoubanPage page;
+    try {
+      page = parsePage(body, start: start);
+    } on DoubanException {
+      final fallback = await _loadSnapshot(collection, start, count);
+      if (fallback != null) return fallback;
+      rethrow;
+    }
+
     if (_cache.length >= _maxCachedPages && !_cache.containsKey(cacheKey)) {
       _cache.remove(_cache.keys.first);
     }
-    _cache[cacheKey] = _CacheEntry(page, DateTime.now().add(cacheTtl));
+    final expiresAt = cacheTtl == null ? null : _now().add(cacheTtl!);
+    _cache[cacheKey] = _CacheEntry(page, expiresAt);
+    await _saveSnapshot(collection, start, count, body);
     return page;
   }
 
   void clearCache() {
     _cache.clear();
+    _rateLimitedUntil = null;
+  }
+
+  Directory? _resolveSnapshotDir() {
+    if (_overrideSnapshotDir != null) return _overrideSnapshotDir;
+    try {
+      final root = AppPaths.cacheDir;
+      if (root.isEmpty) return null;
+      return Directory(p.join(root, 'douban', 'lists'));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  File? _snapshotFile(String collection, int start, int count) {
+    final dir = _resolveSnapshotDir();
+    if (dir == null) return null;
+    final safeName = collection.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return File(p.join(dir.path, '${safeName}_${start}_$count.json'));
+  }
+
+  Future<void> _saveSnapshot(
+    String collection,
+    int start,
+    int count,
+    String body,
+  ) async {
+    final file = _snapshotFile(collection, start, count);
+    if (file == null) return;
+    File? tmp;
+    try {
+      await file.parent.create(recursive: true);
+      tmp = File('${file.path}.tmp.${_now().microsecondsSinceEpoch}');
+      await tmp.writeAsString(body, flush: false);
+      try {
+        await tmp.rename(file.path);
+      } catch (_) {
+        if (await file.exists()) await file.delete();
+        await tmp.rename(file.path);
+      }
+    } catch (_) {
+      try {
+        if (tmp != null && await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+    }
+  }
+
+  Future<DoubanPage?> _loadSnapshot(
+    String collection,
+    int start,
+    int count,
+  ) async {
+    final file = _snapshotFile(collection, start, count);
+    if (file == null) return null;
+    try {
+      if (!await file.exists()) return null;
+      final body = await file.readAsString();
+      if (body.isEmpty) return null;
+      final parsed = parsePage(body, start: start);
+      return DoubanPage(
+        items: parsed.items,
+        total: parsed.total,
+        start: parsed.start,
+        fromFallbackCache: true,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   static DoubanPage parsePage(String body, {int start = 0}) {
@@ -286,20 +409,29 @@ class DoubanRepository {
   );
 
   static Future<String> _dioGet(Uri uri) async {
-    final response = await _sharedDio.getUri<String>(uri);
-    final body = response.data;
-    if (body == null || body.isEmpty) {
-      throw const DoubanException('豆瓣接口返回空响应');
+    try {
+      final response = await _sharedDio.getUri<String>(uri);
+      final body = response.data;
+      if (body == null || body.isEmpty) {
+        throw const DoubanException('豆瓣接口返回空响应');
+      }
+      return body;
+    } on DioException catch (error) {
+      final code = error.response?.statusCode;
+      if (code == 403 || code == 418 || code == 429) {
+        throw DoubanRateLimitException(code!);
+      }
+      rethrow;
     }
-    return body;
   }
 }
 
 class _CacheEntry {
   final DoubanPage page;
-  final DateTime expiresAt;
+  final DateTime? expiresAt;
 
   const _CacheEntry(this.page, this.expiresAt);
 
-  bool get isExpired => DateTime.now().isAfter(expiresAt);
+  bool isExpiredAt(DateTime now) =>
+      expiresAt != null && now.isAfter(expiresAt!);
 }

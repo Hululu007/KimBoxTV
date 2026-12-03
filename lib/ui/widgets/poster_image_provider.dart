@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io' hide BytesBuilder;
 import 'dart:typed_data';
@@ -8,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../../core/local_http_server.dart';
+import '../../core/poster_disk_cache.dart';
 
 /// 桌面海报默认缩略解码宽度，避免原图全尺寸占满纹理/内存缓存。
 const int kPosterTargetWidth = 512;
@@ -15,7 +17,36 @@ const int kPosterTargetWidth = 512;
 /// 复用静态 HttpClient，避免每张海报独立建池并支持直接 `headers.set`。
 final HttpClient _sharedPosterClient = HttpClient()
   ..connectionTimeout = const Duration(seconds: 10)
-  ..idleTimeout = const Duration(seconds: 5);
+  ..idleTimeout = const Duration(seconds: 5)
+  ..maxConnectionsPerHost = 6;
+
+class _PosterSemaphore {
+  _PosterSemaphore(this.maxConcurrent);
+
+  final int maxConcurrent;
+  int _active = 0;
+  final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
+
+  Future<T> run<T>(Future<T> Function() action) async {
+    if (_active >= maxConcurrent) {
+      final gate = Completer<void>();
+      _waiters.addLast(gate);
+      await gate.future;
+    }
+    _active++;
+    try {
+      return await action();
+    } finally {
+      _active--;
+      if (_waiters.isNotEmpty) {
+        _waiters.removeFirst().complete();
+      }
+    }
+  }
+}
+
+final _PosterSemaphore _doubanDownloadGate = _PosterSemaphore(6);
+final _PosterSemaphore _siteDownloadGate = _PosterSemaphore(10);
 
 const Duration _posterRequestTimeout = Duration(seconds: 15);
 const int _maxPosterBytes = 8 * 1024 * 1024;
@@ -191,11 +222,10 @@ class PosterSource {
   bool get needsCustomFetch => headers.isNotEmpty || fallbackUrl != null;
 }
 
-/// 根据海报地址自动选择最快的加载通路并限制解码宽度：
-/// - 豆瓣图床：`DoubanPosterImage`（`.webp` 优先 + 复用 HttpClient + `headers.set`）；
-/// - 带自定义头 / 中转回落：`SitePosterImage`（复用 HttpClient + 直连目标）；
-/// - 普通地址：直连 `ResizeImage(NetworkImage)`，跳过本地 HTTP 代理转发；
-/// - 若普通直连遭遇防盗链失败，`forceRefererFallback: true` 时退回 `SitePosterImage` 带同域 `Referer` 与桌面 UA 重试。
+/// 根据海报地址自动选择最快的加载通路并统一接入磁盘缓存与缩略解码：
+/// - 豆瓣图床：`DoubanPosterImage`（`.webp` 优先 + 并发限流 + 磁盘缓存 + `headers.set`）；
+/// - 普通地址 / 自定义头 / 中转回落：`SitePosterImage`（磁盘缓存 + 复用 HttpClient + 直连目标）；
+/// - 若普通直连遭遇防盗链失败，`forceRefererFallback: true` 时退回同域 `Referer` 与桌面 UA 重试。
 ImageProvider? posterImageProvider(
   String rawUrl, {
   int? targetWidth = kPosterTargetWidth,
@@ -242,8 +272,7 @@ ImageProvider? posterImageProvider(
     );
   }
 
-  final network = NetworkImage(source.url);
-  return targetWidth == null ? network : ResizeImage(network, width: targetWidth);
+  return SitePosterImage(source, targetWidth: targetWidth);
 }
 
 Uint8List? _decodeDataUri(String uri) {
@@ -267,6 +296,41 @@ Uint8List? _decodeDataUri(String uri) {
   }
 }
 
+@visibleForTesting
+Future<Uint8List> loadPosterBytesWithCache({
+  required Iterable<MapEntry<String, Map<String, String>>> attempts,
+  PosterDiskCache? diskCache,
+  Future<Uint8List> Function(String url, Map<String, String> headers)?
+      networkFetch,
+}) async {
+  final cache = diskCache ?? PosterDiskCache.instance;
+  final fetch = networkFetch ?? _fetchPosterBytes;
+  final attemptList = attempts.toList(growable: false);
+
+  for (final attempt in attemptList) {
+    final cached = await cache.read(attempt.key);
+    if (cached != null && cached.isNotEmpty) {
+      return cached;
+    }
+  }
+
+  Object? lastError;
+  for (final attempt in attemptList) {
+    try {
+      final gate = isDoubanPosterUrl(attempt.key)
+          ? _doubanDownloadGate
+          : _siteDownloadGate;
+      final bytes = await gate.run(() => fetch(attempt.key, attempt.value));
+      if (bytes.isEmpty) continue;
+      await cache.write(attempt.key, bytes);
+      return bytes;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw StateError('海报加载失败 ($lastError)');
+}
+
 Future<ui.Codec> _loadPosterCandidates({
   required ImageProvider key,
   required Iterable<MapEntry<String, Map<String, String>>> attempts,
@@ -276,16 +340,42 @@ Future<ui.Codec> _loadPosterCandidates({
   required String failUrl,
 }) async {
   try {
+    final cache = PosterDiskCache.instance;
+    final attemptList = attempts.toList(growable: false);
     Object? lastError;
-    for (final attempt in attempts) {
+
+    // 优先命中本地磁盘缓存；若文件损坏导致解码失败则自动剔除并回源重下。
+    for (final attempt in attemptList) {
+      final cached = await cache.read(attempt.key);
+      if (cached == null || cached.isEmpty) continue;
       try {
-        final bytes = await _fetchPosterBytes(attempt.key, attempt.value);
-        if (bytes.isEmpty) continue;
-        final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+        final buffer = await ui.ImmutableBuffer.fromUint8List(cached);
         return await decode(
           buffer,
           getTargetSize: (w, h) => scalePosterTargetSize(w, h, targetWidth),
         );
+      } catch (err) {
+        lastError = err;
+        await cache.evict(attempt.key);
+      }
+    }
+
+    for (final attempt in attemptList) {
+      try {
+        final gate = isDoubanPosterUrl(attempt.key)
+            ? _doubanDownloadGate
+            : _siteDownloadGate;
+        final bytes =
+            await gate.run(() => _fetchPosterBytes(attempt.key, attempt.value));
+        if (bytes.isEmpty) continue;
+        final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+        final codec = await decode(
+          buffer,
+          getTargetSize: (w, h) => scalePosterTargetSize(w, h, targetWidth),
+        );
+        // 仅在图片解码确认合法后才写盘，避免把防盗链 HTML 错误页写入缓存。
+        unawaited(cache.write(attempt.key, bytes));
+        return codec;
       } catch (err) {
         lastError = err;
       }

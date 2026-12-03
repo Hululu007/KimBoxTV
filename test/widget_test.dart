@@ -16,6 +16,7 @@ import 'package:kimbox_tv/core/local_http_server.dart';
 import 'package:kimbox_tv/core/models.dart';
 import 'package:kimbox_tv/core/mpv_player_service.dart';
 import 'package:kimbox_tv/core/paths.dart';
+import 'package:kimbox_tv/core/poster_disk_cache.dart';
 import 'package:kimbox_tv/core/search_suggest_service.dart';
 import 'package:kimbox_tv/core/settings_store.dart';
 import 'package:kimbox_tv/core/spider_jar_resolver.dart';
@@ -510,10 +511,11 @@ void main() {
       expect(posterImageProvider('not-a-url'), isNull);
 
       final plain = posterImageProvider('https://cdn.example.com/a.jpg');
-      expect(plain, isA<ResizeImage>());
-      final resized = plain! as ResizeImage;
-      expect(resized.width, kPosterTargetWidth);
-      expect(resized.imageProvider, isA<NetworkImage>());
+      expect(plain, isA<SitePosterImage>());
+      final plainSite = plain! as SitePosterImage;
+      expect(plainSite.targetWidth, kPosterTargetWidth);
+      expect(plainSite.retryWithoutReferer, false);
+      expect(plainSite.source.headers, isEmpty);
 
       final plainFallback = posterImageProvider(
         'https://cdn.example.com/a.jpg',
@@ -2188,6 +2190,215 @@ void main() {
         await tester.pump(const Duration(seconds: 3));
       },
     );
+
+    testWidgets(
+      'Manager dialog shows poster cache retention/limit presets and updates state',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final ctrl = _DoubanTestController([]);
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => showConfigManagerDialog(ctx),
+                    child: const Text('open_mgr'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open_mgr'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('海报保留：'), findsOneWidget);
+        expect(find.text('海报上限：'), findsOneWidget);
+        expect(ctrl.state.posterCacheMaxDays, 30);
+        expect(ctrl.state.posterCacheMaxMb, 500);
+
+        await tester.tap(find.text('7天'));
+        await tester.pumpAndSettle();
+        expect(ctrl.state.posterCacheMaxDays, 7);
+
+        await tester.tap(find.text('1GB'));
+        await tester.pumpAndSettle();
+        expect(ctrl.state.posterCacheMaxMb, 1024);
+
+        await tester.pump(const Duration(seconds: 3));
+      },
+    );
+  });
+
+  group('PosterDiskCache & Douban snapshot fallback', () {
+    test('PosterDiskCache writes, hits disk cache with 0 network calls, and prunes by age & LRU cap', () async {
+      final tmp = await Directory.systemTemp.createTemp('kimbox_poster_cache_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+
+      var now = DateTime(2026, 12, 3, 12, 0);
+      final cache = PosterDiskCache(directory: tmp, now: () => now);
+      final sampleBytes = Uint8List.fromList(List<int>.generate(64, (i) => i));
+
+      var netCalls = 0;
+      final first = await loadPosterBytesWithCache(
+        attempts: [
+          const MapEntry('https://img1.doubanio.com/p1.webp', {}),
+          const MapEntry('https://img1.doubanio.com/p1.jpg', {}),
+        ],
+        diskCache: cache,
+        networkFetch: (url, _) async {
+          netCalls++;
+          if (url.endsWith('.webp')) throw const HttpException('404');
+          return sampleBytes;
+        },
+      );
+      expect(first, sampleBytes);
+      expect(netCalls, 2);
+
+      // 第二次即使 .webp 不存在，也能在磁盘缓存首轮命中已保存的 .jpg，0 网络请求
+      final second = await loadPosterBytesWithCache(
+        attempts: [
+          const MapEntry('https://img1.doubanio.com/p1.webp', {}),
+          const MapEntry('https://img1.doubanio.com/p1.jpg', {}),
+        ],
+        diskCache: cache,
+        networkFetch: (_, _) async {
+          netCalls++;
+          return sampleBytes;
+        },
+      );
+      expect(second, sampleBytes);
+      expect(netCalls, 2);
+
+      // 验证按保留天数淘汰 + 按容量上限最久未访问（LRU）淘汰
+      await cache.write('https://cdn.example.com/old.jpg', Uint8List(40));
+      await cache.write('https://cdn.example.com/mid.jpg', Uint8List(40));
+      await cache.write('https://cdn.example.com/new.jpg', Uint8List(40));
+
+      final files = tmp.listSync().whereType<File>().toList();
+      expect(files.length, 4); // p1.jpg + old + mid + new
+
+      // 构造时间顺序：40 天前的文件先被按天数清理，其余按大小上限淘汰最旧文件
+      final sortedByPath = [...files]..sort((a, b) => a.path.compareTo(b.path));
+      await sortedByPath[0].setLastModified(now.subtract(const Duration(days: 40)));
+      await sortedByPath[1].setLastModified(now.subtract(const Duration(days: 5)));
+      await sortedByPath[2].setLastModified(now.subtract(const Duration(days: 2)));
+      await sortedByPath[3].setLastModified(now);
+
+      final res = await cache.prune(
+        maxAgeDays: 30,
+        maxBytesOverride: 90,
+      );
+      expect(res.removedFiles, greaterThanOrEqualTo(2));
+      expect(res.remainingBytes, lessThanOrEqualTo(90));
+      expect(await sortedByPath[0].exists(), false);
+      expect(await sortedByPath[3].exists(), true);
+    });
+
+    test('DoubanRepository fetches live per launch, persists snapshot, and falls back on rate limit', () async {
+      final tmp = await Directory.systemTemp.createTemp('kimbox_douban_snap_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+
+      var now = DateTime(2026, 12, 3, 12, 0);
+      var calls = 0;
+      String makePayload(String title) => jsonEncode({
+            'total': 1,
+            'subject_collection_items': [
+              {
+                'id': '10',
+                'title': title,
+                'cover': {'url': 'https://img1.doubanio.com/v1.jpg'},
+                'rating': {'value': 8.8},
+              },
+            ],
+          });
+
+      // 第一次启动：拉取 V1 并写入磁盘快照
+      final launch1 = DoubanRepository(
+        snapshotDir: tmp,
+        now: () => now,
+        httpGet: (_) async {
+          calls++;
+          return makePayload('第一版片单');
+        },
+      );
+      final p1 = await launch1.fetchPage('movie_latest', start: 0, count: 24);
+      expect(p1.fromFallbackCache, false);
+      expect(p1.items.single.title, '第一版片单');
+      expect(calls, 1);
+
+      // 第二次打开软件（新实例，内存为空）：默认无固定 TTL，会实时拉取 V2
+      final launch2 = DoubanRepository(
+        snapshotDir: tmp,
+        now: () => now,
+        httpGet: (_) async {
+          calls++;
+          return makePayload('最新实时片单');
+        },
+      );
+      final p2 = await launch2.fetchPage('movie_latest', start: 0, count: 24);
+      expect(p2.fromFallbackCache, false);
+      expect(p2.items.single.title, '最新实时片单');
+      expect(calls, 2);
+
+      // 第三次打开软件但遭遇 403 限流：自动降级读取 V2 本地快照并进入冷却期
+      var blockedCalls = 0;
+      final launch3 = DoubanRepository(
+        snapshotDir: tmp,
+        now: () => now,
+        rateLimitCooldown: const Duration(minutes: 10),
+        httpGet: (_) async {
+          blockedCalls++;
+          throw const DoubanRateLimitException(403);
+        },
+      );
+      final fallback1 =
+          await launch3.fetchPage('movie_latest', start: 0, count: 24);
+      expect(fallback1.fromFallbackCache, true);
+      expect(fallback1.items.single.title, '最新实时片单');
+      expect(blockedCalls, 1);
+
+      // 清除内存后在冷却期内再次访问：不顶着风控发请求，直接走快照
+      launch3.clearCache();
+      // clearCache 会清空冷却标记；模拟同一冷却窗口内请求另一页或未清缓存：
+      final launch4 = DoubanRepository(
+        snapshotDir: tmp,
+        now: () => now,
+        rateLimitCooldown: const Duration(minutes: 10),
+        httpGet: (_) async {
+          blockedCalls++;
+          throw const DoubanRateLimitException(429);
+        },
+      );
+      await launch4.fetchPage('movie_latest', start: 0, count: 24);
+      expect(blockedCalls, 2);
+      // 强制刷新会清除冷却并尝试直连（若仍限流仍回落快照）
+      final forced = await launch4.fetchPage(
+        'movie_latest',
+        start: 0,
+        count: 24,
+        forceRefresh: true,
+      );
+      expect(forced.fromFallbackCache, true);
+      expect(blockedCalls, 3);
+    });
   });
 }
 
