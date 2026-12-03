@@ -11,7 +11,7 @@
 - **标题**：新增无大厅「豆瓣热播」内置入口（点击海报直进全站搜索），并在「管理」弹窗提供功能开关（默认开启）
 - **背景**：此前 KimBoxTV 仅支持按配置站源分类浏览，未内置豆瓣热榜发现入口；参考 KimBoKu 单分类视图，去掉 Netflix 风格推荐大厅，让用户启动即可直接逛豆瓣热播榜单，点击海报自动清洗片名并直进全站资源搜索。
 - **改动**：
-  - **豆瓣热播数据源（`lib/core/douban_repository.dart`、`lib/core/models.dart`）**：新增 `DoubanRepository`，接入豆瓣 `rexxar` 榜单接口（固定 5 类：`热播电影`、`热播剧集`、`热播综艺`、`热门动漫`、`Top250`），提供 8 分钟内存分页缓存、并发请求合并与 `searchKeyword` 片名清洗；为 `VideoItem` 新增 `doubanScore` 字段展示豆瓣评分；
+  - **豆瓣热播数据源（`lib/core/douban_repository.dart`、`lib/core/models.dart`）**：新增 `DoubanRepository`，接入豆瓣 `rexxar` 榜单接口（覆盖实测可用的 **24 类榜单**：`近期热门电影` 499 部、`豆瓣热门` 322 部、`影院热映`、`热播电影`、`Top250`、`热播剧集`、国产/美/韩/日剧、`热门动漫`、`纪录片`、热播/国内/国外综艺，以及电影/剧集口碑榜、实时榜与科幻/喜剧/动作/爱情片榜），提供 8 分钟内存分页缓存、并发请求合并与 `searchKeyword` 片名清洗；为 `VideoItem` 新增 `doubanScore` 字段展示豆瓣评分；
   - **控制流与默认落点（`lib/core/app_controller.dart`）**：新增内置虚拟站 `builtin://douban` 与 `doubanHotEnabled` 持久化开关（默认开启）；未设固定默认站点或尚未添加配置源时自动进入「豆瓣热播」，若已将具体资源站设为默认则优先尊重该站点；支持下滑无限续页加载及豆瓣态强制全站搜索（无配置源时保持当前榜单并 Toast 提示先添加配置源）；
   - **管理弹窗开关与首页卡片交互（`lib/ui/widgets/modals.dart`、`lib/ui/home_view.dart`）**：在「管理」弹窗新增「豆瓣热播：开启（默认）/ 关闭」开关；开启时顶部站点下拉首位固定显示 `🔥 豆瓣热播`（支持设为默认），卡片隐藏不可用收藏按钮、展示金色 `★ 评分`、列表上方展示「点海报即在已启用站点搜索该片，不进豆瓣详情」提示条，点击海报自动清洗片名填入搜索框并触发全站搜索。
 - **验证**：新增 `DoubanRepository` 解析/清洗/缓存单测、`AppController` 豆瓣虚拟站及开关状态流转测试，以及 `HomeView`（含 `1.6x` 字体缩放防溢出与点击直进搜索）和 `showConfigManagerDialog` 开关控件测试；`flutter analyze` 无报错，`flutter test` 全通过。

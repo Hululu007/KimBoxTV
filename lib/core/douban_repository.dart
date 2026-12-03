@@ -17,13 +17,32 @@ class DoubanCategory {
   const DoubanCategory({required this.id, required this.name});
 }
 
-/// 豆瓣热播固定 5 类（与 KimBoKu 保持一致）。
+/// 豆瓣热播固定 24 类实测可用榜单（含 499/322/250/203 条大榜与细分类型/地区/口碑榜）。
 const List<DoubanCategory> kDoubanCategories = <DoubanCategory>[
+  DoubanCategory(id: 'movie_latest', name: '近期热门电影'),
+  DoubanCategory(id: 'movie_hot_gaia', name: '豆瓣热门'),
+  DoubanCategory(id: 'movie_showing', name: '影院热映'),
   DoubanCategory(id: 'movie_hot', name: '热播电影'),
-  DoubanCategory(id: 'tv_hot', name: '热播剧集'),
-  DoubanCategory(id: 'show_hot', name: '热播综艺'),
-  DoubanCategory(id: 'tv_animation', name: '热门动漫'),
   DoubanCategory(id: 'movie_top250', name: 'Top250'),
+  DoubanCategory(id: 'tv_hot', name: '热播剧集'),
+  DoubanCategory(id: 'tv_domestic', name: '国产剧'),
+  DoubanCategory(id: 'tv_american', name: '美剧'),
+  DoubanCategory(id: 'tv_korean', name: '韩剧'),
+  DoubanCategory(id: 'tv_japanese', name: '日剧'),
+  DoubanCategory(id: 'tv_animation', name: '热门动漫'),
+  DoubanCategory(id: 'tv_documentary', name: '纪录片'),
+  DoubanCategory(id: 'show_hot', name: '热播综艺'),
+  DoubanCategory(id: 'show_domestic', name: '国内综艺'),
+  DoubanCategory(id: 'show_foreign', name: '国外综艺'),
+  DoubanCategory(id: 'movie_weekly_best', name: '电影口碑榜'),
+  DoubanCategory(id: 'movie_real_time_hotest', name: '实时热门电影'),
+  DoubanCategory(id: 'tv_chinese_best_weekly', name: '华语口碑剧'),
+  DoubanCategory(id: 'tv_global_best_weekly', name: '全球口碑剧'),
+  DoubanCategory(id: 'tv_real_time_hotest', name: '实时热门剧'),
+  DoubanCategory(id: 'movie_scifi', name: '科幻片'),
+  DoubanCategory(id: 'movie_comedy', name: '喜剧片'),
+  DoubanCategory(id: 'movie_action', name: '动作片'),
+  DoubanCategory(id: 'movie_love', name: '爱情片'),
 ];
 
 class DoubanItem {

@@ -2063,13 +2063,12 @@ void main() {
       final ctrl = AppController(doubanRepository: repo);
       await ctrl.switchSite(kBuiltinDoubanSiteKey);
       expect(ctrl.state.isDoubanActive, true);
-      expect(ctrl.state.categories.map((c) => c.typeName).toList(), [
-        '热播电影',
-        '热播剧集',
-        '热播综艺',
-        '热门动漫',
-        'Top250',
-      ]);
+      expect(ctrl.state.categories.length, kDoubanCategories.length);
+      expect(
+        ctrl.state.categories.map((c) => c.typeName).toList(),
+        kDoubanCategories.map((c) => c.name).toList(),
+      );
+      expect(ctrl.state.activeCategoryId, 'movie_latest');
       expect(ctrl.state.videos.map((v) => v.vodName).toList(), ['电影A', '电影B']);
       expect(ctrl.state.pagecount, 2);
 
