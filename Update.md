@@ -5,6 +5,18 @@
 
 ---
 
+## v3.18.42
+- **版本**：`3.18.42`
+- **日期**：`2026-12-04`
+- **标题**：放开非豆瓣站源海报下载并发限制，仅保留豆瓣图床 6 并发限流
+- **背景**：`v3.18.41` 统一将豆瓣与站源海报纳入磁盘持久化缓存并施加了全站并发限制（`_siteDownloadGate` 与 `HttpClient.maxConnectionsPerHost = 6`）。对于风控较宽松的第三方视频站源图床，保持原有不限并发拉取更能发挥首轮加载速度优势，仅需对豆瓣图床保留并发保护。
+- **改动**：
+  - **海报下载并发策略调整（`lib/ui/widgets/poster_image_provider.dart`）**：移除 `_siteDownloadGate` 与 `_sharedPosterClient.maxConnectionsPerHost = 6` 全局限制，抽离 `_fetchWithPosterPolicy` 仅对豆瓣图床（`*.douban.com` / `*.doubanio.com`）保留 `_doubanDownloadGate`（最多 6 并发），非豆瓣普通/自定义站源海报恢复完全放开并发下载，并完整保留统一磁盘缓存（`500 MB / 30 天`）及已缓存图片 0 排队直读解码机制。
+- **验证**：新增 `loadPosterBytesWithCache` 并发策略测试，验证豆瓣 URL 并发峰值严格受限于 6、非豆瓣 URL 可全并发拉取；`flutter analyze` 无报错，`flutter test` 全通过。
+- **已知边界 / 回滚方式**：如需对特定站点也限流可随时恢复信号量或主机连接上限；如需代码回退可恢复至 `v3.18.41`。
+
+---
+
 ## v3.18.41
 - **版本**：`3.18.41`
 - **日期**：`2026-12-03`

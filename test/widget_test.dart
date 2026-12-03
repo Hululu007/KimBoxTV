@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/gestures.dart';
@@ -2308,6 +2309,77 @@ void main() {
       expect(res.remainingBytes, lessThanOrEqualTo(90));
       expect(await sortedByPath[0].exists(), false);
       expect(await sortedByPath[3].exists(), true);
+    });
+
+    test('poster concurrency caps Douban at 6 while leaving non-Douban unrestricted', () async {
+      final tmp = await Directory.systemTemp.createTemp('kimbox_poster_conc_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final cache = PosterDiskCache(directory: tmp);
+      final sampleBytes = Uint8List.fromList(List<int>.generate(32, (i) => i));
+
+      // 1) 豆瓣图床并发验证：10 个并发请求峰值应严格保持为 6
+      var dbActive = 0;
+      var dbPeak = 0;
+      final dbGates = <Completer<void>>[];
+      final dbFutures = <Future<Uint8List>>[
+        for (var i = 0; i < 10; i++)
+          loadPosterBytesWithCache(
+            attempts: [MapEntry('https://img1.doubanio.com/c_$i.webp', const {})],
+            diskCache: cache,
+            networkFetch: (_, _) async {
+              dbActive++;
+              if (dbActive > dbPeak) dbPeak = dbActive;
+              final gate = Completer<void>();
+              dbGates.add(gate);
+              await gate.future;
+              dbActive--;
+              return sampleBytes;
+            },
+          ),
+      ];
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(dbPeak, 6);
+      expect(dbGates.length, 6);
+      for (var i = 0; i < 6; i++) {
+        dbGates[i].complete();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(dbGates.length, 10);
+      for (var i = 6; i < 10; i++) {
+        dbGates[i].complete();
+      }
+      await Future.wait(dbFutures);
+      expect(dbPeak, 6);
+
+      // 2) 非豆瓣站源并发验证：12 个并发请求全部同时进入，不受限流门限制
+      var siteActive = 0;
+      var sitePeak = 0;
+      final siteGates = <Completer<void>>[];
+      final siteFutures = <Future<Uint8List>>[
+        for (var i = 0; i < 12; i++)
+          loadPosterBytesWithCache(
+            attempts: [MapEntry('https://cdn.example.com/s_$i.jpg', const {})],
+            diskCache: cache,
+            networkFetch: (_, _) async {
+              siteActive++;
+              if (siteActive > sitePeak) sitePeak = siteActive;
+              final gate = Completer<void>();
+              siteGates.add(gate);
+              await gate.future;
+              siteActive--;
+              return sampleBytes;
+            },
+          ),
+      ];
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(sitePeak, 12);
+      expect(siteGates.length, 12);
+      for (final gate in siteGates) {
+        gate.complete();
+      }
+      await Future.wait(siteFutures);
     });
 
     test('DoubanRepository fetches live per launch, persists snapshot, and falls back on rate limit', () async {

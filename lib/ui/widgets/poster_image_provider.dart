@@ -15,10 +15,10 @@ import '../../core/poster_disk_cache.dart';
 const int kPosterTargetWidth = 512;
 
 /// 复用静态 HttpClient，避免每张海报独立建池并支持直接 `headers.set`。
+/// 非豆瓣站源不限制单主机并发，仅对豆瓣图床通过 `_doubanDownloadGate` 限流。
 final HttpClient _sharedPosterClient = HttpClient()
   ..connectionTimeout = const Duration(seconds: 10)
-  ..idleTimeout = const Duration(seconds: 5)
-  ..maxConnectionsPerHost = 6;
+  ..idleTimeout = const Duration(seconds: 5);
 
 class _PosterSemaphore {
   _PosterSemaphore(this.maxConcurrent);
@@ -46,7 +46,17 @@ class _PosterSemaphore {
 }
 
 final _PosterSemaphore _doubanDownloadGate = _PosterSemaphore(6);
-final _PosterSemaphore _siteDownloadGate = _PosterSemaphore(10);
+
+Future<Uint8List> _fetchWithPosterPolicy(
+  String url,
+  Map<String, String> headers,
+  Future<Uint8List> Function(String url, Map<String, String> headers) fetch,
+) {
+  if (isDoubanPosterUrl(url)) {
+    return _doubanDownloadGate.run(() => fetch(url, headers));
+  }
+  return fetch(url, headers);
+}
 
 const Duration _posterRequestTimeout = Duration(seconds: 15);
 const int _maxPosterBytes = 8 * 1024 * 1024;
@@ -317,10 +327,8 @@ Future<Uint8List> loadPosterBytesWithCache({
   Object? lastError;
   for (final attempt in attemptList) {
     try {
-      final gate = isDoubanPosterUrl(attempt.key)
-          ? _doubanDownloadGate
-          : _siteDownloadGate;
-      final bytes = await gate.run(() => fetch(attempt.key, attempt.value));
+      final bytes =
+          await _fetchWithPosterPolicy(attempt.key, attempt.value, fetch);
       if (bytes.isEmpty) continue;
       await cache.write(attempt.key, bytes);
       return bytes;
@@ -362,11 +370,11 @@ Future<ui.Codec> _loadPosterCandidates({
 
     for (final attempt in attemptList) {
       try {
-        final gate = isDoubanPosterUrl(attempt.key)
-            ? _doubanDownloadGate
-            : _siteDownloadGate;
-        final bytes =
-            await gate.run(() => _fetchPosterBytes(attempt.key, attempt.value));
+        final bytes = await _fetchWithPosterPolicy(
+          attempt.key,
+          attempt.value,
+          _fetchPosterBytes,
+        );
         if (bytes.isEmpty) continue;
         final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
         final codec = await decode(
