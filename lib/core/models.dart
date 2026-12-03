@@ -180,6 +180,7 @@ class VideoItem {
   final String vodName;
   final String vodPic;
   final String vodRemarks;
+  final String doubanScore;
   final String typeName;
   final String? siteKey;
   final String? siteName;
@@ -193,6 +194,7 @@ class VideoItem {
     required this.vodName,
     this.vodPic = '',
     this.vodRemarks = '',
+    this.doubanScore = '',
     this.typeName = '',
     this.siteKey,
     this.siteName,
@@ -207,6 +209,7 @@ class VideoItem {
     String? vodName,
     String? vodPic,
     String? vodRemarks,
+    String? doubanScore,
     String? typeName,
     String? siteKey,
     String? siteName,
@@ -220,6 +223,7 @@ class VideoItem {
       vodName: vodName ?? this.vodName,
       vodPic: vodPic ?? this.vodPic,
       vodRemarks: vodRemarks ?? this.vodRemarks,
+      doubanScore: doubanScore ?? this.doubanScore,
       typeName: typeName ?? this.typeName,
       siteKey: siteKey ?? this.siteKey,
       siteName: siteName ?? this.siteName,

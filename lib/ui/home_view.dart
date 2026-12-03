@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/app_controller.dart';
+import '../core/douban_repository.dart';
 import '../core/models.dart';
 import '../core/search_suggest_service.dart';
 import 'theme.dart';
@@ -169,6 +170,20 @@ class _HomeViewState extends ConsumerState<HomeView>
     }
     _hideSuggestions();
     ctrl.doSearch(raw);
+  }
+
+  void _searchFromDoubanCard(VideoItem item, AppController ctrl) {
+    final keyword = DoubanRepository.searchKeyword(item.vodName);
+    _suggestDebounce?.cancel();
+    _suggestSeq++;
+    if (_suggestLoading && mounted) {
+      setState(() => _suggestLoading = false);
+    }
+    _searchCtrl.text = keyword;
+    _searchCtrl.selection = TextSelection.collapsed(offset: keyword.length);
+    _hideSuggestions();
+    _searchFocus.unfocus();
+    unawaited(ctrl.doSearch(keyword));
   }
 
   KeyEventResult _handleSearchKeyEvent(FocusNode node, KeyEvent event) {
@@ -380,7 +395,9 @@ class _HomeViewState extends ConsumerState<HomeView>
                                 .clamp(1.0, 2.0);
                             final baseInfoH = (st.listMode == ListMode.search ||
                                     st.listMode == ListMode.favorites ||
-                                    st.listMode == ListMode.history)
+                                    st.listMode == ListMode.history ||
+                                    (st.isDoubanActive &&
+                                        st.listMode == ListMode.category))
                                 ? 82.0
                                 : 64.0;
                             final infoH = baseInfoH * textScale;
@@ -404,7 +421,11 @@ class _HomeViewState extends ConsumerState<HomeView>
                                         item: v,
                                         showDelete: isStatic,
                                         onTap: () {
-                                          if (st.listMode != ListMode.history &&
+                                          if (isBuiltinDoubanSite(
+                                              v.siteKey ?? '')) {
+                                            _searchFromDoubanCard(v, ctrl);
+                                          } else if (st.listMode !=
+                                                  ListMode.history &&
                                               st.clickPlayMode == 'info') {
                                             showVodDetailModal(context,
                                                 item: v);
@@ -510,33 +531,45 @@ class _HomeViewState extends ConsumerState<HomeView>
           }).toList();
 
     final jvmOk = st.jvmStatus.installed && st.jvmStatus.enabled;
-    final siteItems = st.sites.isEmpty
-        ? const [KimSelectItem<String>(value: '', label: '(未加载站点)')]
-        : st.sites.map((s) {
-            final ping = st.sitePings[s.key];
-            final starPrefix = (st.defaultSiteKey.isNotEmpty &&
-                    s.key == st.defaultSiteKey)
-                ? '★ '
-                : '';
-            String latLabel = '';
-            if (ping != null && ping.ms > 0) {
-              if (!ping.ok && !s.isDexSpider) {
-                latLabel = ' · 超时';
-              } else {
-                latLabel = ping.ms >= 1000
-                    ? ' · ${(ping.ms / 1000).toStringAsFixed(1)}s'
-                    : ' · ${ping.ms}ms';
-              }
+    final doubanStar = (st.defaultSiteKey.isNotEmpty &&
+            st.defaultSiteKey == kBuiltinDoubanSiteKey)
+        ? '★ '
+        : '';
+    final siteItems = <KimSelectItem<String>>[
+      if (st.doubanHotEnabled)
+        KimSelectItem<String>(
+          value: kBuiltinDoubanSiteKey,
+          label: '$doubanStar🔥 豆瓣热播',
+        ),
+      if (st.sites.isEmpty && !st.doubanHotEnabled)
+        const KimSelectItem<String>(value: '', label: '(未加载站点)')
+      else
+        ...st.sites.map((s) {
+          final ping = st.sitePings[s.key];
+          final starPrefix = (st.defaultSiteKey.isNotEmpty &&
+                  s.key == st.defaultSiteKey)
+              ? '★ '
+              : '';
+          String latLabel = '';
+          if (ping != null && ping.ms > 0) {
+            if (!ping.ok && !s.isDexSpider) {
+              latLabel = ' · 超时';
+            } else {
+              latLabel = ping.ms >= 1000
+                  ? ' · ${(ping.ms / 1000).toStringAsFixed(1)}s'
+                  : ' · ${ping.ms}ms';
             }
-            final label = s.isDexSpider
-                ? '$starPrefix🧩 ${s.name} (JVM 虫包)$latLabel'
-                : '$starPrefix📺 ${s.name}$latLabel';
-            return KimSelectItem<String>(
-              value: s.key,
-              label: label,
-              enabled: !s.isDexSpider || jvmOk,
-            );
-          }).toList();
+          }
+          final label = s.isDexSpider
+              ? '$starPrefix🧩 ${s.name} (JVM 虫包)$latLabel'
+              : '$starPrefix📺 ${s.name}$latLabel';
+          return KimSelectItem<String>(
+            value: s.key,
+            label: label,
+            enabled: !s.isDexSpider || jvmOk,
+          );
+        }),
+    ];
 
     final startedLocal = st.startedAt.toLocal();
     final filterGroups = st.spiderFilters[st.activeCategoryId] ?? const [];
@@ -680,7 +713,9 @@ class _HomeViewState extends ConsumerState<HomeView>
                         label: isDefault ? '★ 已是默认' : '☆ 设为默认',
                         variant: KimButtonVariant.ghost,
                         tooltip: isDefault
-                            ? '点击可取消默认（取消后启动时使用第一个可用站点）'
+                            ? (st.doubanHotEnabled
+                                ? '点击可取消默认（取消后启动时默认进入「豆瓣热播」）'
+                                : '点击可取消默认（取消后启动时使用第一个可用站点）')
                             : '把当前站点设为默认',
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 8),
@@ -689,8 +724,9 @@ class _HomeViewState extends ConsumerState<HomeView>
                             final ok = await showKimConfirmDialog(
                               context,
                               title: '取消默认站点',
-                              message:
-                                  '取消当前默认站点？\n取消后，启动时自动使用第一个可用站点。',
+                              message: st.doubanHotEnabled
+                                  ? '取消当前默认站点？\n取消后，启动时自动进入「豆瓣热播」。'
+                                  : '取消当前默认站点？\n取消后，启动时自动使用第一个可用站点。',
                             );
                             if (ok) ctrl.toggleDefaultSite();
                           } else {
@@ -942,6 +978,40 @@ class _HomeViewState extends ConsumerState<HomeView>
               ),
             ),
 
+          // 豆瓣热播提示条
+          if (st.isDoubanActive && st.listMode == ListMode.category)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 7),
+              decoration: const BoxDecoration(
+                color: KimTheme.toolbarBg,
+                border: Border(bottom: BorderSide(color: KimTheme.border)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.search_rounded,
+                    size: 14,
+                    color: KimTheme.textMuted,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      st.sites.isEmpty
+                          ? '点海报即在已启用站点搜索该片，不进豆瓣详情（尚未添加配置源，点顶部「＋ 添加」后即可搜索播放）'
+                          : '点海报即在已启用站点搜索该片，不进豆瓣详情',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: KimTheme.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
           // 收藏/历史列表工具栏
           if (isStaticList)
             Container(
@@ -1129,6 +1199,7 @@ class _VideoCardState extends State<_VideoCard> {
   @override
   Widget build(BuildContext context) {
     final v = widget.item;
+    final isDouban = isBuiltinDoubanSite(v.siteKey ?? '');
     final pct = (v.position > 0 && v.duration > 0)
         ? (v.position / v.duration).clamp(0.0, 1.0)
         : 0.0;
@@ -1220,7 +1291,7 @@ class _VideoCardState extends State<_VideoCard> {
                             ),
                           ),
                         ),
-                      if (_hovered || v.faved)
+                      if (!isDouban && (_hovered || v.faved))
                         Positioned(
                           top: 6,
                           right: 6,
@@ -1281,7 +1352,28 @@ class _VideoCardState extends State<_VideoCard> {
                           height: 1.4,
                         ),
                       ),
-                      if (v.siteName != null && v.siteName!.isNotEmpty)
+                      if (v.doubanScore.isNotEmpty)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.star_rounded,
+                              size: 14,
+                              color: KimTheme.starGold,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              v.doubanScore,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: KimTheme.starGold,
+                                height: 1.1,
+                              ),
+                            ),
+                          ],
+                        )
+                      else if (v.siteName != null && v.siteName!.isNotEmpty)
                         Text.rich(
                           TextSpan(
                             children: [

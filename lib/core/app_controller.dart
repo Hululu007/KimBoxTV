@@ -12,6 +12,7 @@ import 'category_filter.dart';
 import 'cms_engine.dart';
 import 'config_parser.dart';
 import 'db/tvbox_db.dart';
+import 'douban_repository.dart';
 import 'jvm_bridge.dart';
 import 'local_http_server.dart';
 import 'models.dart';
@@ -99,10 +100,11 @@ class AppState {
   final UpdateStatusSnapshot updateStatus;
   final bool hasUpdateBadge;
   final bool updatePopupEnabled;
+  final bool doubanHotEnabled;
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.39',
+    this.version = '3.18.40',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -173,7 +175,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.39',
+      current: '3.18.40',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -184,8 +186,12 @@ class AppState {
     ),
     this.hasUpdateBadge = false,
     this.updatePopupEnabled = true,
+    this.doubanHotEnabled = true,
     this.bossKeyShortcut = 'Alt+Q',
   });
+
+  bool get isDoubanActive =>
+      doubanHotEnabled && isBuiltinDoubanSite(activeSiteKey);
 
   SiteInfo? get activeSite =>
       sites.where((s) => s.key == activeSiteKey).firstOrNull;
@@ -263,6 +269,7 @@ class AppState {
     UpdateStatusSnapshot? updateStatus,
     bool? hasUpdateBadge,
     bool? updatePopupEnabled,
+    bool? doubanHotEnabled,
     String? bossKeyShortcut,
   }) {
     return AppState(
@@ -338,6 +345,7 @@ class AppState {
       updateStatus: updateStatus ?? this.updateStatus,
       hasUpdateBadge: hasUpdateBadge ?? this.hasUpdateBadge,
       updatePopupEnabled: updatePopupEnabled ?? this.updatePopupEnabled,
+      doubanHotEnabled: doubanHotEnabled ?? this.doubanHotEnabled,
       bossKeyShortcut: bossKeyShortcut ?? this.bossKeyShortcut,
     );
   }
@@ -349,7 +357,13 @@ final appControllerProvider =
 });
 
 class AppController extends StateNotifier<AppState> {
-  AppController() : super(AppState(startedAt: DateTime.now()));
+  AppController({DoubanRepository? doubanRepository})
+      : _douban = doubanRepository ?? DoubanRepository.instance,
+        super(AppState(startedAt: DateTime.now()));
+
+  final DoubanRepository _douban;
+  int _doubanNextStart = 0;
+  bool _doubanHasMore = false;
 
   static const _fullscreenChannel = MethodChannel('kimbox/window_fullscreen');
   final MpvPlayerService mpvService = MpvPlayerService();
@@ -446,6 +460,7 @@ class AppController extends StateNotifier<AppState> {
     final osdVisible = _prefs.getString('tvbox_osd') == '1';
     final adDebugVisible = _prefs.getString('tvbox_addebug') == '1';
     final updatePopupEnabled = _prefs.getString('tvbox_upd_popup') != '0';
+    final doubanHotEnabled = _prefs.getString('tvbox_douban_hot') != '0';
 
     final players = PlayerLauncher.listAvailable();
     final selectedPlayer = players.any((p) => p.id == playerPref)
@@ -478,6 +493,7 @@ class AppController extends StateNotifier<AppState> {
       osdVisible: osdVisible,
       adDebugVisible: adDebugVisible,
       updatePopupEnabled: updatePopupEnabled,
+      doubanHotEnabled: doubanHotEnabled,
       bossKeyShortcut: BossKeyService.currentShortcut,
       configs: TvboxDb.listConfigs(),
       updateStatus: AppUpdater.status(),
@@ -500,6 +516,9 @@ class AppController extends StateNotifier<AppState> {
     final saved = TvboxDb.listConfigs();
     if (saved.isNotEmpty) {
       await _applyConfig(saved.first);
+    } else if (doubanHotEnabled) {
+      state = state.copyWith(activeSiteKey: kBuiltinDoubanSiteKey);
+      await loadHome();
     } else {
       state = state.copyWith(
         categories: const [],
@@ -574,17 +593,46 @@ class AppController extends StateNotifier<AppState> {
     } catch (_) {}
   }
 
-  SiteInfo? _pickDefaultSite(List<SiteInfo> list, String preferredKey) {
+  static String resolveDefaultSiteKey(
+    List<SiteInfo> list,
+    String preferredKey, {
+    required bool doubanHotEnabled,
+    bool? jvmInstalled,
+  }) {
+    if (preferredKey == kBuiltinDoubanSiteKey && doubanHotEnabled) {
+      return kBuiltinDoubanSiteKey;
+    }
     if (preferredKey.isNotEmpty) {
       final pref = list.where((s) => s.key == preferredKey).firstOrNull;
-      if (pref != null) return pref;
+      if (pref != null) return pref.key;
     }
-    if (list.isEmpty) return null;
+    if (doubanHotEnabled) {
+      return kBuiltinDoubanSiteKey;
+    }
+    if (list.isEmpty) return '';
     final first = list.first;
-    if (first.isDexSpider && !JvmBridge.installed()) {
-      return list.where((s) => !s.isDexSpider).firstOrNull ?? first;
+    final hasJvm = jvmInstalled ?? JvmBridge.installed();
+    if (first.isDexSpider && !hasJvm) {
+      return (list.where((s) => !s.isDexSpider).firstOrNull ?? first).key;
     }
-    return first;
+    return first.key;
+  }
+
+  String _pickDefaultSiteKey(List<SiteInfo> list, String preferredKey) =>
+      resolveDefaultSiteKey(
+        list,
+        preferredKey,
+        doubanHotEnabled: state.doubanHotEnabled,
+      );
+
+  String _resolveNextSiteKey(List<SiteInfo> sites, String preferredDefault) {
+    final stillActive = isBuiltinDoubanSite(state.activeSiteKey)
+        ? (state.doubanHotEnabled ? state.activeSiteKey : null)
+        : (state.activeSiteKey.isNotEmpty &&
+                sites.any((s) => s.key == state.activeSiteKey)
+            ? state.activeSiteKey
+            : null);
+    return stillActive ?? _pickDefaultSiteKey(sites, preferredDefault);
   }
 
   void _warmJvmIfNeeded() {
@@ -699,11 +747,11 @@ class AppController extends StateNotifier<AppState> {
     }
     if (!mounted || state.currentConfigId != row.id) return;
     if (hasCached) {
-      final picked = _pickDefaultSite(cached.sites, row.defaultSite);
+      final pickedKey = _pickDefaultSiteKey(cached.sites, row.defaultSite);
       state = state.copyWith(
         sites: cached.sites,
         spiderJar: cached.spider,
-        activeSiteKey: picked?.key ?? '',
+        activeSiteKey: pickedKey,
         configLoading: false,
         jvmStatus: _buildJvmStatus(),
       );
@@ -721,20 +769,14 @@ class AppController extends StateNotifier<AppState> {
           final newFp = parsed.sites.map((s) => s.fingerprint).join('|');
           final changed = oldFp != newFp;
 
-          final stillActive = state.activeSiteKey.isNotEmpty
-              ? parsed.sites
-                  .where((s) => s.key == state.activeSiteKey)
-                  .firstOrNull
-              : null;
-          final nextSite =
-              stillActive ?? _pickDefaultSite(parsed.sites, row.defaultSite);
+          final nextKey = _resolveNextSiteKey(parsed.sites, row.defaultSite);
           _saveConfigCache(row.id, parsed);
 
           final oldCount = state.sites.length;
           state = state.copyWith(
             sites: parsed.sites,
             spiderJar: parsed.spider,
-            activeSiteKey: nextSite?.key ?? '',
+            activeSiteKey: nextKey,
             clearConfigLoadError: true,
             jvmStatus: _buildJvmStatus(),
           );
@@ -849,17 +891,11 @@ class AppController extends StateNotifier<AppState> {
 
       final isCurrent = state.currentConfigId == id;
       if (isCurrent && hasChanged) {
-        final stillActive = state.activeSiteKey.isNotEmpty
-            ? parsed.sites
-                .where((s) => s.key == state.activeSiteKey)
-                .firstOrNull
-            : null;
-        final nextSite =
-            stillActive ?? _pickDefaultSite(parsed.sites, row.defaultSite);
+        final nextKey = _resolveNextSiteKey(parsed.sites, row.defaultSite);
         state = state.copyWith(
           sites: parsed.sites,
           spiderJar: parsed.spider,
-          activeSiteKey: nextSite?.key ?? '',
+          activeSiteKey: nextKey,
           clearConfigLoadError: true,
           configs: TvboxDb.listConfigs(),
           jvmStatus: _buildJvmStatus(),
@@ -912,6 +948,18 @@ class AppController extends StateNotifier<AppState> {
 
     if (rest.isNotEmpty) {
       await _applyConfig(rest.first);
+    } else if (state.doubanHotEnabled) {
+      state = state.copyWith(
+        clearCurrentConfigId: true,
+        currentConfigUrl: '',
+        sites: const [],
+        activeSiteKey: kBuiltinDoubanSiteKey,
+        defaultSiteKey: '',
+        categories: const [],
+        videos: const [],
+        footerText: '',
+      );
+      await loadHome();
     } else {
       state = state.copyWith(
         clearCurrentConfigId: true,
@@ -933,25 +981,40 @@ class AppController extends StateNotifier<AppState> {
     TvboxDb.clearHistory();
     TvboxDb.clearFavorites();
     _clearAllConfigCache();
+    _douban.clearCache();
+    _prefs.setString('tvbox_douban_hot', '1');
     state = state.copyWith(
       configs: const [],
       clearCurrentConfigId: true,
       currentConfigUrl: '',
       sites: const [],
-      activeSiteKey: '',
+      activeSiteKey: kBuiltinDoubanSiteKey,
       defaultSiteKey: '',
+      doubanHotEnabled: true,
       categories: const [],
       activeCategoryId: '',
       videos: const [],
       footerText: '',
       clearCurrentDetail: true,
-      statusMessage: '已初始化完成。点击顶部「＋ 添加」重新添加配置源即可开始。',
     );
+    unawaited(loadHome());
   }
 
   /* ==================== 站点选择与测速 ==================== */
 
   Future<void> switchSite(String siteKey) async {
+    if (isBuiltinDoubanSite(siteKey)) {
+      if (!state.doubanHotEnabled) return;
+      state = state.copyWith(
+        activeSiteKey: kBuiltinDoubanSiteKey,
+        spiderFilters: const {},
+        spiderFilterSel: const {},
+        statusMessage: '正在加载豆瓣热播...',
+        videos: const [],
+      );
+      await loadHome();
+      return;
+    }
     final found = state.sites.where((s) => s.key == siteKey).firstOrNull;
     if (found == null) return;
     state = state.copyWith(
@@ -962,6 +1025,42 @@ class AppController extends StateNotifier<AppState> {
       videos: const [],
     );
     await loadHome();
+  }
+
+  Future<void> setDoubanHotEnabled(bool enabled) async {
+    await _prefs.setString('tvbox_douban_hot', enabled ? '1' : '0');
+    state = state.copyWith(doubanHotEnabled: enabled);
+    if (!enabled) {
+      if (isBuiltinDoubanSite(state.activeSiteKey)) {
+        final fallback = resolveDefaultSiteKey(
+          state.sites,
+          isBuiltinDoubanSite(state.defaultSiteKey) ? '' : state.defaultSiteKey,
+          doubanHotEnabled: false,
+        );
+        if (fallback.isNotEmpty) {
+          await switchSite(fallback);
+        } else {
+          ++_homeSeq;
+          ++_catSeq;
+          state = state.copyWith(
+            activeSiteKey: '',
+            categories: const [],
+            activeCategoryId: '',
+            videos: const [],
+            footerText: '',
+            listLoading: false,
+            statusMessage: '还没有可用的配置源。点击顶部「＋ 添加」输入 TVBox / FongMi 配置地址。',
+          );
+        }
+      }
+      showToast('已关闭「豆瓣热播」入口', 2000);
+      return;
+    }
+
+    if (state.activeSiteKey.isEmpty) {
+      await switchSite(kBuiltinDoubanSiteKey);
+    }
+    showToast('已开启「豆瓣热播」入口', 2000);
   }
 
   void toggleDefaultSite() {
@@ -1087,6 +1186,17 @@ class AppController extends StateNotifier<AppState> {
   Future<void> reloadHome() async {
     state = state.copyWith(refreshingHome: true);
     try {
+      if (state.isDoubanActive) {
+        if (state.listMode == ListMode.category &&
+            state.activeCategoryId.isNotEmpty) {
+          await loadCategory(state.activeCategoryId, forceRefresh: true);
+          showToast('豆瓣榜单已刷新', 1500);
+        } else {
+          await loadHome(forceRefresh: true);
+          showToast('豆瓣榜单已刷新', 1500);
+        }
+        return;
+      }
       if (state.listMode == ListMode.category &&
           state.activeCategoryId.isNotEmpty) {
         await loadCategory(state.activeCategoryId);
@@ -1104,8 +1214,24 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
-  Future<void> loadHome() async {
+  Future<void> loadHome({bool forceRefresh = false}) async {
     final myHomeSeq = ++_homeSeq;
+    if (state.isDoubanActive) {
+      _catScanWatcher?.cancel();
+      final classes = [
+        for (final c in kDoubanCategories)
+          CategoryItem(typeId: c.id, typeName: c.name),
+      ];
+      _homeSiteKey = kBuiltinDoubanSiteKey;
+      state = state.copyWith(
+        categories: classes,
+        spiderFilters: const {},
+        spiderFilterSel: const {},
+        listMode: ListMode.category,
+      );
+      await loadCategory(classes.first.typeId, forceRefresh: forceRefresh);
+      return;
+    }
     final site = state.activeSite;
     if (site == null) {
       state = state.copyWith(
@@ -1209,9 +1335,13 @@ class AppController extends StateNotifier<AppState> {
     });
   }
 
-  Future<void> loadCategory(String tid) async {
+  Future<void> loadCategory(String tid, {bool forceRefresh = false}) async {
     if (tid.isEmpty) {
-      await loadHome();
+      await loadHome(forceRefresh: forceRefresh);
+      return;
+    }
+    if (state.isDoubanActive) {
+      await _loadDoubanCategory(tid, forceRefresh: forceRefresh);
       return;
     }
     final site = state.activeSite;
@@ -1274,9 +1404,135 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
+  Future<void> _loadDoubanCategory(String tid, {bool forceRefresh = false}) async {
+    final myCatSeq = ++_catSeq;
+    _doubanNextStart = 0;
+    _doubanHasMore = false;
+    state = state.copyWith(
+      listMode: ListMode.category,
+      activeCategoryId: tid,
+      listLoading: true,
+      page: 1,
+      pagecount: 1,
+      totalCount: 0,
+      videos: const [],
+      statusMessage: '正在加载豆瓣热播...',
+      footerText: '',
+    );
+
+    try {
+      final page = await _douban.fetchPage(
+        tid,
+        start: 0,
+        count: DoubanRepository.defaultPageSize,
+        forceRefresh: forceRefresh,
+      );
+      if (!mounted ||
+          myCatSeq != _catSeq ||
+          !state.isDoubanActive ||
+          state.activeCategoryId != tid ||
+          state.listMode != ListMode.category) {
+        return;
+      }
+      final list = [for (final item in page.items) item.toVodItem()];
+      _doubanNextStart = page.nextStart;
+      _doubanHasMore = page.hasMore;
+      state = state.copyWith(
+        listLoading: false,
+        page: 1,
+        pagecount: page.hasMore ? 2 : 1,
+        totalCount: page.total,
+        videos: list,
+        clearStatusMessage: list.isNotEmpty,
+        statusMessage: list.isEmpty ? '暂无相关影片' : null,
+        footerText: _formatDoubanFooter(list.length, page.total, page.hasMore),
+      );
+    } catch (e) {
+      if (!mounted ||
+          myCatSeq != _catSeq ||
+          !state.isDoubanActive ||
+          state.activeCategoryId != tid ||
+          state.listMode != ListMode.category) {
+        return;
+      }
+      state = state.copyWith(
+        listLoading: false,
+        statusMessage: '豆瓣数据加载失败: $e',
+      );
+    }
+  }
+
+  Future<void> _loadMoreDouban() async {
+    if (!_doubanHasMore) return;
+    final tid = state.activeCategoryId;
+    final myCatSeq = _catSeq;
+    final next = state.page + 1;
+    state = state.copyWith(
+      listLoading: true,
+      footerText: '正在加载更多豆瓣条目...',
+    );
+
+    try {
+      final page = await _douban.fetchPage(
+        tid,
+        start: _doubanNextStart,
+        count: DoubanRepository.defaultPageSize,
+      );
+      if (!mounted ||
+          myCatSeq != _catSeq ||
+          !state.isDoubanActive ||
+          state.activeCategoryId != tid ||
+          state.listMode != ListMode.category) {
+        return;
+      }
+      final seen = <String>{for (final v in state.videos) v.vodId};
+      final fresh = <VideoItem>[
+        for (final item in page.items)
+          if (seen.add(item.id)) item.toVodItem(),
+      ];
+      final combined = [...state.videos, ...fresh];
+      _doubanNextStart = page.nextStart;
+      _doubanHasMore = page.hasMore && fresh.isNotEmpty;
+      final pc = _doubanHasMore ? next + 1 : next;
+      state = state.copyWith(
+        listLoading: false,
+        page: next,
+        pagecount: pc,
+        totalCount: page.total,
+        videos: combined,
+        footerText:
+            _formatDoubanFooter(combined.length, page.total, _doubanHasMore),
+      );
+    } catch (e) {
+      if (!mounted ||
+          myCatSeq != _catSeq ||
+          !state.isDoubanActive ||
+          state.activeCategoryId != tid ||
+          state.listMode != ListMode.category) {
+        return;
+      }
+      state = state.copyWith(
+        listLoading: false,
+        footerText: '加载失败: $e',
+      );
+    }
+  }
+
+  String _formatDoubanFooter(int loaded, int total, bool hasMore) {
+    if (loaded == 0) return '';
+    if (!hasMore || total <= loaded) {
+      return '豆瓣热播 · 共 $loaded 部';
+    }
+    return '豆瓣热播 · 已加载 $loaded / $total 部';
+  }
+
   Future<void> loadMore() async {
     if (state.listLoading || state.listMode != ListMode.category) return;
     if (state.page >= state.pagecount) return;
+    if (state.isDoubanActive) {
+      await _loadMoreDouban();
+      return;
+    }
     final site = state.activeSite;
     if (site == null) return;
 
@@ -1383,10 +1639,14 @@ class AppController extends StateNotifier<AppState> {
   Future<void> doSearch(String rawKeyword) async {
     final wd = rawKeyword.trim();
     if (wd.isEmpty) return;
+    if (state.isDoubanActive && state.sites.isEmpty) {
+      showToast('请先在顶部「＋ 添加」配置源后再搜索播放', 3200);
+      return;
+    }
     ++_catSeq;
     final mySeq = ++_searchSeq;
 
-    if (state.searchScope == 'all') {
+    if (state.searchScope == 'all' || state.isDoubanActive) {
       await _searchAllSites(wd, mySeq);
       return;
     }

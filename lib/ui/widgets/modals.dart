@@ -842,6 +842,38 @@ class _ConfigManagerDialogState extends ConsumerState<_ConfigManagerDialog> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              // 豆瓣热播入口开关
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    '豆瓣热播：',
+                    style: TextStyle(fontSize: 12, color: KimTheme.textMuted),
+                  ),
+                  KimButton(
+                    label: st.doubanHotEnabled ? '开启（默认）' : '已关闭',
+                    variant: st.doubanHotEnabled
+                        ? KimButtonVariant.cyan
+                        : KimButtonVariant.ghost,
+                    fontSize: 12,
+                    tooltip: '是否在站点下拉首位提供「豆瓣热播」并在未设默认站时自动进入（默认开启）',
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    onPressed: () =>
+                        ctrl.setDoubanHotEnabled(!st.doubanHotEnabled),
+                  ),
+                  Text(
+                    st.doubanHotEnabled
+                        ? '站点下拉首位显示「豆瓣热播」，未设默认站点时自动进入'
+                        : '已隐藏「豆瓣热播」，启动时使用默认或首个可用站点',
+                    style: const TextStyle(
+                        fontSize: 12, color: KimTheme.textMuted),
+                  ),
+                ],
+              ),
               const SizedBox(height: 12),
               Container(
                 width: double.infinity,

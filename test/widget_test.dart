@@ -10,6 +10,7 @@ import 'package:kimbox_tv/core/cache_cleaner.dart';
 import 'package:kimbox_tv/core/category_filter.dart';
 import 'package:kimbox_tv/core/config_parser.dart';
 import 'package:kimbox_tv/core/db/tvbox_db.dart';
+import 'package:kimbox_tv/core/douban_repository.dart';
 import 'package:kimbox_tv/core/hls_ad_filter.dart';
 import 'package:kimbox_tv/core/local_http_server.dart';
 import 'package:kimbox_tv/core/models.dart';
@@ -23,6 +24,7 @@ import 'package:kimbox_tv/ui/home_view.dart';
 import 'package:kimbox_tv/ui/player_view.dart';
 import 'package:kimbox_tv/ui/theme.dart';
 import 'package:kimbox_tv/ui/widgets/common_widgets.dart';
+import 'package:kimbox_tv/ui/widgets/modals.dart';
 import 'package:kimbox_tv/ui/widgets/poster_image_provider.dart';
 import 'package:kimbox_tv/ui/widgets/update_dialog.dart';
 import 'package:kimbox_tv/ui/widgets/vod_detail_dialog.dart';
@@ -1889,6 +1891,305 @@ void main() {
       }
     });
   });
+
+  group('DoubanRepository', () {
+    test('parsePage parses movie/tv shapes, scores, subtitles and empty end', () {
+      final raw = jsonEncode({
+        'total': 50,
+        'subject_collection_items': [
+          {
+            'id': '101',
+            'title': '星际穿越',
+            'cover': {'url': 'https://img9.doubanio.com/view/photo/s/1.jpg'},
+            'rating': {'value': 9.4},
+            'year': 2014,
+            'card_subtitle': '2014 / 美国 / 科幻 / 冒险',
+          },
+          {
+            'id': '102',
+            'title': '漫长的季节',
+            'pic': {'large': 'https://img2.doubanio.com/view/photo/l/2.jpg'},
+            'rating': {'value': 0},
+            'episodes_info': '共12集',
+          },
+          {
+            'id': '103',
+            'title': '无封面条目',
+          },
+        ],
+      });
+
+      final page = DoubanRepository.parsePage(raw, start: 0);
+      expect(page.total, 50);
+      expect(page.items.length, 2);
+      expect(page.hasMore, true);
+      expect(page.nextStart, 2);
+
+      final movie = page.items[0];
+      expect(movie.score, '9.4');
+      expect(movie.subtitle, '2014 / 美国');
+      expect(movie.toVodItem().siteKey, kBuiltinDoubanSiteKey);
+      expect(movie.toVodItem().doubanScore, '9.4');
+
+      final tv = page.items[1];
+      expect(tv.score, isNull);
+      expect(tv.subtitle, '共12集');
+      expect(tv.poster, 'https://img2.doubanio.com/view/photo/l/2.jpg');
+
+      final emptyEnd = DoubanRepository.parsePage(
+        jsonEncode({'total': 999, 'subject_collection_items': []}),
+        start: 24,
+      );
+      expect(emptyEnd.hasMore, false);
+    });
+
+    test('searchKeyword cleans season/brackets noise and falls back cleanly', () {
+      expect(DoubanRepository.searchKeyword('沙丘 (2024) 第二季'), '沙丘');
+      expect(DoubanRepository.searchKeyword('庆余年【4K】第2季'), '庆余年');
+      expect(DoubanRepository.searchKeyword('（动画版）鬼灭之刃'), '鬼灭之刃');
+      expect(DoubanRepository.searchKeyword('(2025)'), '(2025)');
+    });
+
+    test('fetchPage caches, deduplicates in-flight calls and supports forceRefresh', () async {
+      var calls = 0;
+      final repo = DoubanRepository(
+        httpGet: (_) async {
+          calls++;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          return jsonEncode({
+            'total': 1,
+            'subject_collection_items': [
+              {
+                'id': '1',
+                'title': '测试电影',
+                'cover': {'url': 'https://img1.doubanio.com/1.jpg'},
+                'rating': {'value': 8.2},
+              },
+            ],
+          });
+        },
+      );
+
+      final batch = await Future.wait([
+        repo.fetchPage('movie_hot', start: 0, count: 24),
+        repo.fetchPage('movie_hot', start: 0, count: 24),
+      ]);
+      expect(calls, 1);
+      expect(batch.first.items.single.title, '测试电影');
+
+      await repo.fetchPage('movie_hot', start: 0, count: 24);
+      expect(calls, 1);
+
+      await repo.fetchPage('movie_hot', start: 0, count: 24, forceRefresh: true);
+      expect(calls, 2);
+    });
+  });
+
+  group('DoubanHotController & UI', () {
+    test('resolveDefaultSiteKey honors toggle, explicit default site and fallback', () {
+      const sites = [
+        SiteInfo(key: 's1', name: '站1', type: 1, api: 'https://a.com/vod'),
+        SiteInfo(key: 's2', name: '站2', type: 1, api: 'https://b.com/vod'),
+      ];
+      expect(
+        AppController.resolveDefaultSiteKey(sites, '', doubanHotEnabled: true),
+        kBuiltinDoubanSiteKey,
+      );
+      expect(
+        AppController.resolveDefaultSiteKey(sites, 's2', doubanHotEnabled: true),
+        's2',
+      );
+      expect(
+        AppController.resolveDefaultSiteKey(sites, 'missing', doubanHotEnabled: true),
+        kBuiltinDoubanSiteKey,
+      );
+      expect(
+        AppController.resolveDefaultSiteKey(sites, '', doubanHotEnabled: false),
+        's1',
+      );
+      expect(
+        AppController.resolveDefaultSiteKey(
+          sites,
+          kBuiltinDoubanSiteKey,
+          doubanHotEnabled: false,
+        ),
+        's1',
+      );
+    });
+
+    test('controller loads 5 categories, paginates, guards empty search and toggles cleanly', () async {
+      final repo = DoubanRepository(
+        httpGet: (uri) async {
+          final start = int.tryParse(uri.queryParameters['start'] ?? '0') ?? 0;
+          if (start == 0) {
+            return jsonEncode({
+              'total': 3,
+              'subject_collection_items': [
+                {
+                  'id': '1',
+                  'title': '电影A',
+                  'cover': {'url': 'https://img1.doubanio.com/a.jpg'},
+                  'rating': {'value': 8.6},
+                },
+                {
+                  'id': '2',
+                  'title': '电影B',
+                  'cover': {'url': 'https://img1.doubanio.com/b.jpg'},
+                  'rating': {'value': 7.9},
+                },
+              ],
+            });
+          }
+          return jsonEncode({
+            'total': 3,
+            'subject_collection_items': [
+              {
+                'id': '2',
+                'title': '电影B',
+                'cover': {'url': 'https://img1.doubanio.com/b.jpg'},
+                'rating': {'value': 7.9},
+              },
+              {
+                'id': '3',
+                'title': '电影C',
+                'cover': {'url': 'https://img1.doubanio.com/c.jpg'},
+                'rating': {'value': 8.1},
+              },
+            ],
+          });
+        },
+      );
+
+      final ctrl = AppController(doubanRepository: repo);
+      await ctrl.switchSite(kBuiltinDoubanSiteKey);
+      expect(ctrl.state.isDoubanActive, true);
+      expect(ctrl.state.categories.map((c) => c.typeName).toList(), [
+        '热播电影',
+        '热播剧集',
+        '热播综艺',
+        '热门动漫',
+        'Top250',
+      ]);
+      expect(ctrl.state.videos.map((v) => v.vodName).toList(), ['电影A', '电影B']);
+      expect(ctrl.state.pagecount, 2);
+
+      await ctrl.loadMore();
+      expect(ctrl.state.videos.map((v) => v.vodName).toList(), [
+        '电影A',
+        '电影B',
+        '电影C',
+      ]);
+      expect(ctrl.state.page, 2);
+      expect(ctrl.state.pagecount, 2);
+
+      // 无配置源时搜索豆瓣条目不清空当前榜单并给出提示
+      await ctrl.doSearch('电影A');
+      expect(ctrl.state.videos.length, 3);
+      expect(ctrl.state.toastText, contains('配置源'));
+
+      // 关闭开关且无配置源时退出豆瓣虚拟站；重新开启后自动恢复
+      await ctrl.setDoubanHotEnabled(false);
+      expect(ctrl.state.doubanHotEnabled, false);
+      expect(ctrl.state.activeSiteKey, '');
+      expect(ctrl.state.videos, isEmpty);
+
+      await ctrl.setDoubanHotEnabled(true);
+      expect(ctrl.state.doubanHotEnabled, true);
+      expect(ctrl.state.activeSiteKey, kBuiltinDoubanSiteKey);
+      expect(ctrl.state.videos.length, 2);
+      ctrl.dispose();
+    });
+
+    testWidgets(
+      'HomeView renders Douban cards without overflow, hides fav, and clicks into cleaned search',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final searchLog = <String>[];
+        final ctrl = _DoubanTestController(searchLog);
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(1.6)),
+              child: MaterialApp(home: HomeView()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('点海报即在已启用站点搜索该片，不进豆瓣详情'), findsOneWidget);
+        expect(find.text('8.6'), findsOneWidget);
+        expect(find.text('☆'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text('沙丘 (2024) 第二季'));
+        await tester.pumpAndSettle();
+
+        expect(searchLog, ['沙丘']);
+        final tf = tester.widget<TextField>(find.byType(TextField).first);
+        expect(tf.controller?.text, '沙丘');
+      },
+    );
+
+    testWidgets(
+      'Manager dialog shows Douban Hot toggle defaulting ON and persists toggle off',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final ctrl = _DoubanTestController([]);
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => showConfigManagerDialog(ctx),
+                    child: const Text('open_mgr'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open_mgr'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('豆瓣热播：'), findsOneWidget);
+        expect(find.text('开启（默认）'), findsOneWidget);
+
+        await tester.tap(find.text('开启（默认）'));
+        await tester.pumpAndSettle();
+
+        expect(ctrl.state.doubanHotEnabled, false);
+        expect(find.text('已关闭'), findsOneWidget);
+        expect(find.text('已隐藏「豆瓣热播」，启动时使用默认或首个可用站点'), findsOneWidget);
+
+        await tester.pump(const Duration(seconds: 3));
+      },
+    );
+  });
 }
 
 class _UpdateSpyController extends AppController {
@@ -1975,5 +2276,42 @@ class _SearchSpyController extends AppController {
   Future<void> doSearch(String rawKeyword) {
     log.add(rawKeyword);
     return super.doSearch(rawKeyword);
+  }
+}
+
+class _DoubanTestController extends AppController {
+  final List<String> searchLog;
+
+  _DoubanTestController(this.searchLog) {
+    state = state.copyWith(
+      doubanHotEnabled: true,
+      activeSiteKey: kBuiltinDoubanSiteKey,
+      sites: const [
+        SiteInfo(key: 's1', name: '站1', type: 1, api: 'https://a.com/vod'),
+      ],
+      listMode: ListMode.category,
+      activeCategoryId: 'movie_hot',
+      categories: const [
+        CategoryItem(typeId: 'movie_hot', typeName: '热播电影'),
+        CategoryItem(typeId: 'tv_hot', typeName: '热播剧集'),
+      ],
+      videos: [
+        VideoItem(
+          vodId: 'd1',
+          vodName: '沙丘 (2024) 第二季',
+          vodRemarks: '2024 / 美国',
+          doubanScore: '8.6',
+          siteKey: kBuiltinDoubanSiteKey,
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<void> loadHome({bool forceRefresh = false}) async {}
+
+  @override
+  Future<void> doSearch(String rawKeyword) async {
+    searchLog.add(rawKeyword);
   }
 }
