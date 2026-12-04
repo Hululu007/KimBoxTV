@@ -1148,17 +1148,17 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                       children: [
                         _CheckOption(
                           value: st.autoNextEnabled,
-                          label: '自动连播下一集（默认开启，本集播完自动接下一集）',
+                          label: '自动连播下一集',
                           onChanged: ctrl.saveAutoNext,
                         ),
                         _CheckOption(
                           value: st.autoSwitchSourceEnabled,
-                          label: '异常自动换源（默认开启，起播失败或无画面时自动切备用源）',
+                          label: '异常自动换源',
                           onChanged: ctrl.toggleAutoSwitchSource,
                         ),
                         _CheckOption(
                           value: st.adFilterEnabled,
-                          label: '拦截插播广告（默认开启）',
+                          label: '拦截插播广告',
                           onChanged: ctrl.toggleAdFilter,
                         ),
                         KimDropdown<String>(

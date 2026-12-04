@@ -2937,7 +2937,9 @@ void main() {
       );
       await tester.pump();
 
-      final toggleFinder = find.text('异常自动换源（默认开启，起播失败或无画面时自动切备用源）');
+      expect(find.text('自动连播下一集'), findsOneWidget);
+      expect(find.text('拦截插播广告'), findsOneWidget);
+      final toggleFinder = find.text('异常自动换源');
       expect(toggleFinder, findsOneWidget);
       expect(spy.state.autoSwitchSourceEnabled, true);
 
