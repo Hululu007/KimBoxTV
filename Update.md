@@ -5,6 +5,20 @@
 
 ---
 
+## v3.18.43
+- **版本**：`3.18.43`
+- **日期**：`2026-12-04`
+- **标题**：播放页内切换同片源不再改动首页已选/默认站点
+- **背景**：此前 `AppController.openDetail` 与 `playFromPreloadedDetail` 在加载影片详情后会顺带把全局 `activeSiteKey` 覆写为 `detail.siteKey`。当用户在首页选中或设为默认某个站源（如 `TV-暴风`）或处于「豆瓣热播」时，点进影片后若通过「同片源」切换到其他站点（如 `TV-量子`），不仅顶部站源下拉栏会被连带改写成量子、导致「★ 已是默认」消失，关闭播放器返回首页时还会触发 `shouldReloadHome` 重载首页列表，造成首页选中站点跳动。
+- **改动**：
+  - **解耦播放站点与首页浏览站点（`lib/core/app_controller.dart`、`lib/ui/player_view.dart`）**：
+    - 移除 `playFromPreloadedDetail` 与 `openDetail` 中修改 `activeSiteKey` 的逻辑，使 `activeSiteKey` 专职维护用户在首页顶部栏主动切换的浏览/默认站点；
+    - 在 `AppState` 新增只读计算属性 `playingSiteKey`（优先取 `currentDetail?.siteKey`，未加载详情时回退到 `activeSiteKey`），并将播放器 OSD 站点名与底部面板「同片源」当前高亮判断统一切换至 `st.playingSiteKey`（而起播、历史记录保存、收藏判定原本即基于 `detail.siteKey`，行为保持一致）。
+- **验证**：新增 `playingSiteKey` 隔离性单测、`playFromPreloadedDetail`/`closePlayer` 首页站点不变测试及 `PlayerView` 同片源高亮测试；执行 `flutter analyze` 与 `flutter test` 全通过。
+- **已知边界 / 回滚方式**：首页站点仅在用户主动切换站点、修改配置源或关闭豆瓣开关时变更，不受播放页换源影响；如需回退可恢复至 `v3.18.42`。
+
+---
+
 ## v3.18.42
 - **版本**：`3.18.42`
 - **日期**：`2026-12-04`

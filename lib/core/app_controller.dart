@@ -107,7 +107,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.42',
+    this.version = '3.18.43',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -178,7 +178,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.42',
+      current: '3.18.43',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -200,6 +200,12 @@ class AppState {
 
   SiteInfo? get activeSite =>
       sites.where((s) => s.key == activeSiteKey).firstOrNull;
+
+  /// 播放器当前影片所属站点（未加载详情时回退到首页选中站点 [activeSiteKey]）。
+  String get playingSiteKey {
+    final detailKey = currentDetail?.siteKey ?? '';
+    return detailKey.isNotEmpty ? detailKey : activeSiteKey;
+  }
 
   AppState copyWith({
     String? version,
@@ -2153,9 +2159,6 @@ class AppController extends StateNotifier<AppState> {
         ? 0
         : sourceIdx.clamp(0, detail.playSources.length - 1);
     final mark = TvboxDb.getShowMark(detail.vodName) ?? const ShowMark();
-    if (detail.siteKey.isNotEmpty && detail.siteKey != state.activeSiteKey) {
-      state = state.copyWith(activeSiteKey: detail.siteKey);
-    }
 
     state = state.copyWith(
       playerOpen: true,
@@ -2248,9 +2251,6 @@ class AppController extends StateNotifier<AppState> {
       }
 
       final mark = TvboxDb.getShowMark(fullDetail.vodName) ?? const ShowMark();
-      if (fullDetail.siteKey != state.activeSiteKey) {
-        state = state.copyWith(activeSiteKey: fullDetail.siteKey);
-      }
 
       final sourceIdx = resolveInitialSourceIndex(fullDetail);
 

@@ -546,7 +546,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     }
     if (displayTitle.isEmpty) displayTitle = 'KimBoxTV';
 
-    final siteLabel = ctrl.siteNameOf(st.activeSiteKey);
+    final siteLabel = ctrl.siteNameOf(st.playingSiteKey);
     final lineLabel = curSource?.sourceName ??
         ((detail?.playSources.length ?? 0) > 1
             ? '线路 ${st.currentSourceIdx + 1}'
@@ -1134,7 +1134,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                           for (final s in st.sameSources)
                             _SameSourceChip(
                               source: s,
-                              active: s.siteKey == st.activeSiteKey,
+                              active: s.siteKey == st.playingSiteKey,
                               onTap: () => ctrl.switchToSameSource(s),
                             ),
                         ],

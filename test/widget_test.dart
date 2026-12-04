@@ -2472,6 +2472,174 @@ void main() {
       expect(blockedCalls, 3);
     });
   });
+
+  group('Home site stability across player source switches', () {
+    test('playingSiteKey tracks currentDetail site without changing home activeSiteKey', () {
+      final base = AppState(
+        startedAt: DateTime(2026, 12, 4),
+        sites: const [
+          SiteInfo(key: 'baofeng', name: 'TV-暴风', type: 1, api: 'https://a.com/vod'),
+          SiteInfo(key: 'liangzi', name: 'TV-量子', type: 1, api: 'https://b.com/vod'),
+        ],
+        activeSiteKey: 'baofeng',
+        defaultSiteKey: 'baofeng',
+      );
+      expect(base.playingSiteKey, 'baofeng');
+
+      final switched = base.copyWith(
+        playerOpen: true,
+        currentDetail: VideoDetail(
+          vodId: 'v2',
+          vodName: '测试电影',
+          siteKey: 'liangzi',
+          playSources: const [],
+        ),
+      );
+      expect(switched.activeSiteKey, 'baofeng');
+      expect(switched.defaultSiteKey, 'baofeng');
+      expect(switched.playingSiteKey, 'liangzi');
+    });
+
+    test('playFromPreloadedDetail and closePlayer preserve activeSiteKey and defaultSiteKey', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final tmp = await Directory.systemTemp.createTemp('kimbox_site_keep_');
+      addTearDown(() async {
+        TvboxDb.close();
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+
+      final ctrl = _PlaybackSiteIsolationController();
+      await ctrl.playFromPreloadedDetail(
+        VideoDetail(
+          vodId: 'v_lz',
+          vodName: '测试电影',
+          siteKey: 'liangzi',
+          playSources: const [
+            PlaySource(
+              sourceName: 'lzm3u8',
+              episodes: [Episode(title: 'HD', url: 'https://example.com/v.m3u8')],
+            ),
+          ],
+        ),
+        sourceIdx: 0,
+        epIdx: 0,
+      );
+
+      expect(ctrl.state.playerOpen, true);
+      expect(ctrl.state.playingSiteKey, 'liangzi');
+      expect(ctrl.state.activeSiteKey, 'baofeng');
+      expect(ctrl.state.defaultSiteKey, 'baofeng');
+
+      await ctrl.closePlayer();
+      expect(ctrl.state.playerOpen, false);
+      expect(ctrl.state.activeSiteKey, 'baofeng');
+      expect(ctrl.state.defaultSiteKey, 'baofeng');
+      expect(ctrl.loadHomeCalls, 0);
+      ctrl.dispose();
+    });
+
+    testWidgets(
+        'PlayerView highlights detail site chip instead of mutating home activeSiteKey',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final spy = _UpdateSpyController();
+      spy.state = spy.state.copyWith(
+        sites: const [
+          SiteInfo(key: 'baofeng', name: 'TV-暴风', type: 1, api: 'https://a.com/vod'),
+          SiteInfo(key: 'liangzi', name: 'TV-量子', type: 1, api: 'https://b.com/vod'),
+        ],
+        activeSiteKey: 'baofeng',
+        defaultSiteKey: 'baofeng',
+        playerOpen: true,
+        panelCollapsed: false,
+        currentDetail: VideoDetail(
+          vodId: 'v_lz',
+          vodName: '测试剧集',
+          siteKey: 'liangzi',
+          playSources: const [
+            PlaySource(
+              sourceName: 'lzm3u8',
+              episodes: [Episode(title: '第01集', url: 'https://example.com/1.m3u8')],
+            ),
+          ],
+        ),
+        sameSources: const [
+          SameSourceResult(
+            siteKey: 'baofeng',
+            siteName: 'TV-暴风',
+            vodId: 'v_bf',
+            vodName: '测试剧集',
+            pic: '',
+            lines: ['bfm3u8'],
+            episodes: 1,
+            ms: 210,
+          ),
+          SameSourceResult(
+            siteKey: 'liangzi',
+            siteName: 'TV-量子',
+            vodId: 'v_lz',
+            vodName: '测试剧集',
+            pic: '',
+            lines: ['lzm3u8'],
+            episodes: 1,
+            ms: 350,
+          ),
+        ],
+      );
+
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(body: PlayerView()),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      AnimatedContainer chipContainer(String label) => tester.widget<AnimatedContainer>(
+            find
+                .ancestor(
+                  of: find.text(label),
+                  matching: find.byType(AnimatedContainer),
+                )
+                .first,
+          );
+
+      final bfDeco = chipContainer('TV-暴风').decoration! as BoxDecoration;
+      final lzDeco = chipContainer('TV-量子').decoration! as BoxDecoration;
+      expect(lzDeco.color, KimTheme.accent);
+      expect(bfDeco.color, const Color(0xFF252A31));
+      expect(spy.state.activeSiteKey, 'baofeng');
+      expect(spy.state.defaultSiteKey, 'baofeng');
+    });
+  });
 }
 
 class _UpdateSpyController extends AppController {
@@ -2596,4 +2764,36 @@ class _DoubanTestController extends AppController {
   Future<void> doSearch(String rawKeyword) async {
     searchLog.add(rawKeyword);
   }
+}
+
+class _PlaybackSiteIsolationController extends AppController {
+  int loadHomeCalls = 0;
+
+  _PlaybackSiteIsolationController() {
+    state = state.copyWith(
+      sites: const [
+        SiteInfo(key: 'baofeng', name: 'TV-暴风', type: 1, api: 'https://a.com/vod'),
+        SiteInfo(key: 'liangzi', name: 'TV-量子', type: 1, api: 'https://b.com/vod'),
+      ],
+      activeSiteKey: 'baofeng',
+      defaultSiteKey: 'baofeng',
+      listMode: ListMode.category,
+    );
+  }
+
+  @override
+  Future<void> loadHome({bool forceRefresh = false}) async {
+    loadHomeCalls++;
+  }
+
+  @override
+  Future<void> playEpisode(
+    String rawUrl, {
+    double resumeAt = 0,
+    Map<String, String>? extraHeaders,
+    bool spiderDirect = false,
+  }) async {}
+
+  @override
+  Future<void> loadAllSources(String name, String currentSiteKey) async {}
 }
