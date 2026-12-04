@@ -2106,7 +2106,7 @@ class _SameSourceChipState extends State<_SameSourceChip> {
 
     return Tooltip(
       message:
-          '${s.siteName}\n线路: ${s.lines.join(' / ')}\n集数: ${s.episodes}\n响应: ${s.ms}ms',
+          '${s.siteName}${s.vodName.isNotEmpty ? '\n片名: ${s.vodName}' : ''}\n线路: ${s.lines.join(' / ')}\n集数: ${s.episodes}\n响应: ${s.ms}ms',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),

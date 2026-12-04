@@ -125,7 +125,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.46',
+    this.version = '3.18.47',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -197,7 +197,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.46',
+      current: '3.18.47',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -3687,10 +3687,94 @@ class AppController extends StateNotifier<AppState> {
 
   /* ==================== 同片源聚合 ==================== */
 
+  static final RegExp _trailingBracketModifierRe = RegExp(
+    r'[\(\[（【]\s*(?:粤语版?|国语版?|国粤双语|粤国双语|双语版?|普通话|中字版?|中文字幕|高清版?|HD|BD|TS|TC|4K|1080P|720P|未删减版?|完整版|修复版|加长版|\d{4})\s*[\)\]）】]\s*$',
+    caseSensitive: false,
+  );
+  static final RegExp _trailingWordModifierRe = RegExp(
+    r'(?:[\s\-_·]+)?(?:国粤双语|粤国双语|粤语版|粤语|国语版|国语|普通话|双语版|双语|中字版|中字|未删减版|未删减|完整版|修复版|高清版|高清|1080P|720P|4K|HD|BD)\s*$',
+    caseSensitive: false,
+  );
+
+  static String _detectTitleLanguageTag(String title) {
+    final s = title.trim();
+    if (s.isEmpty) return '';
+    if (RegExp(r'国粤双语|粤国双语|双语版?').hasMatch(s)) return 'bilingual';
+    final hasYue =
+        RegExp(r'粤语版?|[\(\[（【]\s*粤\s*[\)\]）】]').hasMatch(s);
+    final hasMandarin =
+        RegExp(r'国语版?|普通话|[\(\[（【]\s*国\s*[\)\]）】]').hasMatch(s);
+    if (hasYue && hasMandarin) return 'bilingual';
+    if (hasYue) return 'yue';
+    if (hasMandarin) return 'mandarin';
+    return '';
+  }
+
+  static ({String core, String lang}) _extractTitleSignature(String rawTitle) {
+    final cleaned = CmsEngine.cleanTitle(rawTitle);
+    final lang = _detectTitleLanguageTag(cleaned);
+    var work = cleaned;
+    while (true) {
+      final before = work;
+      work = work
+          .replaceAll(_trailingBracketModifierRe, '')
+          .replaceAll(_trailingWordModifierRe, '')
+          .trim();
+      if (work == before) break;
+    }
+    final strippedCore = normName(work);
+    final fullNorm = normName(cleaned);
+    return (
+      core: strippedCore.isNotEmpty ? strippedCore : fullNorm,
+      lang: lang,
+    );
+  }
+
+  static bool _isSameSourceLangCompatible(String targetLang, String candLang) {
+    if (targetLang.isEmpty) {
+      return candLang.isEmpty || candLang == 'bilingual';
+    }
+    if (targetLang == 'bilingual') {
+      return candLang.isNotEmpty;
+    }
+    return candLang == targetLang || candLang == 'bilingual';
+  }
+
+  /// 同片源精准匹配：
+  /// 1) 优先匹配 `normName` 完全一致的候选片；
+  /// 2) 其次仅在剥离白名单版本/语种/年份后缀后主片名 100% 相等且语种不冲突时匹配；
+  /// 3) 彻底禁止 `.contains()` 任意子串模糊匹配，避免《千王之王重出江湖粤语》误匹配《重出江湖》。
+  static VideoItem? matchSameSourceCandidate(
+    List<VideoItem> candidates,
+    String targetTitle,
+  ) {
+    if (candidates.isEmpty) return null;
+    final exactTarget = normName(targetTitle);
+    if (exactTarget.isEmpty) return null;
+
+    for (final v in candidates) {
+      if (normName(v.vodName) == exactTarget) {
+        return v;
+      }
+    }
+
+    final targetSig = _extractTitleSignature(targetTitle);
+    if (targetSig.core.isEmpty) return null;
+
+    for (final v in candidates) {
+      final candSig = _extractTitleSignature(v.vodName);
+      if (candSig.core == targetSig.core &&
+          _isSameSourceLangCompatible(targetSig.lang, candSig.lang)) {
+        return v;
+      }
+    }
+    return null;
+  }
+
   Future<void> loadAllSources(String name, String currentSiteKey) async {
     final mySeq = ++_allSourcesSeq;
     final cfgAtStart = state.currentConfigId ?? 0;
-    final cacheKey = '$cfgAtStart|${normName(name)}';
+    final cacheKey = 'v2|$cfgAtStart|${normName(name)}';
     final hit = _sourceCache[cacheKey];
     if (hit != null &&
         DateTime.now().difference(hit.at) < const Duration(minutes: 5)) {
@@ -3717,7 +3801,6 @@ class AppController extends StateNotifier<AppState> {
       clearSameSourcesError: true,
     );
 
-    final target = normName(name);
     final results = <SameSourceResult>[];
     var cursor = 0;
 
@@ -3734,14 +3817,7 @@ class AppController extends StateNotifier<AppState> {
               : await CmsEngine.search(site, name, 1, true)
                   .timeout(const Duration(seconds: 6));
           if (mySeq != _allSourcesSeq) return;
-          final match = candidates
-                  .where((v) => normName(v.vodName) == target)
-                  .firstOrNull ??
-              candidates
-                  .where((v) =>
-                      normName(v.vodName).contains(target) ||
-                      target.contains(normName(v.vodName)))
-                  .firstOrNull;
+          final match = matchSameSourceCandidate(candidates, name);
           if (match == null) continue;
 
           final d = site.isDexSpider

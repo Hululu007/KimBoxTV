@@ -3214,6 +3214,161 @@ void main() {
       },
     );
   });
+
+  group('Same-source exact matching', () {
+    test(
+      'rejects partial substring mismatches like 重出江湖 for 千王之王重出江湖粤语',
+      () {
+        const target = '千王之王重出江湖粤语';
+        expect(
+          AppController.matchSameSourceCandidate(
+            [
+              VideoItem(vodId: 'w1', vodName: '重出江湖'),
+              VideoItem(vodId: 'w2', vodName: '千王之王'),
+              VideoItem(vodId: 'w3', vodName: '重出江湖粤语'),
+              VideoItem(vodId: 'w4', vodName: '千王之王重出江湖国语'),
+              VideoItem(vodId: 'w5', vodName: '千王之王重出江湖'),
+            ],
+            target,
+          ),
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'matches exact normalized titles, edition variants, and prefers exact hit over variant',
+      () {
+        const target = '千王之王重出江湖粤语';
+
+        final bracketed = AppController.matchSameSourceCandidate(
+          [
+            VideoItem(vodId: '1', vodName: '重出江湖'),
+            VideoItem(vodId: '2', vodName: '千王之王重出江湖(粤语)'),
+          ],
+          target,
+        );
+        expect(bracketed?.vodId, '2');
+
+        final editionVariant = AppController.matchSameSourceCandidate(
+          [
+            VideoItem(vodId: '1', vodName: '重出江湖'),
+            VideoItem(vodId: '3', vodName: '千王之王重出江湖 粤语版 4K'),
+          ],
+          target,
+        );
+        expect(editionVariant?.vodId, '3');
+
+        final exactPreferred = AppController.matchSameSourceCandidate(
+          [
+            VideoItem(vodId: '3', vodName: '千王之王重出江湖 粤语版'),
+            VideoItem(vodId: '4', vodName: '千王之王重出江湖粤语'),
+          ],
+          target,
+        );
+        expect(exactPreferred?.vodId, '4');
+
+        // 未标语种的原名剧集支持匹配同主片名 4K/年份版本，但不混淆异名或其它续集
+        expect(
+          AppController.matchSameSourceCandidate(
+            [
+              VideoItem(vodId: '10', vodName: '沙丘2'),
+              VideoItem(vodId: '11', vodName: '沙丘(2021) 4K'),
+            ],
+            '沙丘',
+          )?.vodId,
+          '11',
+        );
+      },
+    );
+
+    test(
+      'loadAllSources excludes sites that only return unrelated substring titles',
+      () async {
+        final prevHttpOverrides = HttpOverrides.current;
+        HttpOverrides.global = null;
+        addTearDown(() => HttpOverrides.global = prevHttpOverrides);
+        CmsEngine.clearSearchHints();
+
+        final tmp = Directory.systemTemp.createTempSync('kimbox_same_src_');
+        addTearDown(() {
+          TvboxDb.close();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        TvboxDb.open(p.join(tmp.path, 'test.db'));
+
+        final server =
+            await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+
+        unawaited(() async {
+          await for (final req in server) {
+            final path = req.uri.path;
+            final ac = req.uri.queryParameters['ac'] ?? '';
+            req.response.headers.contentType = ContentType.json;
+            if (path == '/wencai' && ac == 'videolist') {
+              req.response.write(jsonEncode({
+                'code': 1,
+                'list': [
+                  {'vod_id': 'wc1', 'vod_name': '重出江湖'},
+                ],
+              }));
+            } else if (path == '/liangzi' && ac == 'videolist') {
+              final ids = req.uri.queryParameters['ids'];
+              if (ids == null) {
+                req.response.write(jsonEncode({
+                  'code': 1,
+                  'list': [
+                    {'vod_id': 'lz0', 'vod_name': '重出江湖'},
+                    {'vod_id': 'lz1', 'vod_name': '千王之王重出江湖(粤语版)'},
+                  ],
+                }));
+              } else {
+                req.response.write(jsonEncode({
+                  'code': 1,
+                  'list': [
+                    {
+                      'vod_id': 'lz1',
+                      'vod_name': '千王之王重出江湖(粤语版)',
+                      'vod_play_from': 'lzm3u8',
+                      'vod_play_url': '第01集\$local://noop.m3u8',
+                    },
+                  ],
+                }));
+              }
+            } else {
+              req.response.statusCode = 404;
+            }
+            await req.response.close();
+          }
+        }());
+
+        final base = 'http://127.0.0.1:${server.port}';
+        final ctrl = _FastSearchTestController(
+          sites: [
+            SiteInfo(key: 'wencai', name: 'TV-文采', type: 1, api: '$base/wencai'),
+            SiteInfo(key: 'liangzi', name: 'TV-量子', type: 1, api: '$base/liangzi'),
+          ],
+          onSearchSite: (_, _) async => const [],
+        );
+        addTearDown(ctrl.dispose);
+
+        ctrl.state = ctrl.state.copyWith(
+          currentDetail: VideoDetail(
+            vodId: 'cur',
+            vodName: '千王之王重出江湖粤语',
+            playSources: const [],
+            siteKey: 'baofeng',
+          ),
+        );
+
+        await ctrl.loadAllSources('千王之王重出江湖粤语', 'baofeng');
+        expect(ctrl.state.sameSourcesLoading, false);
+        expect(ctrl.state.sameSources.map((s) => s.siteKey).toList(), ['liangzi']);
+        expect(ctrl.state.sameSources.single.vodName, '千王之王重出江湖(粤语版)');
+      },
+    );
+  });
 }
 
 class _UpdateSpyController extends AppController {
