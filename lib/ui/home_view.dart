@@ -358,8 +358,10 @@ class _HomeViewState extends ConsumerState<HomeView>
             children: [
               _buildTopbar(context, st, ctrl),
               Expanded(
-                child: CustomScrollView(
-                  controller: _scrollCtrl,
+                child: Stack(
+                  children: [
+                    CustomScrollView(
+                      controller: _scrollCtrl,
                   scrollCacheExtent: const ScrollCacheExtent.pixels(800),
                   slivers: [
                     if (st.videos.isEmpty)
@@ -476,6 +478,23 @@ class _HomeViewState extends ConsumerState<HomeView>
                         ),
                       ),
                     ),
+                  ],
+                ),
+                    if (st.listMode == ListMode.search &&
+                        st.listLoading &&
+                        st.videos.isNotEmpty)
+                      const Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: SizedBox(
+                          height: 2,
+                          child: LinearProgressIndicator(
+                            color: KimTheme.cyan,
+                            backgroundColor: Colors.transparent,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

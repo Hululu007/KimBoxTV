@@ -125,7 +125,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.45',
+    this.version = '3.18.46',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -197,7 +197,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.45',
+      current: '3.18.46',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -414,6 +414,7 @@ class AppController extends StateNotifier<AppState> {
   Timer? _periodicUpdateTimer;
   Timer? _updDownloadTimer;
   Timer? _jvmPollTimer;
+  Timer? _searchFlushTimer;
 
   @override
   void dispose() {
@@ -425,6 +426,7 @@ class AppController extends StateNotifier<AppState> {
     _periodicUpdateTimer?.cancel();
     _updDownloadTimer?.cancel();
     _jvmPollTimer?.cancel();
+    _searchFlushTimer?.cancel();
     super.dispose();
   }
 
@@ -462,6 +464,10 @@ class AppController extends StateNotifier<AppState> {
       {};
   final Map<String, ({DateTime at, List<SameSourceResult> list})> _sourceCache =
       {};
+  final Map<String, ({DateTime at, List<VideoItem> list, String footerText})>
+      _allSearchCache = {};
+  final Map<String, ({int avgMs, int fails})> _siteSearchStats = {};
+  String _lastSearchKeyword = '';
   bool _spiderPingRunning = false;
   String _sessionPromptedUpdateVersion = '';
   String _sessionToastUpdateVersion = '';
@@ -834,6 +840,9 @@ class AppController extends StateNotifier<AppState> {
           final oldFp = state.sites.map((s) => s.fingerprint).join('|');
           final newFp = parsed.sites.map((s) => s.fingerprint).join('|');
           final changed = oldFp != newFp;
+          if (changed) {
+            _allSearchCache.removeWhere((k, _) => k.startsWith('${row.id}|'));
+          }
 
           final nextKey = _resolveNextSiteKey(parsed.sites, row.defaultSite);
           _saveConfigCache(row.id, parsed);
@@ -1261,6 +1270,11 @@ class AppController extends StateNotifier<AppState> {
           await loadHome(forceRefresh: true);
           showToast('豆瓣榜单已刷新', 1500);
         }
+        return;
+      }
+      if (state.listMode == ListMode.search && _lastSearchKeyword.isNotEmpty) {
+        await refreshSearch(_lastSearchKeyword);
+        showToast('全站搜索结果已刷新', 1500);
         return;
       }
       if (state.listMode == ListMode.category &&
@@ -1723,9 +1737,19 @@ class AppController extends StateNotifier<AppState> {
         .toLowerCase();
   }
 
-  Future<void> doSearch(String rawKeyword) async {
+  Future<void> doSearch(String rawKeyword) =>
+      _runSearch(rawKeyword, forceRefresh: false);
+
+  Future<void> refreshSearch(String rawKeyword) =>
+      _runSearch(rawKeyword, forceRefresh: true);
+
+  Future<void> _runSearch(
+    String rawKeyword, {
+    required bool forceRefresh,
+  }) async {
     final wd = rawKeyword.trim();
     if (wd.isEmpty) return;
+    _lastSearchKeyword = wd;
     if (state.isDoubanActive && state.sites.isEmpty) {
       showToast('请先在顶部「＋ 添加」配置源后再搜索播放', 3200);
       return;
@@ -1734,7 +1758,7 @@ class AppController extends StateNotifier<AppState> {
     final mySeq = ++_searchSeq;
 
     if (state.searchScope == 'all' || state.isDoubanActive) {
-      await _searchAllSites(wd, mySeq);
+      await _searchAllSites(wd, mySeq, forceRefresh: forceRefresh);
       return;
     }
 
@@ -1780,14 +1804,90 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
-  Future<void> _searchAllSites(String wd, int mySeq) async {
-    final cmsSites =
+  /// 按最近搜索健康度与测速延迟排序待搜站点：快站最先跑，连续超时的排末尾。
+  List<SiteInfo> _prioritizeSitesForSearch(List<SiteInfo> sites) {
+    if (sites.length <= 1) return sites;
+    final indexed = sites.asMap().entries.toList();
+    ({int tier, int ms}) scoreOf(SiteInfo s) {
+      final stat = _siteSearchStats[s.key];
+      if (stat != null) {
+        if (stat.fails >= 2) return (tier: 3, ms: stat.avgMs);
+        if (stat.fails == 1) return (tier: 2, ms: stat.avgMs);
+        if (stat.avgMs > 0) return (tier: 0, ms: stat.avgMs);
+      }
+      final ping = state.sitePings[s.key];
+      if (ping != null) {
+        if (!ping.ok) return (tier: 3, ms: ping.ms > 0 ? ping.ms : 999999);
+        if (ping.ms > 0) return (tier: 0, ms: ping.ms);
+      }
+      return (tier: 1, ms: 0);
+    }
+
+    indexed.sort((a, b) {
+      final sa = scoreOf(a.value);
+      final sb = scoreOf(b.value);
+      final tierCmp = sa.tier.compareTo(sb.tier);
+      if (tierCmp != 0) return tierCmp;
+      final msCmp = sa.ms.compareTo(sb.ms);
+      if (msCmp != 0) return msCmp;
+      return a.key.compareTo(b.key);
+    });
+    return indexed.map((e) => e.value).toList(growable: false);
+  }
+
+  void _recordSiteSearchStat(
+    String siteKey, {
+    required int elapsedMs,
+    required bool failed,
+  }) {
+    final prev = _siteSearchStats[siteKey];
+    if (failed) {
+      _siteSearchStats[siteKey] = (
+        avgMs: prev?.avgMs ?? elapsedMs,
+        fails: (prev?.fails ?? 0) + 1,
+      );
+      return;
+    }
+    final nextMs = prev == null || prev.avgMs <= 0
+        ? elapsedMs
+        : ((prev.avgMs * 2 + elapsedMs) ~/ 3);
+    _siteSearchStats[siteKey] = (avgMs: nextMs, fails: 0);
+  }
+
+  /// 默认全站搜索执行器；测试可覆写此方法以验证调度/缓存与流式合并行为。
+  Future<List<VideoItem>> searchSingleSiteForBatch(
+    SiteInfo site,
+    String wd,
+  ) {
+    if (site.isDexSpider) {
+      return SpiderEngine.search(
+        site,
+        wd,
+        1,
+        site.effectiveJar(state.spiderJar),
+        12000,
+        1,
+      ).timeout(const Duration(seconds: 12));
+    }
+    return CmsEngine.search(site, wd, 1, true)
+        .timeout(const Duration(seconds: 6));
+  }
+
+  Future<void> _searchAllSites(
+    String wd,
+    int mySeq, {
+    bool forceRefresh = false,
+  }) async {
+    _searchFlushTimer?.cancel();
+    _searchFlushTimer = null;
+
+    final rawCmsSites =
         state.sites.where((s) => !s.isDexSpider && s.searchable != 0).toList();
-    final spiderSites = JvmBridge.installed()
+    final rawSpiderSites = JvmBridge.installed()
         ? state.sites.where((s) => s.isDexSpider && s.searchable != 0).toList()
         : const <SiteInfo>[];
 
-    if (cmsSites.isEmpty && spiderSites.isEmpty) {
+    if (rawCmsSites.isEmpty && rawSpiderSites.isEmpty) {
       state = state.copyWith(
         listMode: ListMode.search,
         activeCategoryId: '',
@@ -1798,35 +1898,170 @@ class AppController extends StateNotifier<AppState> {
       return;
     }
 
+    final normWd = normName(wd);
+    final cfgAtStart = state.currentConfigId ?? 0;
+    final cacheKey = '$cfgAtStart|$normWd';
+    if (!forceRefresh) {
+      final hit = _allSearchCache[cacheKey];
+      if (hit != null &&
+          DateTime.now().difference(hit.at) < const Duration(minutes: 3)) {
+        final favKeys = _favoriteKeySet();
+        final cachedList = hit.list
+            .map((v) => v.copyWith(
+                faved: favKeys.contains('${v.siteKey ?? ''}|${v.vodId}')))
+            .toList(growable: false);
+        state = state.copyWith(
+          listMode: ListMode.search,
+          activeCategoryId: '',
+          listLoading: false,
+          totalCount: cachedList.length,
+          videos: cachedList,
+          clearStatusMessage: true,
+          footerText: '${hit.footerText}（缓存）',
+        );
+        return;
+      }
+    }
+
+    final cmsSites = _prioritizeSitesForSearch(rawCmsSites);
+    final spiderSites = _prioritizeSitesForSearch(rawSpiderSites);
+    final totalSites = cmsSites.length + spiderSites.length;
+
     state = state.copyWith(
       listMode: ListMode.search,
       activeCategoryId: '',
       listLoading: true,
       videos: const [],
-      statusMessage: '正在全站搜索 "$wd"，请稍候（约 3~10 秒）...',
+      statusMessage: '正在全站搜索 "$wd"，首个站点命中即刻展示...',
       footerText: '',
     );
 
-    final collected = <VideoItem>[];
+    final merged =
+        <String, ({VideoItem item, int order, bool exact})>{};
+    final favKeys = _favoriteKeySet();
+    var nextOrder = 0;
     var okSites = 0;
     var failedSites = 0;
+    var doneSites = 0;
+    var firstPaintDone = false;
+    var lastFlushAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+    List<VideoItem> buildSortedList() {
+      final entries = merged.values.toList(growable: false);
+      entries.sort((a, b) {
+        final srcCmp = b.item.sources.compareTo(a.item.sources);
+        if (srcCmp != 0) return srcCmp;
+        if (a.exact != b.exact) return a.exact ? -1 : 1;
+        return a.order.compareTo(b.order);
+      });
+      return entries.map((e) => e.item).toList(growable: false);
+    }
+
+    void flushStreamingState() {
+      if (!mounted || mySeq != _searchSeq) return;
+      lastFlushAt = DateTime.now();
+      if (merged.isEmpty) {
+        state = state.copyWith(
+          statusMessage:
+              '正在全站搜索 "$wd"，已扫描 $doneSites/$totalSites 站...',
+        );
+        return;
+      }
+      final currentList = buildSortedList();
+      state = state.copyWith(
+        listLoading: true,
+        totalCount: currentList.length,
+        videos: currentList,
+        clearStatusMessage: true,
+        footerText:
+            '正在全站搜索 · 已扫 $doneSites/$totalSites 站，$okSites 个有结果 · 已发现 ${currentList.length} 部...',
+      );
+    }
+
+    void onSiteFinished(SiteInfo site, List<VideoItem> items) {
+      if (!mounted || mySeq != _searchSeq) return;
+      doneSites++;
+      if (items.isNotEmpty) {
+        okSites++;
+        for (final v in items) {
+          final cleanedName = CmsEngine.cleanTitle(v.vodName);
+          final key = normName(cleanedName);
+          if (key.isEmpty) continue;
+          final prev = merged[key];
+          if (prev == null) {
+            final faved = favKeys.contains('${site.key}|${v.vodId}');
+            merged[key] = (
+              item: v.copyWith(
+                siteKey: site.key,
+                siteName: site.name,
+                vodName: cleanedName,
+                faved: faved,
+                sources: 1,
+              ),
+              order: nextOrder++,
+              exact: normWd.isNotEmpty && key == normWd,
+            );
+          } else {
+            final betterPic =
+                prev.item.vodPic.isEmpty && v.vodPic.isNotEmpty
+                    ? v.vodPic
+                    : prev.item.vodPic;
+            merged[key] = (
+              item: prev.item.copyWith(
+                vodPic: betterPic,
+                sources: prev.item.sources + 1,
+              ),
+              order: prev.order,
+              exact: prev.exact,
+            );
+          }
+        }
+      }
+
+      if (!firstPaintDone && merged.isNotEmpty) {
+        firstPaintDone = true;
+        _searchFlushTimer?.cancel();
+        _searchFlushTimer = null;
+        flushStreamingState();
+        return;
+      }
+
+      final now = DateTime.now();
+      if (now.difference(lastFlushAt) >= const Duration(milliseconds: 180)) {
+        _searchFlushTimer?.cancel();
+        _searchFlushTimer = null;
+        flushStreamingState();
+      } else {
+        _searchFlushTimer ??= Timer(const Duration(milliseconds: 180), () {
+          _searchFlushTimer = null;
+          flushStreamingState();
+        });
+      }
+    }
+
+    Future<void> runSite(SiteInfo site) async {
+      if (mySeq != _searchSeq) return;
+      final t0 = DateTime.now();
+      try {
+        final r = await searchSingleSiteForBatch(site, wd);
+        final elapsed = DateTime.now().difference(t0).inMilliseconds;
+        _recordSiteSearchStat(site.key, elapsedMs: elapsed, failed: false);
+        onSiteFinished(site, r);
+      } catch (_) {
+        final elapsed = DateTime.now().difference(t0).inMilliseconds;
+        _recordSiteSearchStat(site.key, elapsedMs: elapsed, failed: true);
+        if (mounted && mySeq == _searchSeq) {
+          failedSites++;
+          onSiteFinished(site, const []);
+        }
+      }
+    }
 
     var cmsCursor = 0;
     Future<void> cmsWorker() async {
       while (cmsCursor < cmsSites.length) {
         if (mySeq != _searchSeq) return;
-        final site = cmsSites[cmsCursor++];
-        try {
-          final r = await CmsEngine.search(site, wd, 1)
-              .timeout(const Duration(seconds: 9));
-          if (mySeq != _searchSeq) return;
-          for (final v in r) {
-            collected.add(v.copyWith(siteKey: site.key, siteName: site.name));
-          }
-          if (r.isNotEmpty) okSites++;
-        } catch (_) {
-          failedSites++;
-        }
+        await runSite(cmsSites[cmsCursor++]);
       }
     }
 
@@ -1834,65 +2069,49 @@ class AppController extends StateNotifier<AppState> {
     Future<void> spiderWorker() async {
       while (spiderCursor < spiderSites.length) {
         if (mySeq != _searchSeq) return;
-        final site = spiderSites[spiderCursor++];
-        try {
-          final r = await SpiderEngine.search(
-                  site, wd, 1, site.effectiveJar(state.spiderJar))
-              .timeout(const Duration(seconds: 45));
-          if (mySeq != _searchSeq) return;
-          for (final v in r) {
-            collected.add(v.copyWith(siteKey: site.key, siteName: site.name));
-          }
-          if (r.isNotEmpty) okSites++;
-        } catch (_) {
-          failedSites++;
-        }
+        await runSite(spiderSites[spiderCursor++]);
       }
     }
 
     final jobs = <Future<void>>[];
     if (cmsSites.isNotEmpty) {
       jobs.add(Future.wait(
-        List.generate(cmsSites.length.clamp(1, 8), (_) => cmsWorker()),
+        List.generate(cmsSites.length.clamp(1, 24), (_) => cmsWorker()),
       ));
     }
     if (spiderSites.isNotEmpty) {
       jobs.add(Future.wait(
-        List.generate(spiderSites.length.clamp(1, 2), (_) => spiderWorker()),
+        List.generate(spiderSites.length.clamp(1, 3), (_) => spiderWorker()),
       ));
     }
     await Future.wait(jobs);
 
-    if (mySeq != _searchSeq) return;
+    _searchFlushTimer?.cancel();
+    _searchFlushTimer = null;
+    if (!mounted || mySeq != _searchSeq) return;
 
-    final merged = <String, VideoItem>{};
-    final favKeys = _favoriteKeySet();
-    for (final v in collected) {
-      final key = normName(v.vodName);
-      if (key.isEmpty) continue;
-      if (!merged.containsKey(key)) {
-        v.faved = favKeys.contains('${v.siteKey ?? ''}|${v.vodId}');
-        merged[key] = v.copyWith(
-          vodName: CmsEngine.cleanTitle(v.vodName),
-          sources: 1,
-        );
-      } else {
-        final prev = merged[key]!;
-        merged[key] = prev.copyWith(sources: prev.sources + 1);
-      }
-    }
-
-    final list = merged.values.toList()
-      ..sort((a, b) => b.sources.compareTo(a.sources));
-
+    final list = buildSortedList();
     if (list.isEmpty) {
       state = state.copyWith(
         listLoading: false,
         videos: const [],
-        statusMessage: '全站搜索 "$wd"：${cmsSites.length} 个站点均无结果。',
+        statusMessage: '全站搜索 "$wd"：$totalSites 个站点均无结果。',
         footerText: '',
       );
       return;
+    }
+
+    final footer = '全站搜索 · $totalSites 个站点，$okSites 个有结果'
+        '${failedSites > 0 ? '，$failedSites 个超时/失败' : ''}'
+        ' · 去重后 ${list.length} 部';
+
+    _allSearchCache[cacheKey] = (
+      at: DateTime.now(),
+      list: list,
+      footerText: footer,
+    );
+    if (_allSearchCache.length > 50) {
+      _allSearchCache.remove(_allSearchCache.keys.first);
     }
 
     state = state.copyWith(
@@ -1900,10 +2119,7 @@ class AppController extends StateNotifier<AppState> {
       totalCount: list.length,
       videos: list,
       clearStatusMessage: true,
-      footerText:
-          '全站搜索 · ${cmsSites.length} 个站点，$okSites 个有结果'
-          '${failedSites > 0 ? '，$failedSites 个超时/失败' : ''}'
-          ' · 去重后 ${list.length} 部',
+      footerText: footer,
     );
   }
 
@@ -3513,10 +3729,10 @@ class AppController extends StateNotifier<AppState> {
         try {
           final candidates = site.isDexSpider
               ? await SpiderEngine.search(
-                      site, name, 1, site.effectiveJar(state.spiderJar))
-                  .timeout(const Duration(seconds: 45))
-              : await CmsEngine.search(site, name, 1)
-                  .timeout(const Duration(seconds: 9));
+                      site, name, 1, site.effectiveJar(state.spiderJar), 15000, 1)
+                  .timeout(const Duration(seconds: 15))
+              : await CmsEngine.search(site, name, 1, true)
+                  .timeout(const Duration(seconds: 6));
           if (mySeq != _allSourcesSeq) return;
           final match = candidates
                   .where((v) => normName(v.vodName) == target)

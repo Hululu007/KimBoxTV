@@ -132,15 +132,18 @@ class SpiderEngine {
     String wd, [
     int page = 1,
     String jar = '',
+    int timeoutMs = 60000,
+    int attempts = 2,
   ]) async {
-    await ensureLoaded(site, jar);
+    await ensureLoaded(site, jar, timeoutMs: timeoutMs);
     try {
       final raw = await _callWithRetry(
         site,
         jar,
         method: 'searchContent',
         params: {'wd': wd, 'quick': 'false', 'pg': '$page'},
-        timeoutMs: 60000,
+        timeoutMs: timeoutMs,
+        attempts: attempts,
       );
       final data = _parseJson(raw);
       final list = (data?['list'] as List?) ?? const [];

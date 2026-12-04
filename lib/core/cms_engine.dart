@@ -30,6 +30,19 @@ class CmsEngine {
     ),
   );
 
+  static final Dio _searchDio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 4),
+      receiveTimeout: const Duration(seconds: 6),
+      responseType: ResponseType.plain,
+      headers: _cmsHeaders,
+    ),
+  );
+
+  static final Set<String> _preferListSearchApis = <String>{};
+
+  static void clearSearchHints() => _preferListSearchApis.clear();
+
   static Map<String, dynamic>? _decodeCmsResponse(String rawData) {
     final raw = rawData.trim();
     if (raw.isEmpty) return null;
@@ -42,17 +55,34 @@ class CmsEngine {
     return null;
   }
 
-  static Future<Map<String, dynamic>?> _getWith(
+  static Future<({Map<String, dynamic>? data, bool transportFailed})>
+      _getWithStatus(
     Dio client,
     String url,
     Map<String, dynamic> params,
   ) async {
     try {
       final resp = await client.get<String>(url, queryParameters: params);
-      return _decodeCmsResponse(resp.data ?? '');
+      try {
+        return (
+          data: _decodeCmsResponse(resp.data ?? ''),
+          transportFailed: false,
+        );
+      } catch (_) {
+        return (data: null, transportFailed: false);
+      }
     } catch (_) {
-      return null;
+      return (data: null, transportFailed: true);
     }
+  }
+
+  static Future<Map<String, dynamic>?> _getWith(
+    Dio client,
+    String url,
+    Map<String, dynamic> params,
+  ) async {
+    final res = await _getWithStatus(client, url, params);
+    return res.data;
   }
 
   static Future<Map<String, dynamic>?> request(
@@ -236,22 +266,58 @@ class CmsEngine {
     );
   }
 
-  static Future<List<VideoItem>> search(
-    SiteInfo site,
-    String keyword, [
-    int page = 1,
-  ]) async {
-    final url = site.api;
-    var data =
-        await request(url, {'ac': 'videolist', 'wd': keyword, 'pg': page});
-    if (data == null || data['list'] is! List || (data['list'] as List).isEmpty) {
-      data = await request(url, {'ac': 'list', 'wd': keyword, 'pg': page});
-    }
-    if (data == null || data['list'] is! List) return const [];
+  static List<VideoItem> _extractVideoList(Map<String, dynamic> data) {
     return (data['list'] as List)
         .whereType<Map>()
         .map((m) => formatVideoItem(Map<String, dynamic>.from(m)))
         .toList();
+  }
+
+  static Future<List<VideoItem>> search(
+    SiteInfo site,
+    String keyword, [
+    int page = 1,
+    bool fastBatch = false,
+  ]) async {
+    final url = site.api;
+    final client = fastBatch ? _searchDio : _dio;
+    final hintKey = '${site.key}|$url';
+    final preferList = _preferListSearchApis.contains(hintKey);
+    final primaryAc = preferList ? 'list' : 'videolist';
+    final fallbackAc = preferList ? 'videolist' : 'list';
+
+    final primary = await _getWithStatus(
+      client,
+      url,
+      {'ac': primaryAc, 'wd': keyword, 'pg': page},
+    );
+    if (primary.transportFailed) return const [];
+
+    final primaryData = primary.data;
+    final primaryHasList =
+        primaryData != null && primaryData['list'] is List;
+    if (primaryHasList) {
+      final list = primaryData['list'] as List;
+      if (list.isNotEmpty) return _extractVideoList(primaryData);
+      // 批量全站搜索时，服务端已明确返回空列表 [] 则不再额外发第二次 ac=list
+      if (fastBatch) return const [];
+    }
+
+    final fallback = await _getWithStatus(
+      client,
+      url,
+      {'ac': fallbackAc, 'wd': keyword, 'pg': page},
+    );
+    final fbData = fallback.data;
+    if (fbData == null || fbData['list'] is! List) return const [];
+    final items = _extractVideoList(fbData);
+    if (!preferList && !primaryHasList) {
+      if (_preferListSearchApis.length >= 500) {
+        _preferListSearchApis.remove(_preferListSearchApis.first);
+      }
+      _preferListSearchApis.add(hintKey);
+    }
+    return items;
   }
 
   static Future<VideoDetail?> getDetail(SiteInfo site, String id) async {

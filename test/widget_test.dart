@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kimbox_tv/core/app_controller.dart';
 import 'package:kimbox_tv/core/cache_cleaner.dart';
 import 'package:kimbox_tv/core/category_filter.dart';
+import 'package:kimbox_tv/core/cms_engine.dart';
 import 'package:kimbox_tv/core/config_parser.dart';
 import 'package:kimbox_tv/core/db/tvbox_db.dart';
 import 'package:kimbox_tv/core/douban_repository.dart';
@@ -2950,6 +2951,269 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
     });
   });
+
+  group('Fast global search', () {
+    test(
+      'CmsEngine.search fastBatch skips redundant ac=list on empty/error and caches list preference',
+      () async {
+        final prevHttpOverrides = HttpOverrides.current;
+        HttpOverrides.global = null;
+        addTearDown(() => HttpOverrides.global = prevHttpOverrides);
+        CmsEngine.clearSearchHints();
+        final counts = <String, int>{};
+        final listActions = <String>[];
+        final server =
+            await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+
+        unawaited(() async {
+          await for (final req in server) {
+            final path = req.uri.path;
+            final ac = req.uri.queryParameters['ac'] ?? '';
+            counts[path] = (counts[path] ?? 0) + 1;
+            if (path == '/empty') {
+              req.response.headers.contentType = ContentType.json;
+              req.response.write(jsonEncode({'code': 1, 'list': []}));
+            } else if (path == '/broken') {
+              req.response.statusCode = 500;
+              req.response.write('err');
+            } else if (path == '/listonly') {
+              listActions.add(ac);
+              req.response.headers.contentType = ContentType.json;
+              if (ac == 'videolist') {
+                req.response.write(jsonEncode({'code': 0, 'msg': 'use list'}));
+              } else {
+                req.response.write(jsonEncode({
+                  'code': 1,
+                  'list': [
+                    {'vod_id': '101', 'vod_name': '尚公主'}
+                  ],
+                }));
+              }
+            }
+            await req.response.close();
+          }
+        }());
+
+        final base = 'http://127.0.0.1:${server.port}';
+        final emptySite =
+            SiteInfo(key: 'e1', name: '空站', type: 1, api: '$base/empty');
+        final brokenSite =
+            SiteInfo(key: 'b1', name: '坏站', type: 1, api: '$base/broken');
+        final listOnlySite =
+            SiteInfo(key: 'l1', name: '列表站', type: 1, api: '$base/listonly');
+
+        expect(await CmsEngine.search(emptySite, '尚公主', 1, true), isEmpty);
+        expect(counts['/empty'], 1);
+
+        expect(await CmsEngine.search(brokenSite, '尚公主', 1, true), isEmpty);
+        expect(counts['/broken'], 1);
+
+        final res1 = await CmsEngine.search(listOnlySite, '尚公主', 1, true);
+        expect(res1.map((e) => e.vodName).toList(), ['尚公主']);
+        expect(listActions, ['videolist', 'list']);
+
+        final res2 = await CmsEngine.search(listOnlySite, '尚公主', 1, true);
+        expect(res2.map((e) => e.vodName).toList(), ['尚公主']);
+        expect(listActions, ['videolist', 'list', 'list']);
+      },
+    );
+
+    test(
+      'streaming global search emits fast hits before slow sites finish and caches results',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('kimbox_fast_search_');
+        addTearDown(() {
+          TvboxDb.close();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        TvboxDb.open(p.join(tmp.path, 'test.db'));
+
+        final fastDone = Completer<List<VideoItem>>();
+        final slowDone = Completer<List<VideoItem>>();
+        final callCounts = <String, int>{};
+
+        final ctrl = _FastSearchTestController(
+          sites: const [
+            SiteInfo(key: 'fast', name: '快站', type: 1, api: 'https://f.com'),
+            SiteInfo(key: 'slow', name: '慢站', type: 1, api: 'https://s.com'),
+          ],
+          onSearchSite: (site, wd) {
+            callCounts[site.key] = (callCounts[site.key] ?? 0) + 1;
+            if (site.key == 'fast') {
+              return fastDone.isCompleted
+                  ? Future.value([
+                      VideoItem(vodId: 'f1', vodName: '尚公主'),
+                      VideoItem(vodId: 'f2', vodName: '尚公主番外'),
+                    ])
+                  : fastDone.future;
+            }
+            return slowDone.isCompleted
+                ? Future.value([
+                    VideoItem(vodId: 's1', vodName: '尚公主'),
+                  ])
+                : slowDone.future;
+          },
+        );
+        addTearDown(ctrl.dispose);
+
+        final searchFuture = ctrl.doSearch('尚公主');
+        await Future<void>.delayed(Duration.zero);
+
+        expect(ctrl.state.listMode, ListMode.search);
+        expect(ctrl.state.listLoading, true);
+        expect(ctrl.state.videos, isEmpty);
+
+        // 快站返回后立即首屏展示，不必等待慢站
+        fastDone.complete([
+          VideoItem(vodId: 'f2', vodName: '尚公主番外'),
+          VideoItem(vodId: 'f1', vodName: '尚公主'),
+        ]);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(ctrl.state.listLoading, true);
+        expect(ctrl.state.videos.length, 2);
+        // 精确片名优先于子串匹配
+        expect(ctrl.state.videos.first.vodName, '尚公主');
+        expect(ctrl.state.footerText, contains('已扫 1/2 站'));
+
+        // 慢站返回合并 sources 后结束扫描
+        slowDone.complete([
+          VideoItem(vodId: 's1', vodName: '尚公主'),
+        ]);
+        await searchFuture;
+
+        expect(ctrl.state.listLoading, false);
+        expect(ctrl.state.videos.first.sources, 2);
+        expect(ctrl.state.footerText, contains('2 个站点，2 个有结果'));
+        expect(callCounts['fast'], 1);
+        expect(callCounts['slow'], 1);
+
+        // 同词二次搜索零请求秒出（命中缓存）
+        await ctrl.doSearch('尚公主');
+        expect(callCounts['fast'], 1);
+        expect(callCounts['slow'], 1);
+        expect(ctrl.state.footerText, endsWith('（缓存）'));
+
+        // 强制刷新绕过缓存重新发起搜索
+        await ctrl.refreshSearch('尚公主');
+        expect(callCounts['fast'], 2);
+        expect(callCounts['slow'], 2);
+      },
+    );
+
+    test(
+      'speed prioritization puts healthy fast sites first and ignores stale canceled search',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('kimbox_search_prio_');
+        addTearDown(() {
+          TvboxDb.close();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        TvboxDb.open(p.join(tmp.path, 'test.db'));
+
+        final dispatched = <String>[];
+        final staleGate = Completer<List<VideoItem>>();
+        var seq = 0;
+
+        final ctrl = _FastSearchTestController(
+          sites: const [
+            SiteInfo(key: 'bad', name: '坏站', type: 1, api: 'https://bad.com'),
+            SiteInfo(key: 'mid', name: '未测站', type: 1, api: 'https://mid.com'),
+            SiteInfo(key: 'fast', name: '极速站', type: 1, api: 'https://fast.com'),
+          ],
+          sitePings: const {
+            'bad': SitePing(ms: 4000, ok: false),
+            'fast': SitePing(ms: 60, ok: true),
+          },
+          onSearchSite: (site, wd) {
+            if (wd == '旧词') {
+              dispatched.add(site.key);
+              if (site.key == 'fast') {
+                return staleGate.future;
+              }
+              return Future.value([VideoItem(vodId: 'old', vodName: '旧词结果')]);
+            }
+            seq++;
+            return Future.value([
+              VideoItem(vodId: 'n$seq', vodName: '新词结果_${site.key}'),
+            ]);
+          },
+        );
+        addTearDown(ctrl.dispose);
+
+        final first = ctrl.doSearch('旧词');
+        await Future<void>.delayed(Duration.zero);
+        expect(dispatched, ['fast', 'mid', 'bad']);
+
+        // 快速切换到新关键词，随后旧搜索释放也不应覆盖新结果
+        await ctrl.doSearch('新词');
+        staleGate.complete([VideoItem(vodId: 'late', vodName: '迟到旧结果')]);
+        await first;
+
+        expect(
+          ctrl.state.videos.every((v) => v.vodName.startsWith('新词结果')),
+          true,
+        );
+      },
+    );
+
+    testWidgets(
+      'HomeView shows thin progress bar during streaming search and hides when finished',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final ctrl = _FastSearchTestController(
+          sites: const [
+            SiteInfo(key: 's1', name: 'TV-暴风', type: 1, api: 'https://a.com'),
+          ],
+          onSearchSite: (_, _) async => const [],
+        );
+        ctrl.state = ctrl.state.copyWith(
+          listMode: ListMode.search,
+          listLoading: true,
+          videos: [
+            VideoItem(
+              vodId: 'v1',
+              vodName: '尚公主',
+              siteKey: 's1',
+              siteName: 'TV-暴风',
+              sources: 3,
+            ),
+          ],
+          footerText: '正在全站搜索 · 已扫 5/28 站，3 个有结果 · 已发现 1 部...',
+        );
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MaterialApp(home: HomeView()),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('尚公主'), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+        ctrl.state = ctrl.state.copyWith(
+          listLoading: false,
+          footerText: '全站搜索 · 28 个站点，12 个有结果 · 去重后 1 部',
+        );
+        await tester.pump();
+
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      },
+    );
+  });
 }
 
 class _UpdateSpyController extends AppController {
@@ -3147,4 +3411,31 @@ class _AutoFailoverTestController extends AppController {
   Future<void> loadAllSources(String name, String currentSiteKey) async {
     state = state.copyWith(sameSources: sameSources, sameSourcesLoading: false);
   }
+}
+
+class _FastSearchTestController extends AppController {
+  final Future<List<VideoItem>> Function(SiteInfo site, String wd) onSearchSite;
+
+  _FastSearchTestController({
+    required List<SiteInfo> sites,
+    required this.onSearchSite,
+    Map<String, SitePing> sitePings = const {},
+  }) {
+    state = state.copyWith(
+      sites: sites,
+      sitePings: sitePings,
+      activeSiteKey: sites.isNotEmpty ? sites.first.key : '',
+      searchScope: 'all',
+    );
+  }
+
+  @override
+  Future<void> loadHome({bool forceRefresh = false}) async {}
+
+  @override
+  Future<List<VideoItem>> searchSingleSiteForBatch(
+    SiteInfo site,
+    String wd,
+  ) =>
+      onSearchSite(site, wd);
 }
