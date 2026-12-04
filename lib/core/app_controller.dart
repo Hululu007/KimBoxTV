@@ -27,6 +27,23 @@ import 'updater.dart';
 
 enum ListMode { home, category, search, favorites, history }
 
+enum PlaybackHealthStatus { healthy, monitoring, failed }
+
+class PlaybackHealthVerdict {
+  final PlaybackHealthStatus status;
+  final String reason;
+
+  const PlaybackHealthVerdict._(this.status, [this.reason = '']);
+
+  static const PlaybackHealthVerdict healthy =
+      PlaybackHealthVerdict._(PlaybackHealthStatus.healthy);
+  static const PlaybackHealthVerdict monitoring =
+      PlaybackHealthVerdict._(PlaybackHealthStatus.monitoring);
+
+  const PlaybackHealthVerdict.failed(String reason)
+      : this._(PlaybackHealthStatus.failed, reason);
+}
+
 class AppState {
   final String version;
   final DateTime startedAt;
@@ -83,6 +100,7 @@ class AppState {
   final bool adSkipLocked;
   final bool osdVisible;
   final bool autoNextEnabled;
+  final bool autoSwitchSourceEnabled;
   final int cacheSecs;
   final String hwdecMode; // 'auto' | 'hw' | 'sw'
   final String renderResMode; // 'auto' | '720' | '1080'
@@ -107,7 +125,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.43',
+    this.version = '3.18.44',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -157,6 +175,7 @@ class AppState {
     this.adSkipLocked = false,
     this.osdVisible = false,
     this.autoNextEnabled = true,
+    this.autoSwitchSourceEnabled = true,
     this.cacheSecs = 120,
     this.hwdecMode = 'auto',
     this.renderResMode = 'auto',
@@ -178,7 +197,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.43',
+      current: '3.18.44',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -265,6 +284,7 @@ class AppState {
     bool? adSkipLocked,
     bool? osdVisible,
     bool? autoNextEnabled,
+    bool? autoSwitchSourceEnabled,
     int? cacheSecs,
     String? hwdecMode,
     String? renderResMode,
@@ -341,6 +361,8 @@ class AppState {
       adSkipLocked: adSkipLocked ?? this.adSkipLocked,
       osdVisible: osdVisible ?? this.osdVisible,
       autoNextEnabled: autoNextEnabled ?? this.autoNextEnabled,
+      autoSwitchSourceEnabled:
+          autoSwitchSourceEnabled ?? this.autoSwitchSourceEnabled,
       cacheSecs: cacheSecs ?? this.cacheSecs,
       hwdecMode: hwdecMode ?? this.hwdecMode,
       renderResMode: renderResMode ?? this.renderResMode,
@@ -444,6 +466,16 @@ class AppController extends StateNotifier<AppState> {
   String _sessionPromptedUpdateVersion = '';
   String _sessionToastUpdateVersion = '';
 
+  static const int maxAutoSwitchSites = 5;
+  final Set<String> _failedSiteKeys = <String>{};
+  final Set<int> _failedLineIndices = <int>{};
+  int _autoSwitchSiteCount = 0;
+  DateTime? _playOpenAt;
+  bool _sawVideoFrame = false;
+  bool _failoverInFlight = false;
+  int _failoverTargetEpIdx = 0;
+  double _failoverTargetPos = 0.0;
+
   Future<void> init(String version) async {
     AppUpdater.currentVersion = version;
     AppUpdater.cleanupOnStart();
@@ -458,6 +490,7 @@ class AppController extends StateNotifier<AppState> {
             : 'info';
     final playerPref = _prefs.getString('tvbox_player') ?? '';
     final autoNext = _prefs.getString('tvbox_autonext') != '0';
+    final autoSwitchSource = _prefs.getString('tvbox_autoswitch') != '0';
     final adFilter = _prefs.getString('tvbox_adfilter') != '0';
     final rawMode = _prefs.getString('tvbox_admode') ?? 'cut';
     final adMode = (rawMode == 'cut' || rawMode == 'skip') ? rawMode : 'cut';
@@ -509,6 +542,7 @@ class AppController extends StateNotifier<AppState> {
       externalPlayers: players,
       selectedExternalPlayerId: selectedPlayer,
       autoNextEnabled: autoNext,
+      autoSwitchSourceEnabled: autoSwitchSource,
       adFilterEnabled: adFilter,
       adMode: adMode,
       cacheSecs: cacheSecs,
@@ -2025,7 +2059,11 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(clickPlayMode: normalized);
   }
 
-  /// Resolves default play source index: history source > first `.m3u8` source > 0.
+  static bool isNoticeSourceName(String name) {
+    return RegExp(r'免费分享|切勿上当|防走丢|公众号|二维码|教程').hasMatch(name);
+  }
+
+  /// Resolves default play source index: history source > first non-notice `.m3u8` source > first non-notice > 0.
   static int resolveInitialSourceIndex(VideoDetail detail) {
     if (detail.playSources.isEmpty) return 0;
     final hist = detail.history;
@@ -2035,8 +2073,12 @@ class AppController extends StateNotifier<AppState> {
     }
     final m3u8Idx = detail.playSources.indexWhere((s) =>
         s.episodes.isNotEmpty &&
+        !isNoticeSourceName(s.sourceName) &&
         RegExp(r'\.m3u8', caseSensitive: false).hasMatch(s.episodes.first.url));
-    return m3u8Idx >= 0 ? m3u8Idx : 0;
+    if (m3u8Idx >= 0) return m3u8Idx;
+    final cleanIdx = detail.playSources.indexWhere(
+        (s) => s.episodes.isNotEmpty && !isNoticeSourceName(s.sourceName));
+    return cleanIdx >= 0 ? cleanIdx : 0;
   }
 
   /// Resolves which episode in [detail.playSources[sourceIdx]] matches [detail.history].
@@ -2140,6 +2182,13 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
+  Future<({VideoDetail? detail, String? error})> loadDetailForPlay(
+    String id, {
+    String? siteKey,
+    String vodName = '',
+  }) =>
+      _loadDetailRaw(id, siteKey: siteKey, vodName: vodName);
+
   Future<void> playFromPreloadedDetail(
     VideoDetail detail, {
     required int sourceIdx,
@@ -2149,6 +2198,10 @@ class AppController extends StateNotifier<AppState> {
     ++_detailSeq;
     _playToken++;
     _stopMpvPolling();
+    _resetFailoverSession(
+      epIdx: epIdx,
+      resumePos: resumeAt > 1 ? resumeAt : 0.0,
+    );
     unawaited(mpvService.stop());
 
     _pendingEpIdx = epIdx;
@@ -2215,10 +2268,22 @@ class AppController extends StateNotifier<AppState> {
     int? targetEpIdx,
     double? targetPos,
     String vodName = '',
+    bool fromAutoFailover = false,
   }) async {
     final myDetailSeq = ++_detailSeq;
-    _playToken++;
+    final myPlayToken = ++_playToken;
     _stopMpvPolling();
+    if (!fromAutoFailover) {
+      _resetFailoverSession(
+        epIdx: targetEpIdx ?? 0,
+        resumePos: (targetPos != null && targetPos > 1) ? targetPos : 0.0,
+      );
+    } else {
+      _failedLineIndices.clear();
+      _playOpenAt = null;
+      _sawVideoFrame = false;
+      _failoverInFlight = false;
+    }
     unawaited(mpvService.stop());
 
     _pendingEpIdx = targetEpIdx;
@@ -2228,25 +2293,35 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(
       playerOpen: true,
       clearCurrentDetail: true,
-      panelCollapsed: true,
-      sameSources: const [],
-      sameSourcesLoading: false,
-      clearSameSourcesError: true,
+      panelCollapsed: fromAutoFailover ? state.panelCollapsed : true,
+      sameSources: fromAutoFailover ? state.sameSources : const [],
+      sameSourcesLoading: fromAutoFailover ? state.sameSourcesLoading : false,
+      clearSameSourcesError: !fromAutoFailover,
       clearAdDebug: true,
       clearLastProbe: true,
     );
-    showToast('正在获取影片详情...', 6000);
+    if (!fromAutoFailover) {
+      showToast('正在获取影片详情...', 6000);
+    }
 
     try {
       final loaded =
-          await _loadDetailRaw(id, siteKey: siteKey, vodName: vodName);
+          await loadDetailForPlay(id, siteKey: siteKey, vodName: vodName);
       if (myDetailSeq != _detailSeq || !state.playerOpen) return;
 
       final fullDetail = loaded.detail;
-      if (fullDetail == null) {
+      if (fullDetail == null || fullDetail.playSources.isEmpty) {
         _pendingEpIdx = null;
         _pendingPos = null;
-        showToast(loaded.error ?? '获取详情失败', 5000);
+        final reason =
+            loaded.error ?? (fullDetail == null ? '获取详情失败' : '该站源未返回有效播放线路');
+        await _handlePlaybackFailure(
+          reason,
+          detailSeq: myDetailSeq,
+          playToken: myPlayToken,
+          fallbackVodName: fullDetail?.vodName ?? vodName,
+          fallbackSiteKey: fullDetail?.siteKey ?? siteKey ?? state.activeSiteKey,
+        );
         return;
       }
 
@@ -2261,18 +2336,30 @@ class AppController extends StateNotifier<AppState> {
       );
 
       _selectSourceAndPlay(sourceIdx, isManualSwitch: false, targetPos: null);
-      unawaited(loadAllSources(fullDetail.vodName, fullDetail.siteKey));
+      if (!fromAutoFailover) {
+        unawaited(loadAllSources(fullDetail.vodName, fullDetail.siteKey));
+      }
     } catch (e) {
       if (myDetailSeq != _detailSeq) return;
       _pendingEpIdx = null;
       _pendingPos = null;
-      showToast('加载影片详情出错: $e', 3000);
+      await _handlePlaybackFailure(
+        '加载影片详情出错: $e',
+        detailSeq: myDetailSeq,
+        playToken: myPlayToken,
+        fallbackVodName: vodName,
+        fallbackSiteKey: siteKey ?? state.activeSiteKey,
+      );
     }
   }
 
   void selectPlaySource(int idx) {
     final detail = state.currentDetail;
     if (detail == null || idx < 0 || idx >= detail.playSources.length) return;
+    _failedLineIndices.remove(idx);
+    _playOpenAt = null;
+    _sawVideoFrame = false;
+    _failoverInFlight = false;
     final keepPos = state.mpv.position;
     _selectSourceAndPlay(idx, isManualSwitch: true, targetPos: keepPos);
   }
@@ -2290,7 +2377,14 @@ class AppController extends StateNotifier<AppState> {
       return;
     }
     final source = detail.playSources[sourceIdx];
-    if (source.episodes.isEmpty) return;
+    if (source.episodes.isEmpty) {
+      unawaited(_handlePlaybackFailure(
+        '线路「${source.sourceName}」暂无剧集',
+        detailSeq: _detailSeq,
+        playToken: _playToken,
+      ));
+      return;
+    }
 
     var startIdx = 0;
     var resumeAt = 0.0;
@@ -2312,12 +2406,25 @@ class AppController extends StateNotifier<AppState> {
       }
     }
 
+    _failoverTargetEpIdx = startIdx;
+    if (resumeAt > 1) _failoverTargetPos = resumeAt;
+
     state = state.copyWith(
       currentSourceIdx: sourceIdx,
       currentEpIdx: startIdx,
     );
 
-    unawaited(playEpisode(source.episodes[startIdx].url, resumeAt: resumeAt));
+    final epUrl = source.episodes[startIdx].url.trim();
+    if (epUrl.isEmpty) {
+      unawaited(_handlePlaybackFailure(
+        '线路「${source.sourceName}」剧集地址为空',
+        detailSeq: _detailSeq,
+        playToken: _playToken,
+      ));
+      return;
+    }
+
+    unawaited(playEpisode(epUrl, resumeAt: resumeAt));
     if (resumeAt > 0) {
       showToast(
         '已从上次进度继续：${source.episodes[startIdx].title} ${fmtTime(resumeAt)}',
@@ -2349,6 +2456,16 @@ class AppController extends StateNotifier<AppState> {
             lastGoodPos: _lastGoodPos,
           )
         : 0.0;
+    if (!isSameEpWhileOpen) {
+      _resetFailoverSession(
+        epIdx: epIdx,
+        resumePos: resumeAt > 1 ? resumeAt : 0.0,
+      );
+    } else {
+      _playOpenAt = null;
+      _sawVideoFrame = false;
+      _failoverInFlight = false;
+    }
     saveHistory(force: true);
     state = state.copyWith(currentEpIdx: epIdx);
     unawaited(playEpisode(source.episodes[epIdx].url, resumeAt: resumeAt));
@@ -2379,18 +2496,229 @@ class AppController extends StateNotifier<AppState> {
     caseSensitive: false,
   );
 
-  int? _pickDirectLineIdx() {
-    final detail = state.currentDetail;
-    if (detail == null) return null;
+  /// 从 [detail.playSources] 中选出下一个未失败的可播线路（优先非提示类 `.m3u8`）。
+  static int? pickNextLineIndex(
+    VideoDetail detail,
+    int currentIdx,
+    Set<int> failedLineIndices,
+  ) {
+    bool isUsable(int i) {
+      if (i == currentIdx || failedLineIndices.contains(i)) return false;
+      return detail.playSources[i].episodes.any((e) => e.url.trim().isNotEmpty);
+    }
+
     for (var i = 0; i < detail.playSources.length; i++) {
-      if (i == state.currentSourceIdx) continue;
+      if (!isUsable(i)) continue;
       final s = detail.playSources[i];
-      if (s.episodes.isEmpty) continue;
-      if (RegExp(r'\.m3u8', caseSensitive: false).hasMatch(s.episodes.first.url)) {
+      if (!isNoticeSourceName(s.sourceName) &&
+          RegExp(r'\.m3u8', caseSensitive: false).hasMatch(s.episodes.first.url)) {
         return i;
       }
     }
+    for (var i = 0; i < detail.playSources.length; i++) {
+      if (isUsable(i) && !isNoticeSourceName(detail.playSources[i].sourceName)) {
+        return i;
+      }
+    }
+    for (var i = 0; i < detail.playSources.length; i++) {
+      if (isUsable(i)) return i;
+    }
     return null;
+  }
+
+  /// 从同片源结果中排除已失败站点，按集数覆盖、m3u8 线路与响应延迟择优挑选备用站点。
+  static SameSourceResult? pickNextSameSource(
+    List<SameSourceResult> sameSources, {
+    required Set<String> failedSiteKeys,
+    String? currentSiteKey,
+    int targetEpIdx = 0,
+  }) {
+    final candidates = sameSources.where((s) {
+      if (s.siteKey.isEmpty) return false;
+      if (s.siteKey == currentSiteKey) return false;
+      if (failedSiteKeys.contains(s.siteKey)) return false;
+      return true;
+    }).toList();
+    if (candidates.isEmpty) return null;
+
+    int rank(SameSourceResult s) {
+      final hasEp = s.episodes <= 0 || s.episodes > targetEpIdx;
+      final hasM3u8 = s.lines.any((l) => l.toLowerCase().contains('m3u8'));
+      if (hasEp && hasM3u8) return 0;
+      if (hasEp) return 1;
+      if (hasM3u8) return 2;
+      return 3;
+    }
+
+    candidates.sort((a, b) {
+      final ra = rank(a);
+      final rb = rank(b);
+      if (ra != rb) return ra.compareTo(rb);
+      return a.ms.compareTo(b.ms);
+    });
+    return candidates.first;
+  }
+
+  /// 评估首帧起播健康度：已出视频宽高即判定健康；报错、异常结束、纯音无画或超时未出画判定失败。
+  static PlaybackHealthVerdict evaluateStartupHealth({
+    required Duration elapsed,
+    required bool sawVideoFrame,
+    required bool paused,
+    required MpvStateSnapshot snap,
+  }) {
+    if (sawVideoFrame || (snap.width > 0 && snap.height > 0)) {
+      return PlaybackHealthVerdict.healthy;
+    }
+    if (snap.errorMessage.isNotEmpty) {
+      return PlaybackHealthVerdict.failed(snap.errorMessage);
+    }
+    if (snap.endReason == 4) {
+      return const PlaybackHealthVerdict.failed('播放器加载流失败');
+    }
+    if (paused) {
+      return PlaybackHealthVerdict.monitoring;
+    }
+    if ((snap.eof || snap.idle || snap.endReason == 0) &&
+        snap.duration <= 0 &&
+        elapsed >= const Duration(seconds: 1)) {
+      return const PlaybackHealthVerdict.failed('片源未出画面即结束');
+    }
+    if (elapsed >= const Duration(seconds: 4) &&
+        snap.position > 4 &&
+        snap.width <= 0) {
+      return const PlaybackHealthVerdict.failed('仅有进度无视频画面');
+    }
+    final hasBuffering = snap.cacheSpeed > 0 || snap.cacheDuration > 0.5;
+    if (elapsed >= const Duration(seconds: 10) && !hasBuffering) {
+      return const PlaybackHealthVerdict.failed('起播超时无画面');
+    }
+    if (elapsed >= const Duration(seconds: 14)) {
+      return const PlaybackHealthVerdict.failed('首帧加载超时无画面');
+    }
+    return PlaybackHealthVerdict.monitoring;
+  }
+
+  void _resetFailoverSession({
+    int epIdx = 0,
+    double resumePos = 0.0,
+  }) {
+    _failedSiteKeys.clear();
+    _failedLineIndices.clear();
+    _autoSwitchSiteCount = 0;
+    _playOpenAt = null;
+    _sawVideoFrame = false;
+    _failoverInFlight = false;
+    _failoverTargetEpIdx = epIdx;
+    _failoverTargetPos = resumePos;
+  }
+
+  Future<void> _handlePlaybackFailure(
+    String reason, {
+    required int detailSeq,
+    required int playToken,
+    String? fallbackVodName,
+    String? fallbackSiteKey,
+  }) async {
+    if (!mounted || !state.playerOpen) return;
+    if (detailSeq != _detailSeq || playToken != _playToken) return;
+    if (_failoverInFlight) return;
+    if (!state.autoSwitchSourceEnabled) {
+      showToast('$reason（可在下方手动换源）', 5000);
+      return;
+    }
+
+    _failoverInFlight = true;
+    try {
+      final detail = state.currentDetail;
+      if (detail != null) {
+        _failedLineIndices.add(state.currentSourceIdx);
+        final nextLine = pickNextLineIndex(
+          detail,
+          state.currentSourceIdx,
+          _failedLineIndices,
+        );
+        if (nextLine != null) {
+          final lineName = detail.playSources[nextLine].sourceName;
+          showToast('$reason，自动切换「$lineName」线路…', 3000);
+          _failoverInFlight = false;
+          _selectSourceAndPlay(
+            nextLine,
+            isManualSwitch: false,
+            targetPos: _failoverTargetPos > 1 ? _failoverTargetPos : null,
+          );
+          return;
+        }
+        if (detail.siteKey.isNotEmpty) {
+          _failedSiteKeys.add(detail.siteKey);
+        }
+      } else if ((fallbackSiteKey ?? '').isNotEmpty) {
+        _failedSiteKeys.add(fallbackSiteKey!);
+      }
+
+      if (_autoSwitchSiteCount >= maxAutoSwitchSites) {
+        showToast(
+          '$reason，已连续尝试 $_autoSwitchSiteCount 个备用源均无法播放，请手动换源',
+          6000,
+        );
+        return;
+      }
+
+      final curSiteKey = detail?.siteKey ?? fallbackSiteKey ?? '';
+      final vodName = (detail?.vodName ?? fallbackVodName ?? '').trim();
+
+      SameSourceResult? pickNow() => pickNextSameSource(
+            state.sameSources,
+            failedSiteKeys: _failedSiteKeys,
+            currentSiteKey: curSiteKey,
+            targetEpIdx: _failoverTargetEpIdx,
+          );
+
+      var nextSite = pickNow();
+      if (nextSite == null && !state.sameSourcesLoading && vodName.isNotEmpty) {
+        unawaited(loadAllSources(vodName, curSiteKey));
+      }
+
+      if (nextSite == null &&
+          (state.sameSourcesLoading || vodName.isNotEmpty)) {
+        showToast('$reason，正在寻找其他可用片源…', 5000);
+        for (var tick = 0; tick < 60; tick++) {
+          await Future.delayed(const Duration(milliseconds: 250));
+          if (!mounted ||
+              !state.playerOpen ||
+              detailSeq != _detailSeq ||
+              playToken != _playToken) {
+            return;
+          }
+          nextSite = pickNow();
+          if (nextSite != null || !state.sameSourcesLoading) break;
+        }
+      }
+
+      if (nextSite == null) {
+        showToast('$reason，暂未找到可替代的备用源，请尝试其他线路或 PC 播放器', 6000);
+        return;
+      }
+
+      _autoSwitchSiteCount++;
+      _failedSiteKeys.add(nextSite.siteKey);
+      _failedLineIndices.clear();
+      final posToResume = _failoverTargetPos > 1 ? _failoverTargetPos : null;
+      showToast(
+        '$reason，自动切至「${nextSite.siteName}」(${nextSite.ms}ms)…',
+        3200,
+      );
+      _failoverInFlight = false;
+      unawaited(openDetail(
+        nextSite.vodId,
+        siteKey: nextSite.siteKey,
+        targetEpIdx: _failoverTargetEpIdx,
+        targetPos: posToResume,
+        vodName: nextSite.vodName,
+        fromAutoFailover: true,
+      ));
+    } finally {
+      _failoverInFlight = false;
+    }
   }
 
   Future<void> playEpisode(
@@ -2399,13 +2727,16 @@ class AppController extends StateNotifier<AppState> {
     Map<String, String>? extraHeaders,
     bool spiderDirect = false,
   }) async {
+    final myDetailSeq = _detailSeq;
     final myToken = ++_playToken;
     _stopMpvPolling();
     _tailSkipTimer?.cancel();
     _tailSkipTimer = null;
     _eofHandled = false;
     _sawProgress = false;
-    var url = rawUrl;
+    _playOpenAt = null;
+    _sawVideoFrame = false;
+    var url = rawUrl.trim();
     var myHeaders = Map<String, String>.from(extraHeaders ?? const {});
     _lastGoodPos = resumeAt > 1 ? resumeAt : 0;
     _mediaHeaders = myHeaders;
@@ -2417,6 +2748,15 @@ class AppController extends StateNotifier<AppState> {
       adHitIndex: -1,
       adSkipLocked: false,
     );
+
+    if (url.isEmpty) {
+      await _handlePlaybackFailure(
+        '该集播放地址为空',
+        detailSeq: myDetailSeq,
+        playToken: myToken,
+      );
+      return;
+    }
 
     final detail = state.currentDetail;
     final activeForSpider =
@@ -2433,10 +2773,14 @@ class AppController extends StateNotifier<AppState> {
         try {
           final r = await SpiderEngine.play(
               site, flag, url, site.effectiveJar(state.spiderJar));
-          if (myToken != _playToken) return;
+          if (myToken != _playToken || myDetailSeq != _detailSeq) return;
           if (r == null || r.url.isEmpty) throw Exception('站源未返回播放地址');
           if (r.parse == 1) {
-            showToast('该站源需要网页解析，暂不支持，请换源', 6000);
+            await _handlePlaybackFailure(
+              '该站源需要网页解析，暂不支持',
+              detailSeq: myDetailSeq,
+              playToken: myToken,
+            );
             return;
           }
           url = r.url;
@@ -2454,8 +2798,12 @@ class AppController extends StateNotifier<AppState> {
             } catch (_) {}
           }
         } catch (e) {
-          if (myToken != _playToken) return;
-          showToast('站源起播失败：$e（可换源，或看 data/jvm/service.log）', 7000);
+          if (myToken != _playToken || myDetailSeq != _detailSeq) return;
+          await _handlePlaybackFailure(
+            '站源起播失败：$e',
+            detailSeq: myDetailSeq,
+            playToken: myToken,
+          );
           return;
         }
       }
@@ -2469,18 +2817,15 @@ class AppController extends StateNotifier<AppState> {
       showToast('该源需要解析播放地址，正在解析…', 8000);
       try {
         final resolved = await LocalHttpServer.resolveMediaUrl(url);
-        if (myToken != _playToken) return;
+        if (myToken != _playToken || myDetailSeq != _detailSeq) return;
         finalUrl = resolved;
       } catch (e) {
-        if (myToken != _playToken) return;
-        final altIdx = _pickDirectLineIdx();
-        if (altIdx != null) {
-          final src = detail!.playSources[altIdx];
-          showToast('当前线路无法解析，已自动切换到「${src.sourceName}」线路', 3500);
-          _selectSourceAndPlay(altIdx, isManualSwitch: true, targetPos: 0);
-          return;
-        }
-        showToast('这个源无法直接播放：$e，建议换一个源', 6000);
+        if (myToken != _playToken || myDetailSeq != _detailSeq) return;
+        await _handlePlaybackFailure(
+          '当前线路无法解析直链：$e',
+          detailSeq: myDetailSeq,
+          playToken: myToken,
+        );
         return;
       }
     }
@@ -2614,10 +2959,15 @@ class AppController extends StateNotifier<AppState> {
         hwdecMode: state.hwdecMode,
         renderResMode: state.renderResMode,
       );
-      if (!mounted || myToken != _playToken || !state.playerOpen) {
+      if (!mounted ||
+          myToken != _playToken ||
+          myDetailSeq != _detailSeq ||
+          !state.playerOpen) {
         unawaited(mpvService.stop());
         return;
       }
+      _playOpenAt = DateTime.now();
+      _sawVideoFrame = false;
       _startMpvPolling();
       Future.delayed(const Duration(milliseconds: 1500), () {
         if (mounted && myToken == _playToken && state.playerOpen) {
@@ -2636,8 +2986,12 @@ class AppController extends StateNotifier<AppState> {
       });
       unawaited(_probeAndWarn(finalUrl, myToken, hlsResult: hlsResult, isHls: isHls));
     } catch (e) {
-      if (mounted && myToken == _playToken) {
-        showToast('mpv 启动失败：$e', 5000);
+      if (mounted && myToken == _playToken && myDetailSeq == _detailSeq) {
+        await _handlePlaybackFailure(
+          '播放器启动失败：$e',
+          detailSeq: myDetailSeq,
+          playToken: myToken,
+        );
       }
     }
   }
@@ -2674,17 +3028,46 @@ class AppController extends StateNotifier<AppState> {
   void _startMpvPolling() {
     _mpvPollTimer?.cancel();
     _pollingMpv = false;
+    final myDetailSeq = _detailSeq;
     final myToken = _playToken;
     _mpvPollTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
-      if (!mounted || !state.playerOpen || myToken != _playToken || _pollingMpv) {
+      if (!mounted ||
+          !state.playerOpen ||
+          myDetailSeq != _detailSeq ||
+          myToken != _playToken ||
+          _pollingMpv) {
         return;
       }
       _pollingMpv = true;
       try {
         final snap = await mpvService.pollState();
-        if (!mounted || !state.playerOpen || myToken != _playToken) return;
+        if (!mounted ||
+            !state.playerOpen ||
+            myDetailSeq != _detailSeq ||
+            myToken != _playToken) {
+          return;
+        }
+        if (snap.width > 0 && snap.height > 0) _sawVideoFrame = true;
         if (snap.position > 5) _sawProgress = true;
         state = state.copyWith(mpv: snap);
+
+        if (!_eofHandled && !_sawVideoFrame && _playOpenAt != null) {
+          final verdict = evaluateStartupHealth(
+            elapsed: DateTime.now().difference(_playOpenAt!),
+            sawVideoFrame: _sawVideoFrame,
+            paused: snap.paused,
+            snap: snap,
+          );
+          if (verdict.status == PlaybackHealthStatus.failed) {
+            _stopMpvPolling();
+            unawaited(_handlePlaybackFailure(
+              verdict.reason,
+              detailSeq: myDetailSeq,
+              playToken: myToken,
+            ));
+            return;
+          }
+        }
 
         if (!_eofHandled) {
           if (_maybeSkipAd(snap.position)) return;
@@ -2826,6 +3209,7 @@ class AppController extends StateNotifier<AppState> {
     final tokenBefore = _playToken;
     _stopMpvPolling();
     _lastGoodPos = 0;
+    _resetFailoverSession(epIdx: next, resumePos: 0);
     state = state.copyWith(
       currentEpIdx: next,
       mpv: const MpvStateSnapshot(),
@@ -2912,6 +3296,7 @@ class AppController extends StateNotifier<AppState> {
     _lastGoodPos = 0;
     _eofHandled = false;
     _sawProgress = false;
+    _resetFailoverSession();
     await mpvService.stop();
 
     if (state.isFullscreen) {
@@ -2986,6 +3371,9 @@ class AppController extends StateNotifier<AppState> {
     final cur = _activePlayItem(
         state.currentDetail, state.currentSourceIdx, state.currentEpIdx);
     if (cur == null) return;
+    _playOpenAt = null;
+    _sawVideoFrame = false;
+    _failoverInFlight = false;
     final ep = cur.episode;
     final at = state.mpv.position > 0 ? state.mpv.position : 0.0;
     showToast(
@@ -3197,6 +3585,7 @@ class AppController extends StateNotifier<AppState> {
       siteKey: item.siteKey,
       targetEpIdx: keepEp,
       targetPos: keepPos,
+      vodName: item.vodName,
     ));
   }
 
@@ -3295,6 +3684,13 @@ class AppController extends StateNotifier<AppState> {
     _prefs.setString('tvbox_autonext', on ? '1' : '0');
     state = state.copyWith(autoNextEnabled: on);
     if (on) showToast('已开启自动连播', 1600);
+  }
+
+  void toggleAutoSwitchSource(bool on) {
+    if (on == state.autoSwitchSourceEnabled) return;
+    _prefs.setString('tvbox_autoswitch', on ? '1' : '0');
+    state = state.copyWith(autoSwitchSourceEnabled: on);
+    showToast(on ? '已开启异常自动换源' : '已关闭异常自动换源', 2200);
   }
 
   void saveCacheLevel(int secs) {

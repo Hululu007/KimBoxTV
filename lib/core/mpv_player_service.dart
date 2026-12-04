@@ -84,6 +84,8 @@ class MpvStateSnapshot {
   final double cacheSpeed;
   final double cacheDuration;
   final double speed;
+  final int? endReason;
+  final String errorMessage;
 
   const MpvStateSnapshot({
     this.running = false,
@@ -101,6 +103,8 @@ class MpvStateSnapshot {
     this.cacheSpeed = 0,
     this.cacheDuration = 0,
     this.speed = 1.0,
+    this.endReason,
+    this.errorMessage = '',
   });
 }
 
@@ -160,6 +164,8 @@ class MpvPlayerService {
   String _renderEngine = 'native'; // 'native' | 'texture'
   bool _nativeChannelBound = false;
   bool _nativeEndSignaled = false;
+  int? _nativeEndReason;
+  String _textureErrorMessage = '';
   Rect? _lastViewportRect;
   bool? _lastViewportVisible;
   bool? _lastViewportHideCursor;
@@ -241,6 +247,7 @@ class MpvPlayerService {
   int _sourceHeight = 0;
   Timer? _renderSizeTimer;
   StreamSubscription<VideoParams>? _videoParamsSub;
+  StreamSubscription<String>? _errorSub;
 
   String _renderBackend = 'unknown';
   String _angleFailure = '';
@@ -259,6 +266,7 @@ class MpvPlayerService {
           onNativeMouseMove?.call();
         case 'onEndFile':
           _nativeEndSignaled = true;
+          _nativeEndReason = (call.arguments as num?)?.toInt();
       }
       return null;
     });
@@ -293,6 +301,8 @@ class MpvPlayerService {
     _renderSizeTimer = null;
     await _videoParamsSub?.cancel();
     _videoParamsSub = null;
+    await _errorSub?.cancel();
+    _errorSub = null;
     _videoController?.rect.removeListener(_onControllerRectChanged);
     await _player?.dispose();
     _player = null;
@@ -329,6 +339,12 @@ class MpvPlayerService {
       }
     });
     _videoController!.rect.addListener(_onControllerRectChanged);
+    _errorSub = _player!.stream.error.listen((msg) {
+      final trimmed = msg.trim();
+      if (trimmed.isNotEmpty) {
+        _textureErrorMessage = trimmed;
+      }
+    });
     _applyNativeOpt('audio-client-name', 'KimBoxTV');
     _applyNativeOpt('keep-open', 'no');
     Future.delayed(const Duration(milliseconds: 500), probeRenderBackend);
@@ -559,6 +575,8 @@ class MpvPlayerService {
         DateTime.now().add(Duration(seconds: startPos > 0 ? 6 : 3));
     _playbackStarted = true;
     _nativeEndSignaled = false;
+    _nativeEndReason = null;
+    _textureErrorMessage = '';
 
     if (isNativeEngine) {
       final headerList = <String>[
@@ -685,6 +703,8 @@ class MpvPlayerService {
     final op = ++_opSeq;
     _playbackStarted = false;
     _nativeEndSignaled = false;
+    _nativeEndReason = null;
+    _textureErrorMessage = '';
     if (isNativeEngine) {
       try {
         await _nativeChannel.invokeMethod('stop');
@@ -774,6 +794,8 @@ class MpvPlayerService {
     required double cacheSpeed,
     required double cacheDur,
     required double speed,
+    int? endReason,
+    String errorMessage = '',
   }) {
     if (durProp > 0) _lastKnownDuration = durProp;
 
@@ -797,6 +819,8 @@ class MpvPlayerService {
         cacheSpeed: cacheSpeed,
         cacheDuration: cacheDur,
         speed: speed,
+        endReason: endReason,
+        errorMessage: errorMessage,
       );
     }
 
@@ -842,6 +866,8 @@ class MpvPlayerService {
       cacheSpeed: cacheSpeed,
       cacheDuration: cacheDur,
       speed: speed,
+      endReason: endReason,
+      errorMessage: errorMessage,
     );
   }
 
@@ -880,6 +906,8 @@ class MpvPlayerService {
           cacheSpeed: cacheSpeed,
           cacheDur: cacheDur,
           speed: speed,
+          endReason: _nativeEndReason,
+          errorMessage: _nativeEndReason == 4 ? 'libmpv 加载失败' : '',
         );
       } catch (_) {
         return const MpvStateSnapshot();
@@ -919,6 +947,7 @@ class MpvPlayerService {
       cacheSpeed: cacheSpeed,
       cacheDur: cacheDur,
       speed: st.rate,
+      errorMessage: _textureErrorMessage,
     );
   }
 

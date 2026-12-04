@@ -2640,6 +2640,314 @@ void main() {
       expect(spy.state.defaultSiteKey, 'baofeng');
     });
   });
+
+  group('Auto playback health monitor and failover', () {
+    test('evaluateStartupHealth detects frame, error, audio-only, and timeouts', () {
+      expect(
+        AppController.evaluateStartupHealth(
+          elapsed: const Duration(seconds: 2),
+          sawVideoFrame: false,
+          paused: false,
+          snap: const MpvStateSnapshot(width: 1920, height: 1080),
+        ).status,
+        PlaybackHealthStatus.healthy,
+      );
+
+      expect(
+        AppController.evaluateStartupHealth(
+          elapsed: const Duration(milliseconds: 200),
+          sawVideoFrame: false,
+          paused: false,
+          snap: const MpvStateSnapshot(endReason: 4),
+        ).status,
+        PlaybackHealthStatus.failed,
+      );
+
+      expect(
+        AppController.evaluateStartupHealth(
+          elapsed: const Duration(seconds: 12),
+          sawVideoFrame: false,
+          paused: true,
+          snap: const MpvStateSnapshot(paused: true),
+        ).status,
+        PlaybackHealthStatus.monitoring,
+      );
+
+      expect(
+        AppController.evaluateStartupHealth(
+          elapsed: const Duration(seconds: 5),
+          sawVideoFrame: false,
+          paused: false,
+          snap: const MpvStateSnapshot(paused: false, position: 5.5, width: 0),
+        ).status,
+        PlaybackHealthStatus.failed,
+      );
+
+      expect(
+        AppController.evaluateStartupHealth(
+          elapsed: const Duration(seconds: 10),
+          sawVideoFrame: false,
+          paused: false,
+          snap: const MpvStateSnapshot(paused: false, cacheSpeed: 80000),
+        ).status,
+        PlaybackHealthStatus.monitoring,
+      );
+
+      expect(
+        AppController.evaluateStartupHealth(
+          elapsed: const Duration(seconds: 10),
+          sawVideoFrame: false,
+          paused: false,
+          snap: const MpvStateSnapshot(paused: false, cacheSpeed: 0),
+        ).status,
+        PlaybackHealthStatus.failed,
+      );
+
+      expect(
+        AppController.evaluateStartupHealth(
+          elapsed: const Duration(seconds: 14),
+          sawVideoFrame: false,
+          paused: false,
+          snap: const MpvStateSnapshot(paused: false, cacheSpeed: 80000),
+        ).status,
+        PlaybackHealthStatus.failed,
+      );
+    });
+
+    test('pickNextLineIndex and pickNextSameSource prioritize clean m3u8 and low latency', () {
+      final detail = VideoDetail(
+        vodId: 'v1',
+        vodName: '多人点事儿',
+        siteKey: 'guazi',
+        playSources: const [
+          PlaySource(
+            sourceName: '免费分享！切勿上当！',
+            episodes: [Episode(title: '提示', url: 'https://bad.com/notice')],
+          ),
+          PlaySource(
+            sourceName: '线路A',
+            episodes: [Episode(title: '第01集', url: 'https://a.com/play.html')],
+          ),
+          PlaySource(
+            sourceName: '线路M3U8',
+            episodes: [Episode(title: '第01集', url: 'https://a.com/1.m3u8')],
+          ),
+        ],
+      );
+      expect(AppController.resolveInitialSourceIndex(detail), 2);
+      expect(AppController.pickNextLineIndex(detail, 2, const {2}), 1);
+      expect(AppController.pickNextLineIndex(detail, 1, const {2, 1}), 0);
+      expect(AppController.pickNextLineIndex(detail, 0, const {2, 1, 0}), isNull);
+
+      const candidates = [
+        SameSourceResult(
+          siteKey: 'guazi',
+          siteName: '瓜子',
+          vodId: 'g1',
+          vodName: '多人点事儿',
+          pic: '',
+          lines: ['m3u8'],
+          episodes: 40,
+          ms: 100,
+        ),
+        SameSourceResult(
+          siteKey: 'short_fast',
+          siteName: '短源',
+          vodId: 's1',
+          vodName: '多人点事儿',
+          pic: '',
+          lines: ['lzm3u8'],
+          episodes: 5,
+          ms: 200,
+        ),
+        SameSourceResult(
+          siteKey: 'liangzi',
+          siteName: 'TV-量子',
+          vodId: 'lz1',
+          vodName: '多人点事儿',
+          pic: '',
+          lines: ['lzm3u8'],
+          episodes: 40,
+          ms: 520,
+        ),
+      ];
+      final picked = AppController.pickNextSameSource(
+        candidates,
+        failedSiteKeys: const {'guazi'},
+        currentSiteKey: 'guazi',
+        targetEpIdx: 10,
+      );
+      expect(picked?.siteKey, 'liangzi');
+    });
+
+    test('auto failover switches lines then same-source site while preserving home site', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final openResults = <String, Object>{
+        'https://bad.com/1.m3u8': false,
+        'https://bad.com/2.m3u8': false,
+        'https://good.com/lz.m3u8': true,
+      };
+      final openedUrls = <String>[];
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async {
+        if (call.method == 'open') {
+          final args = Map<String, dynamic>.from(call.arguments as Map);
+          final url = args['url']?.toString() ?? '';
+          openedUrls.add(url);
+          return openResults[url] ?? true;
+        }
+        if (call.method == 'pollState') {
+          return <String, dynamic>{
+            'running': true,
+            'hasPosition': true,
+            'position': 2.0,
+            'duration': 1200.0,
+            'paused': false,
+            'width': 1920,
+            'height': 1080,
+          };
+        }
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final tmp = await Directory.systemTemp.createTemp('kimbox_failover_');
+      addTearDown(() async {
+        TvboxDb.close();
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+
+      final ctrl = _AutoFailoverTestController(
+        detailsBySite: {
+          'guazi': VideoDetail(
+            vodId: 'g1',
+            vodName: '多人点事儿',
+            siteKey: 'guazi',
+            playSources: const [
+              PlaySource(
+                sourceName: '瓜子主线',
+                episodes: [Episode(title: '01', url: 'https://bad.com/1.m3u8')],
+              ),
+              PlaySource(
+                sourceName: '瓜子备线',
+                episodes: [Episode(title: '01', url: 'https://bad.com/2.m3u8')],
+              ),
+            ],
+          ),
+          'liangzi': VideoDetail(
+            vodId: 'lz1',
+            vodName: '多人点事儿',
+            siteKey: 'liangzi',
+            playSources: const [
+              PlaySource(
+                sourceName: 'lzm3u8',
+                episodes: [Episode(title: '01', url: 'https://good.com/lz.m3u8')],
+              ),
+            ],
+          ),
+        },
+        sameSources: const [
+          SameSourceResult(
+            siteKey: 'liangzi',
+            siteName: 'TV-量子',
+            vodId: 'lz1',
+            vodName: '多人点事儿',
+            pic: '',
+            lines: ['lzm3u8'],
+            episodes: 40,
+            ms: 520,
+          ),
+        ],
+      );
+
+      await ctrl.openDetail('g1', siteKey: 'guazi', vodName: '多人点事儿');
+      for (var i = 0;
+          i < 40 && (ctrl.state.playingSiteKey != 'liangzi' || openedUrls.length < 3);
+          i++) {
+        await Future.delayed(const Duration(milliseconds: 25));
+      }
+
+      expect(openedUrls, [
+        'https://bad.com/1.m3u8',
+        'https://bad.com/2.m3u8',
+        'https://good.com/lz.m3u8',
+      ]);
+      expect(ctrl.state.playingSiteKey, 'liangzi');
+      expect(ctrl.state.activeSiteKey, 'baofeng');
+      expect(ctrl.state.defaultSiteKey, 'baofeng');
+
+      // When autoSwitchSourceEnabled is false, failures stay on current line without hopping.
+      ctrl.toggleAutoSwitchSource(false);
+      await ctrl.playEpisode('https://bad.com/1.m3u8');
+      await Future.delayed(const Duration(milliseconds: 30));
+      expect(ctrl.state.playingSiteKey, 'liangzi');
+      expect(openedUrls.length, 4);
+
+      await ctrl.closePlayer();
+      ctrl.dispose();
+    });
+
+    testWidgets('PlayerView exposes auto-switch checkbox and toggles controller state',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final spy = _UpdateSpyController();
+      spy.state = spy.state.copyWith(
+        playerOpen: true,
+        panelCollapsed: false,
+        currentDetail: VideoDetail(
+          vodId: 'v1',
+          vodName: '测试剧集',
+          playSources: const [
+            PlaySource(
+              sourceName: 'lzm3u8',
+              episodes: [
+                Episode(title: '01', url: 'https://example.com/1.m3u8'),
+              ],
+            ),
+          ],
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: PlayerView())),
+        ),
+      );
+      await tester.pump();
+
+      final toggleFinder = find.text('异常自动换源（默认开启，起播失败或无画面时自动切备用源）');
+      expect(toggleFinder, findsOneWidget);
+      expect(spy.state.autoSwitchSourceEnabled, true);
+
+      await tester.ensureVisible(toggleFinder);
+      await tester.tap(toggleFinder);
+      await tester.pump();
+      expect(spy.state.autoSwitchSourceEnabled, false);
+      await tester.pump(const Duration(seconds: 3));
+    });
+  });
 }
 
 class _UpdateSpyController extends AppController {
@@ -2778,6 +3086,7 @@ class _PlaybackSiteIsolationController extends AppController {
       activeSiteKey: 'baofeng',
       defaultSiteKey: 'baofeng',
       listMode: ListMode.category,
+      adFilterEnabled: false,
     );
   }
 
@@ -2796,4 +3105,44 @@ class _PlaybackSiteIsolationController extends AppController {
 
   @override
   Future<void> loadAllSources(String name, String currentSiteKey) async {}
+}
+
+class _AutoFailoverTestController extends AppController {
+  final Map<String, VideoDetail> detailsBySite;
+  final List<SameSourceResult> sameSources;
+
+  _AutoFailoverTestController({
+    required this.detailsBySite,
+    required this.sameSources,
+  }) {
+    state = state.copyWith(
+      sites: const [
+        SiteInfo(key: 'baofeng', name: 'TV-暴风', type: 1, api: 'https://bf.com/vod'),
+        SiteInfo(key: 'guazi', name: '瓜子|秒播', type: 1, api: 'https://gz.com/vod'),
+        SiteInfo(key: 'liangzi', name: 'TV-量子', type: 1, api: 'https://lz.com/vod'),
+      ],
+      activeSiteKey: 'baofeng',
+      defaultSiteKey: 'baofeng',
+      listMode: ListMode.category,
+      adFilterEnabled: false,
+    );
+  }
+
+  @override
+  Future<({VideoDetail? detail, String? error})> loadDetailForPlay(
+    String id, {
+    String? siteKey,
+    String vodName = '',
+  }) async {
+    final key = (siteKey != null && siteKey.isNotEmpty)
+        ? siteKey
+        : state.activeSiteKey;
+    final detail = detailsBySite[key];
+    return (detail: detail, error: detail == null ? '未找到' : null);
+  }
+
+  @override
+  Future<void> loadAllSources(String name, String currentSiteKey) async {
+    state = state.copyWith(sameSources: sameSources, sameSourcesLoading: false);
+  }
 }

@@ -1152,6 +1152,11 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                           onChanged: ctrl.saveAutoNext,
                         ),
                         _CheckOption(
+                          value: st.autoSwitchSourceEnabled,
+                          label: '异常自动换源（默认开启，起播失败或无画面时自动切备用源）',
+                          onChanged: ctrl.toggleAutoSwitchSource,
+                        ),
+                        _CheckOption(
                           value: st.adFilterEnabled,
                           label: '拦截插播广告（默认开启）',
                           onChanged: ctrl.toggleAdFilter,

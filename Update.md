@@ -5,6 +5,22 @@
 
 ---
 
+## v3.18.44
+- **版本**：`3.18.44`
+- **日期**：`2026-12-04`
+- **标题**：新增播放无画面 / 起播失败自动检测与二级备用换源
+- **背景**：部分站源偶发详情空线路、提示横幅伪线路（如「免费分享！切勿上当！」）、蜘蛛解析不支持网页/返回空地址、或流加载报错/死链超时/仅有进度却无视频画面，此前播放器停留在黑屏 `0:00 / --:--` 等待用户手动点击换源。
+- **改动**：
+  - **底层错误与结束原因透传（`lib/core/mpv_player_service.dart`）**：在 `MpvStateSnapshot` 新增 `endReason` 与 `errorMessage`，原生直出模式接收 `onEndFile(reason)`（区分正常 EOF 与 `4=ERROR` 加载报错），纹理模式监听 `Player.stream.error`。
+  - **首帧健康监控与二级自动换源（`lib/core/app_controller.dart`）**：
+    - `openDetail` / `playEpisode` 捕获详情空/Spider异常/解析异常/`mpv.open` 异常；`_startMpvPolling` 每秒调用 `evaluateStartupHealth` 检测是否拿到有效视频宽高（`width > 0 && height > 0` 即锁定正常播放，未出画时若遇报错/未进正片即 EOF/有进度无画面/10s 无缓冲超时/14s 缓冲总超时则判失败，暂停状态不误触发）；
+    - 自动优先过滤明显提示横幅线路并尝试当前站点其余备用线路，当前站全部线路失败后自动等待并挑选「同片源（`sameSources`）」中集数覆盖当前集且延迟最低的备用站点接力起播（单轮最多跨站尝试 5 次，绝不改动首页已选/默认站点）。
+  - **播放器开关（`lib/ui/player_view.dart`）**：在底部控制栏新增「异常自动换源（默认开启，起播失败或无画面时自动切备用源）」复选框（`tvbox_autoswitch` 持久化）。
+- **验证**：新增 `evaluateStartupHealth`、`pickNextLineIndex`、`pickNextSameSource`、端到端 `_AutoFailoverTestController` 自动切换线路/同片源状态机测试及 `PlayerView` 开关交互测试；`flutter analyze` 与 `flutter test` 全通过。
+- **已知边界 / 回滚方式**：跨站自动换源依赖配置源中的可搜索站点返回同名「同片源」；在底部取消勾选「异常自动换源」即可恢复纯手动换源控制。
+
+---
+
 ## v3.18.43
 - **版本**：`3.18.43`
 - **日期**：`2026-12-04`
