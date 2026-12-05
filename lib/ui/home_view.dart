@@ -17,6 +17,19 @@ import 'widgets/vod_detail_dialog.dart';
 class HomeView extends ConsumerStatefulWidget {
   const HomeView({super.key});
 
+  /// 桌面端分类/片单网格列数：按可用宽度自适应，桌面宽屏封顶 8 列避免海报过小、
+  /// 首页单页 20 张在大屏下出现零散尾巴行。
+  static int gridColumnCountForWidth(double width) {
+    const gap = 20.0;
+    return ((width + gap) / (170 + gap)).floor().clamp(1, 8);
+  }
+
+  /// 触发自动续页与滚动预加载的统一余量阈值（至少 600px，高分屏按半屏高度自适应）。
+  static double categoryLoadMoreExtent(double viewportDimension) {
+    if (!viewportDimension.isFinite || viewportDimension <= 0) return 600.0;
+    return math.max(600.0, viewportDimension * 0.5);
+  }
+
   @override
   ConsumerState<HomeView> createState() => _HomeViewState();
 }
@@ -320,7 +333,8 @@ class _HomeViewState extends ConsumerState<HomeView>
     if (showTop != _showBackTop) {
       setState(() => _showBackTop = showTop);
     }
-    if (pos.pixels >= pos.maxScrollExtent - 500) {
+    final threshold = HomeView.categoryLoadMoreExtent(pos.viewportDimension);
+    if (pos.pixels >= pos.maxScrollExtent - threshold) {
       ref.read(appControllerProvider.notifier).loadMore();
     }
   }
@@ -337,7 +351,9 @@ class _HomeViewState extends ConsumerState<HomeView>
         return;
       }
       final pos = _scrollCtrl.position;
-      if (pos.maxScrollExtent <= 100 || pos.pixels >= pos.maxScrollExtent - 100) {
+      final threshold = HomeView.categoryLoadMoreExtent(pos.viewportDimension);
+      if (pos.maxScrollExtent <= threshold ||
+          pos.pixels >= pos.maxScrollExtent - threshold) {
         ref.read(appControllerProvider.notifier).loadMore();
       }
     });
@@ -388,8 +404,7 @@ class _HomeViewState extends ConsumerState<HomeView>
                           builder: (_, constraints) {
                             final w = constraints.crossAxisExtent;
                             const gap = 20.0;
-                            final cols =
-                                math.max(1, ((w + gap) / (170 + gap)).floor());
+                            final cols = HomeView.gridColumnCountForWidth(w);
                             final cardW = (w - gap * (cols - 1)) / cols;
                             final posterH = cardW * 1.4;
                             final textScale = MediaQuery.textScalerOf(context)

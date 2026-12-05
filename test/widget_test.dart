@@ -4034,6 +4034,178 @@ void main() {
       },
     );
   });
+
+  group('Category grid fill & fake-pagination guard', () {
+    test('gridColumnCountForWidth caps desktop columns at 8 and preserves scroll threshold', () {
+      expect(HomeView.gridColumnCountForWidth(1872), 8);
+      expect(HomeView.gridColumnCountForWidth(2500), 8);
+      expect(HomeView.gridColumnCountForWidth(1232), 6);
+      expect(HomeView.gridColumnCountForWidth(160), 1);
+
+      expect(HomeView.categoryLoadMoreExtent(800), 600);
+      expect(HomeView.categoryLoadMoreExtent(1400), 700);
+    });
+
+    test('AppController deduplicates category pages and stops immediately on fake pagination', () async {
+      final tmp = Directory.systemTemp.createTempSync('kimbox_cat_fake_');
+      TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+      addTearDown(() {
+        TvboxDb.close();
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+
+      final fetchedPages = <int>[];
+      final fakeCtrl = AppController(
+        categoryFetcher: (site, tid, page) async {
+          fetchedPages.add(page);
+          return CategoryResult(
+            page: page,
+            pagecount: 50,
+            total: 1000,
+            list: [
+              for (var i = 1; i <= 20; i++)
+                VideoItem(vodId: 'same-$i', vodName: '重复影片 $i'),
+            ],
+          );
+        },
+      );
+      addTearDown(fakeCtrl.dispose);
+      fakeCtrl.state = fakeCtrl.state.copyWith(
+        sites: const [
+          SiteInfo(key: 's1', name: '站1', type: 1, api: 'https://s1.example/vod'),
+        ],
+        activeSiteKey: 's1',
+        listMode: ListMode.category,
+      );
+
+      await fakeCtrl.loadCategory('1');
+      expect(fakeCtrl.state.videos.length, 20);
+      expect(fakeCtrl.state.pagecount, 50);
+
+      // Page 2 returns identical IDs -> zero duplicates appended and pagination stops at 1/1.
+      await fakeCtrl.loadMore();
+      expect(fetchedPages, [1, 2]);
+      expect(fakeCtrl.state.videos.length, 20);
+      expect(fakeCtrl.state.page, 1);
+      expect(fakeCtrl.state.pagecount, 1);
+
+      // Next loadMore() is a no-op once closed.
+      await fakeCtrl.loadMore();
+      expect(fetchedPages, [1, 2]);
+    });
+
+    test('AppController infers next page when pagecount defaults to 1 but total > shown', () async {
+      final tmp = Directory.systemTemp.createTempSync('kimbox_cat_infer_');
+      TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+      addTearDown(() {
+        TvboxDb.close();
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+
+      final ctrl = AppController(
+        categoryFetcher: (site, tid, page) async {
+          if (page == 1) {
+            return CategoryResult(
+              page: 1,
+              pagecount: 1,
+              total: 40,
+              list: [
+                for (var i = 1; i <= 20; i++)
+                  VideoItem(vodId: 'id-$i', vodName: '影片 $i'),
+              ],
+            );
+          }
+          return CategoryResult(
+            page: 2,
+            pagecount: 1,
+            total: 40,
+            list: [
+              VideoItem(vodId: 'id-20', vodName: '影片 20'),
+              for (var i = 21; i <= 40; i++)
+                VideoItem(vodId: 'id-$i', vodName: '影片 $i'),
+            ],
+          );
+        },
+      );
+      addTearDown(ctrl.dispose);
+      ctrl.state = ctrl.state.copyWith(
+        sites: const [
+          SiteInfo(key: 's1', name: '站1', type: 1, api: 'https://s1.example/vod'),
+        ],
+        activeSiteKey: 's1',
+        listMode: ListMode.category,
+      );
+
+      await ctrl.loadCategory('1');
+      expect(ctrl.state.videos.length, 20);
+      expect(ctrl.state.pagecount, 2);
+
+      await ctrl.loadMore();
+      expect(ctrl.state.videos.length, 40);
+      expect(ctrl.state.page, 2);
+      expect(ctrl.state.pagecount, 2);
+    });
+
+    testWidgets(
+      'HomeView auto-loads page 2 on 1920x1080 so first category entry shows 40 posters',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final tmp = Directory.systemTemp.createTempSync('kimbox_cat_fill_');
+        TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+        addTearDown(() {
+          TvboxDb.close();
+          try {
+            tmp.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+
+        final requestedPages = <int>[];
+        final ctrl = _CategoryFillTestController(
+          onFetchPage: (page) async {
+            requestedPages.add(page);
+            final start = (page - 1) * 20 + 1;
+            return CategoryResult(
+              page: page,
+              pagecount: 5,
+              total: 100,
+              list: [
+                for (var i = start; i < start + 20; i++)
+                  VideoItem(vodId: 'v-$i', vodName: '动作大片 $i'),
+              ],
+            );
+          },
+        );
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MaterialApp(home: HomeView()),
+          ),
+        );
+        await ctrl.loadCategory('1');
+        await tester.pumpAndSettle();
+
+        expect(requestedPages, [1, 2]);
+        expect(ctrl.state.videos.length, 40);
+        expect(ctrl.state.page, 2);
+        expect(find.text('动作大片 1'), findsOneWidget);
+      },
+    );
+  });
 }
 
 class _UpdateSpyController extends AppController {
@@ -4304,4 +4476,24 @@ class _MultiSitePreviewController extends AppController {
   }) async {
     onPlay?.call(detail, sourceIdx, epIdx);
   }
+}
+
+class _CategoryFillTestController extends AppController {
+  _CategoryFillTestController({
+    required Future<CategoryResult> Function(int page) onFetchPage,
+  }) : super(categoryFetcher: (_, _, page) => onFetchPage(page)) {
+    state = state.copyWith(
+      sites: const [
+        SiteInfo(key: 's1', name: '站1', type: 1, api: 'https://s1.example/vod'),
+      ],
+      activeSiteKey: 's1',
+      listMode: ListMode.category,
+      activeCategoryId: '1',
+      categories: const [CategoryItem(typeId: '1', typeName: '动作片')],
+      updatePopupEnabled: false,
+    );
+  }
+
+  @override
+  Future<void> loadHome({bool forceRefresh = false}) async {}
 }

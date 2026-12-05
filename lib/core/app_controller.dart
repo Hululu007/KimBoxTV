@@ -125,7 +125,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.51',
+    this.version = '3.18.52',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -197,7 +197,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.51',
+      current: '3.18.52',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -394,11 +394,15 @@ final appControllerProvider =
 });
 
 class AppController extends StateNotifier<AppState> {
-  AppController({DoubanRepository? doubanRepository})
-      : _douban = doubanRepository ?? DoubanRepository.instance,
+  AppController({
+    DoubanRepository? doubanRepository,
+    this.categoryFetcher,
+  })  : _douban = doubanRepository ?? DoubanRepository.instance,
         super(AppState(startedAt: DateTime.now()));
 
   final DoubanRepository _douban;
+  final Future<CategoryResult> Function(SiteInfo site, String tid, int page)?
+      categoryFetcher;
   int _doubanNextStart = 0;
   bool _doubanHasMore = false;
 
@@ -1419,6 +1423,47 @@ class AppController extends StateNotifier<AppState> {
     });
   }
 
+  static const int _maxCategoryPages = 50;
+
+  static String _categoryItemKey(String siteKey, VideoItem v) {
+    final sk =
+        (v.siteKey != null && v.siteKey!.isNotEmpty) ? v.siteKey! : siteKey;
+    final id = v.vodId.trim();
+    if (id.isNotEmpty) return '$sk|$id';
+    return '$sk|name:${v.vodName.trim()}';
+  }
+
+  static int _effectiveCategoryPageCount(
+    CategoryResult data, {
+    required int currentPage,
+    required int shownCount,
+    int fallbackPagecount = 1,
+  }) {
+    var pc = data.pagecount > 0 ? data.pagecount : fallbackPagecount;
+    // 部分 CMS/爬虫站未返回 pagecount（默认 1）但声明了 total > 已展示条数：允许尝试下一页；
+    // 若站源实际忽略 pg，下一页去重后无新增会在 loadMore() 立即收口。
+    if (pc <= currentPage &&
+        data.total > shownCount &&
+        data.total < 10000000) {
+      pc = currentPage + 1;
+    }
+    return pc.clamp(currentPage, _maxCategoryPages);
+  }
+
+  Future<CategoryResult> _fetchCategoryPage(
+    SiteInfo site,
+    String tid,
+    int page,
+  ) async {
+    final custom = categoryFetcher;
+    if (custom != null) return custom(site, tid, page);
+    final extend = state.spiderFilterSel[tid];
+    return site.isDexSpider
+        ? await SpiderEngine.category(
+            site, tid, page, extend, site.effectiveJar(state.spiderJar))
+        : await CmsEngine.getCategory(site, tid, page);
+  }
+
   Future<void> loadCategory(String tid, {bool forceRefresh = false}) async {
     if (tid.isEmpty) {
       await loadHome(forceRefresh: forceRefresh);
@@ -1446,11 +1491,7 @@ class AppController extends StateNotifier<AppState> {
     );
 
     try {
-      final extend = state.spiderFilterSel[tid];
-      final data = site.isDexSpider
-          ? await SpiderEngine.category(
-              site, tid, 1, extend, site.effectiveJar(state.spiderJar))
-          : await CmsEngine.getCategory(site, tid, 1);
+      final data = await _fetchCategoryPage(site, tid, 1);
       if (!mounted ||
           myCatSeq != _catSeq ||
           siteAtStart != state.activeSiteKey ||
@@ -1462,16 +1503,23 @@ class AppController extends StateNotifier<AppState> {
       for (final v in data.list) {
         v.faved = favKeys.contains('${site.key}|${v.vodId}');
       }
+      final pc = data.list.isEmpty
+          ? 1
+          : _effectiveCategoryPageCount(
+              data,
+              currentPage: 1,
+              shownCount: data.list.length,
+            );
       state = state.copyWith(
         listLoading: false,
         page: 1,
-        pagecount: data.pagecount,
+        pagecount: pc,
         totalCount: data.total,
         videos: data.list,
         clearStatusMessage: data.list.isNotEmpty,
         statusMessage: data.list.isEmpty ? '暂无相关影片' : null,
-        footerText: _formatFooter(
-            ListMode.category, tid, 1, data.pagecount, data.total),
+        footerText:
+            _formatFooter(ListMode.category, tid, 1, pc, data.total),
       );
     } catch (e) {
       if (!mounted ||
@@ -1652,11 +1700,7 @@ class AppController extends StateNotifier<AppState> {
     );
 
     try {
-      final extend = state.spiderFilterSel[tid];
-      final data = site.isDexSpider
-          ? await SpiderEngine.category(
-              site, tid, next, extend, site.effectiveJar(state.spiderJar))
-          : await CmsEngine.getCategory(site, tid, next);
+      final data = await _fetchCategoryPage(site, tid, next);
       if (!mounted ||
           myCatSeq != _catSeq ||
           siteAtStart != state.activeSiteKey ||
@@ -1664,15 +1708,39 @@ class AppController extends StateNotifier<AppState> {
           state.listMode != ListMode.category) {
         return;
       }
+      final seen = <String>{
+        for (final v in state.videos) _categoryItemKey(site.key, v),
+      };
+      final fresh = <VideoItem>[
+        for (final v in data.list)
+          if (seen.add(_categoryItemKey(site.key, v))) v,
+      ];
+      if (fresh.isEmpty) {
+        // 空页或整页重复（站源忽略 pg 假分页）时立即收口，防止滚动监听重复空转。
+        state = state.copyWith(
+          listLoading: false,
+          pagecount: state.page,
+          footerText: _formatFooter(
+            ListMode.category,
+            tid,
+            state.page,
+            state.page,
+            state.totalCount,
+          ),
+        );
+        return;
+      }
       final favKeys = _favoriteKeySet();
-      for (final v in data.list) {
+      for (final v in fresh) {
         v.faved = favKeys.contains('${site.key}|${v.vodId}');
       }
-      final combined = [...state.videos, ...data.list];
-      // 防止空页返回或页数上限异常导致首页滚动监听死循环请求后续空页
-      final pc = data.list.isEmpty
-          ? next
-          : (data.pagecount > 0 ? data.pagecount : state.pagecount);
+      final combined = [...state.videos, ...fresh];
+      final pc = _effectiveCategoryPageCount(
+        data,
+        currentPage: next,
+        shownCount: combined.length,
+        fallbackPagecount: state.pagecount,
+      );
       state = state.copyWith(
         listLoading: false,
         page: next,
