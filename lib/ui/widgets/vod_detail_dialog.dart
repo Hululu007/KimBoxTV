@@ -265,8 +265,23 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
     final ctrl = ref.read(appControllerProvider.notifier);
     final st = ref.watch(appControllerProvider);
     final mq = MediaQuery.sizeOf(context);
-    final width = math.min(1020.0, mq.width - 40);
-    final height = math.min(660.0, mq.height - 40);
+    final width = math.min(
+      mq.width - 48,
+      math.max(1020.0, math.min(1640.0, mq.width * 0.84)),
+    );
+    final height = math.min(
+      mq.height - 48,
+      math.max(660.0, math.min(980.0, mq.height * 0.86)),
+    );
+    final leftPaneWidth = width >= 1360 ? 360.0 : 320.0;
+    final posterWidth = width >= 1360 ? 114.0 : 96.0;
+    final posterHeight = width >= 1360 ? 160.0 : 136.0;
+    final rightInnerWidth = width - leftPaneWidth - 1 - 40;
+    final epColumns = rightInnerWidth >= 1040
+        ? 5
+        : (rightInnerWidth >= 780 ? 4 : 3);
+    final siteMaxHeight = (height * 0.27).clamp(156.0, 260.0);
+    final lineMaxHeight = (height * 0.20).clamp(100.0, 200.0);
 
     final activeSiteEntry = _siteSources
         .where((s) => s.siteKey == _activeSiteKey && s.vodId == _activeVodId)
@@ -324,7 +339,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
           children: [
             // 左侧：海报 + 影片元信息 + 上次播放 + 导演主演 + 剧情简介
             SizedBox(
-              width: 320,
+              width: leftPaneWidth,
               child: Padding(
                 padding: const EdgeInsets.all(20),
                 child: Column(
@@ -336,8 +351,8 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(8),
                           child: Container(
-                            width: 96,
-                            height: 136,
+                            width: posterWidth,
+                            height: posterHeight,
                             color: KimTheme.cardBg,
                             child: PosterImage(
                               rawUrl: pic,
@@ -595,7 +610,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                       ),
                       const SizedBox(height: 6),
                       ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 156),
+                        constraints: BoxConstraints(maxHeight: siteMaxHeight),
                         child: Scrollbar(
                           controller: _siteScrollCtrl,
                           thumbVisibility: true,
@@ -723,7 +738,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                         const SizedBox(height: 6),
                       ],
                       ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 100),
+                        constraints: BoxConstraints(maxHeight: lineMaxHeight),
                         child: Scrollbar(
                           controller: _sourceScrollCtrl,
                           thumbVisibility: true,
@@ -763,8 +778,8 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                       Expanded(
                         child: GridView.builder(
                           gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 3,
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: epColumns,
                             crossAxisSpacing: 8,
                             mainAxisSpacing: 8,
                             childAspectRatio: 3.1,

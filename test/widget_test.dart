@@ -3804,6 +3804,78 @@ void main() {
         expect(find.text('s2_ep1'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'VodDetailDialog expands proportionally on 1080p desktop viewport with 5 episode columns',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final detail = VideoDetail(
+          vodId: '1080p_v1',
+          vodName: '谷雨',
+          siteKey: 's1',
+          playSources: [
+            PlaySource(
+              sourceName: 'xlm3u8',
+              episodes: [
+                for (var i = 1; i <= 30; i++)
+                  Episode(
+                    title: '第${i.toString().padLeft(2, '0')}集',
+                    url: 'https://x/$i.m3u8',
+                  ),
+              ],
+            ),
+          ],
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            appControllerProvider.overrideWith(
+              (_) => _DetailPlaySpyController(const []),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => showVodDetailModal(
+                      ctx,
+                      item: VideoItem(vodId: '1080p_v1', vodName: '谷雨'),
+                      preloadedDetail: detail,
+                    ),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        final dialogRect = tester.getRect(find.byType(Dialog));
+        expect(dialogRect.width, greaterThanOrEqualTo(1500));
+        expect(dialogRect.height, greaterThanOrEqualTo(900));
+
+        // 第01集..第05集 should sit on the first row (5 columns on wide viewport).
+        final ep1 = tester.getRect(find.text('第01集'));
+        final ep5 = tester.getRect(find.text('第05集'));
+        final ep6 = tester.getRect(find.text('第06集'));
+        expect(ep1.top, closeTo(ep5.top, 1.0));
+        expect(ep6.top, greaterThan(ep1.top + 10));
+        expect(find.text('第30集'), findsOneWidget);
+      },
+    );
   });
 }
 
