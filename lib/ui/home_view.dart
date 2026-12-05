@@ -1345,9 +1345,9 @@ class _VideoCardState extends State<_VideoCard> {
                           left: 6,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
+                                horizontal: 7, vertical: 2),
                             decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.75),
+                              color: const Color(0xFF2F71E3),
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
@@ -1355,7 +1355,7 @@ class _VideoCardState extends State<_VideoCard> {
                               maxLines: 1,
                               style: const TextStyle(
                                 color: KimTheme.text,
-                                fontSize: 11,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w600,
                                 height: 1.2,
                               ),

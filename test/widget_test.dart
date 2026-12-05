@@ -4006,6 +4006,18 @@ void main() {
         expect(find.text('2026'), findsOneWidget);
         expect(find.text('0'), findsNothing);
 
+        final yearText = tester.widget<Text>(find.text('2026'));
+        expect(yearText.style?.fontSize, 13);
+        expect(yearText.style?.color, KimTheme.text);
+        final yearBox = tester.widget<Container>(
+          find.ancestor(
+            of: find.text('2026'),
+            matching: find.byType(Container),
+          ).first,
+        );
+        final deco = yearBox.decoration! as BoxDecoration;
+        expect(deco.color, const Color(0xFF2F71E3));
+
         final cardRect = tester.getRect(find.text('全县最棒的煎饼'));
         final badgeRect = tester.getRect(find.text('2026'));
         expect(badgeRect.top, lessThan(cardRect.top));
