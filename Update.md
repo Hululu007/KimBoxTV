@@ -5,6 +5,23 @@
 
 ---
 
+## v3.18.49
+- **版本**：`3.18.49`
+- **日期**：`2026-12-05`
+- **标题**：全站聚合卡片与详情弹窗展示全部可用片源站点并支持自由切换
+- **背景**：全站搜索（如《谷雨》）会在首页聚合卡片显示 `29 个源`，但此前 `_searchAllSites` 仅累加了 `sources` 计数而丢弃其余站点的 `siteKey`/`vodId`，导致点开详情弹窗后仅加载并展示排在第一的单个站点（如 `TV-鲸鱼`），用户无法在选集起播前查看并自由挑选所有命中的片源站点；从单站分类或豆瓣进入详情时也无法看到其他站点。
+- **改动**：
+  - **保留全站聚合站源元数据（`lib/core/models.dart`、`lib/core/app_controller.dart`、`lib/ui/home_view.dart`）**：
+    - 新增 `AggregatedSiteSource` 并为 `VideoItem` 增加 `matchedSources` 字段；全站搜索聚合阶段按 `siteKey` 严格去重保留所有命中站点的 `siteKey`/`siteName`/`vodId`/`searchMs` 并按健康度与测速排序，`sources` 与 `matchedSources.length` 1:1 对齐；
+    - 新增 `discoverSiteSourcesForPreview`（从非全站卡片进入详情时先复用全站/同片源缓存，再高并发轻量检索片名、实时补充其余可用站点）及 `primeKnownSameSources`（直接将已知站源透传给播放页 `loadAllSources` 免二次搜索）。
+  - **详情弹窗支持「片源站点 → 播放线路 → 选集」三级自由切换（`lib/ui/widgets/vod_detail_dialog.dart`）**：
+    - 详情弹窗上方新增「片源站点（共 N 个）」多行平铺/可滚动切换栏，显示延迟耗时并标注失效率；内置按 `siteKey|vodId` 缓存已加载详情（切回站点瞬间零等待），且单站获取失败仅局部报错、不关闭弹窗，可立即点选其他源；
+    - 点选任意剧集后直接从当前选中的站点起播。
+- **验证**：在 `test/widget_test.dart` 新增 `Multi-site aggregation & detail switching` 3 项回归测试（4 站去重保留、29 个站点展示/切换/缓存/失败隔离/起播、单站卡片后台自动发现同片源）；`flutter analyze` 与 `flutter test` 全通过。
+- **已知边界 / 回滚方式**：站源首次仅按搜索标题聚合（为保证 0ms 开窗速度），部分站可能存在暂无有效线路的情况，点击提示无源后可随时在弹窗内一键改选其余站点。
+
+---
+
 ## v3.18.48
 - **版本**：`3.18.48`
 - **日期**：`2026-12-05`

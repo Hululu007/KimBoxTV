@@ -432,6 +432,12 @@ class _HomeViewState extends ConsumerState<HomeView>
                                             showVodDetailModal(context,
                                                 item: v);
                                           } else {
+                                            if (v.matchedSources.isNotEmpty) {
+                                              ctrl.primeKnownSameSources(
+                                                v.vodName,
+                                                v.matchedSources,
+                                              );
+                                            }
                                             ctrl.openDetail(
                                               v.vodId,
                                               siteKey:

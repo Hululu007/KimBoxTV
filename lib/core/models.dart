@@ -175,6 +175,26 @@ class SpiderFilterGroup {
   });
 }
 
+class AggregatedSiteSource {
+  final String siteKey;
+  final String siteName;
+  final String vodId;
+  final String vodName;
+  final String vodPic;
+  final String vodRemarks;
+  final int? searchMs;
+
+  const AggregatedSiteSource({
+    required this.siteKey,
+    required this.siteName,
+    required this.vodId,
+    this.vodName = '',
+    this.vodPic = '',
+    this.vodRemarks = '',
+    this.searchMs,
+  });
+}
+
 class VideoItem {
   final String vodId;
   final String vodName;
@@ -185,6 +205,7 @@ class VideoItem {
   final String? siteKey;
   final String? siteName;
   final int sources;
+  final List<AggregatedSiteSource> matchedSources;
   final double position;
   final double duration;
   bool faved;
@@ -199,6 +220,7 @@ class VideoItem {
     this.siteKey,
     this.siteName,
     this.sources = 1,
+    this.matchedSources = const [],
     this.position = 0,
     this.duration = 0,
     this.faved = false,
@@ -214,6 +236,7 @@ class VideoItem {
     String? siteKey,
     String? siteName,
     int? sources,
+    List<AggregatedSiteSource>? matchedSources,
     double? position,
     double? duration,
     bool? faved,
@@ -228,6 +251,7 @@ class VideoItem {
       siteKey: siteKey ?? this.siteKey,
       siteName: siteName ?? this.siteName,
       sources: sources ?? this.sources,
+      matchedSources: matchedSources ?? this.matchedSources,
       position: position ?? this.position,
       duration: duration ?? this.duration,
       faved: faved ?? this.faved,

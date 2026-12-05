@@ -36,55 +36,215 @@ class _VodDetailDialog extends ConsumerStatefulWidget {
 }
 
 class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
+  final ScrollController _siteScrollCtrl = ScrollController();
   final ScrollController _sourceScrollCtrl = ScrollController();
+  final Map<String, VideoDetail> _detailCache = {};
+  final Map<String, String> _siteErrors = {};
+  List<AggregatedSiteSource> _siteSources = const [];
+  String _activeSiteKey = '';
+  String _activeVodId = '';
   VideoDetail? _detail;
   bool _loading = true;
+  bool _discoveringSites = false;
   String? _error;
   int _selectedSourceIdx = 0;
+  int _loadToken = 0;
+  bool _disposed = false;
 
   @override
   void dispose() {
+    _disposed = true;
+    _siteScrollCtrl.dispose();
     _sourceScrollCtrl.dispose();
     super.dispose();
+  }
+
+  String _cacheKeyFor(String siteKey, String vodId) => '$siteKey|$vodId';
+
+  String _resolveSiteName(AppController ctrl, String siteKey) {
+    final s = widget.item.matchedSources
+        .where((e) => e.siteKey == siteKey)
+        .firstOrNull;
+    if (s != null && s.siteName.isNotEmpty) return s.siteName;
+    if (siteKey == widget.item.siteKey &&
+        widget.item.siteName != null &&
+        widget.item.siteName!.isNotEmpty) {
+      return widget.item.siteName!;
+    }
+    final name = ctrl.siteNameOf(siteKey);
+    return name.isNotEmpty ? name : siteKey;
   }
 
   @override
   void initState() {
     super.initState();
+    final ctrl = ref.read(appControllerProvider.notifier);
+    final st = ref.read(appControllerProvider);
     final pre = widget.preloadedDetail;
+
+    final initSiteKey = (pre != null && pre.siteKey.isNotEmpty)
+        ? pre.siteKey
+        : (widget.item.siteKey ?? st.activeSiteKey);
+    final initVodId =
+        (pre != null && pre.vodId.isNotEmpty) ? pre.vodId : widget.item.vodId;
+
+    final bySite = <String, AggregatedSiteSource>{};
+    for (final s in widget.item.matchedSources) {
+      if (s.siteKey.isNotEmpty) {
+        bySite[s.siteKey] = s;
+      }
+    }
+    if (initSiteKey.isNotEmpty && !bySite.containsKey(initSiteKey)) {
+      bySite[initSiteKey] = AggregatedSiteSource(
+        siteKey: initSiteKey,
+        siteName: _resolveSiteName(ctrl, initSiteKey),
+        vodId: initVodId,
+        vodName: pre?.vodName.isNotEmpty == true
+            ? pre!.vodName
+            : widget.item.vodName,
+        vodPic: pre?.vodPic.isNotEmpty == true
+            ? pre!.vodPic
+            : widget.item.vodPic,
+        vodRemarks: pre?.vodRemarks.isNotEmpty == true
+            ? pre!.vodRemarks
+            : widget.item.vodRemarks,
+      );
+    }
+
+    _siteSources = ctrl.sortAggregatedSources(bySite.values);
+    final selectedSite = _siteSources.isNotEmpty
+        ? (_siteSources.where((s) => s.siteKey == initSiteKey).firstOrNull ??
+            _siteSources.first)
+        : null;
+    _activeSiteKey = selectedSite?.siteKey ?? initSiteKey;
+    _activeVodId = selectedSite?.vodId ?? initVodId;
+
+    if (_siteSources.length > 1) {
+      ctrl.primeKnownSameSources(widget.item.vodName, _siteSources);
+    }
+
     if (pre != null) {
+      _detailCache[_cacheKeyFor(_activeSiteKey, _activeVodId)] = pre;
       _detail = pre;
       _loading = false;
       _selectedSourceIdx = AppController.resolveInitialSourceIndex(pre);
     } else {
-      _loadDetail();
+      _loadDetail(
+        siteKey: _activeSiteKey,
+        vodId: _activeVodId,
+        vodName: selectedSite?.vodName.isNotEmpty == true
+            ? selectedSite!.vodName
+            : widget.item.vodName,
+      );
+    }
+
+    final targetTitle =
+        pre?.vodName.isNotEmpty == true ? pre!.vodName : widget.item.vodName;
+    if (_siteSources.length <= 1 &&
+        st.sites.length > 1 &&
+        targetTitle.trim().isNotEmpty) {
+      _discoverOtherSites(forceNetwork: false, targetTitle: targetTitle);
     }
   }
 
-  Future<void> _loadDetail() async {
+  Future<void> _discoverOtherSites({
+    required bool forceNetwork,
+    required String targetTitle,
+  }) async {
+    if (_discoveringSites || targetTitle.trim().isEmpty) return;
+    setState(() => _discoveringSites = true);
+    final ctrl = ref.read(appControllerProvider.notifier);
+    final updated = await ctrl.discoverSiteSourcesForPreview(
+      targetTitle,
+      seedSources: _siteSources,
+      forceNetwork: forceNetwork,
+      isCanceled: () => _disposed || !mounted,
+      onProgress: (partial) {
+        if (!mounted || _disposed) return;
+        setState(() => _siteSources = partial);
+      },
+    );
+    if (!mounted || _disposed) return;
     setState(() {
+      _siteSources = updated;
+      _discoveringSites = false;
+    });
+  }
+
+  void _selectSiteSource(AggregatedSiteSource target) {
+    if (target.siteKey == _activeSiteKey &&
+        target.vodId == _activeVodId &&
+        (_loading || (_detail != null && _error == null))) {
+      return;
+    }
+    final key = _cacheKeyFor(target.siteKey, target.vodId);
+    final cached = _detailCache[key];
+    if (cached != null) {
+      ++_loadToken;
+      setState(() {
+        _activeSiteKey = target.siteKey;
+        _activeVodId = target.vodId;
+        _detail = cached;
+        _loading = false;
+        _error = null;
+        _selectedSourceIdx = AppController.resolveInitialSourceIndex(cached);
+      });
+      return;
+    }
+    _loadDetail(
+      siteKey: target.siteKey,
+      vodId: target.vodId,
+      vodName: target.vodName.isNotEmpty ? target.vodName : widget.item.vodName,
+    );
+  }
+
+  Future<void> _loadDetail({
+    String? siteKey,
+    String? vodId,
+    String? vodName,
+  }) async {
+    final targetSiteKey = siteKey ?? _activeSiteKey;
+    final targetVodId = vodId ?? _activeVodId;
+    final targetVodName = (vodName != null && vodName.isNotEmpty)
+        ? vodName
+        : widget.item.vodName;
+    final cacheKey = _cacheKeyFor(targetSiteKey, targetVodId);
+    final myToken = ++_loadToken;
+
+    setState(() {
+      _activeSiteKey = targetSiteKey;
+      _activeVodId = targetVodId;
       _loading = true;
       _error = null;
     });
     final ctrl = ref.read(appControllerProvider.notifier);
-    final st = ref.read(appControllerProvider);
     final res = await ctrl.fetchDetailForPreview(
-      widget.item.vodId,
-      siteKey: widget.item.siteKey ?? st.activeSiteKey,
-      vodName: widget.item.vodName,
+      targetVodId,
+      siteKey: targetSiteKey,
+      vodName: targetVodName,
     );
-    if (!mounted) return;
+    if (!mounted || _disposed || myToken != _loadToken) return;
     if (res.detail == null) {
+      final errMsg = res.error ?? '获取详情失败';
       setState(() {
         _loading = false;
-        _error = res.error ?? '获取详情失败';
+        _error = errMsg;
+        _siteErrors[cacheKey] = errMsg;
       });
       return;
     }
+    final loaded = res.detail!;
+    _detailCache[cacheKey] = loaded;
+    if (loaded.playSources.isEmpty) {
+      _siteErrors[cacheKey] = '暂无可用播放线路';
+    } else {
+      _siteErrors.remove(cacheKey);
+    }
     setState(() {
-      _detail = res.detail;
+      _detail = loaded;
       _loading = false;
-      _selectedSourceIdx = AppController.resolveInitialSourceIndex(res.detail!);
+      _error = null;
+      _selectedSourceIdx = AppController.resolveInitialSourceIndex(loaded);
     });
   }
 
@@ -103,35 +263,51 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
   @override
   Widget build(BuildContext context) {
     final ctrl = ref.read(appControllerProvider.notifier);
+    final st = ref.watch(appControllerProvider);
     final mq = MediaQuery.sizeOf(context);
-    final width = math.min(920.0, mq.width - 40);
-    final height = math.min(580.0, mq.height - 40);
+    final width = math.min(1020.0, mq.width - 40);
+    final height = math.min(660.0, mq.height - 40);
+
+    final activeSiteEntry = _siteSources
+        .where((s) => s.siteKey == _activeSiteKey && s.vodId == _activeVodId)
+        .firstOrNull;
+    final activeSiteName = activeSiteEntry?.siteName ??
+        (_activeSiteKey.isNotEmpty ? _resolveSiteName(ctrl, _activeSiteKey) : '');
 
     final detail = _detail;
-    final title = detail?.vodName.isNotEmpty == true
-        ? detail!.vodName
+    final detailMatchesActive =
+        detail != null && detail.siteKey == _activeSiteKey;
+    final displayDetail = detailMatchesActive ? detail : _detail;
+    final title = displayDetail?.vodName.isNotEmpty == true
+        ? displayDetail!.vodName
         : widget.item.vodName;
-    final pic =
-        detail?.vodPic.isNotEmpty == true ? detail!.vodPic : widget.item.vodPic;
-    final remarks = detail?.vodRemarks.isNotEmpty == true
-        ? detail!.vodRemarks
-        : widget.item.vodRemarks;
+    final pic = displayDetail?.vodPic.isNotEmpty == true
+        ? displayDetail!.vodPic
+        : widget.item.vodPic;
+    final remarks = displayDetail?.vodRemarks.isNotEmpty == true
+        ? displayDetail!.vodRemarks
+        : (activeSiteEntry?.vodRemarks.isNotEmpty == true
+            ? activeSiteEntry!.vodRemarks
+            : widget.item.vodRemarks);
     final meta = [
-      detail?.year.trim() ?? '',
-      detail?.area.trim() ?? '',
-      detail?.typeName.trim() ?? '',
+      displayDetail?.year.trim() ?? '',
+      displayDetail?.area.trim() ?? '',
+      displayDetail?.typeName.trim() ?? '',
     ].where((s) => s.isNotEmpty).join(' · ');
 
-    final sources = detail?.playSources ?? const <PlaySource>[];
+    final sources = displayDetail?.playSources ?? const <PlaySource>[];
     final safeSourceIdx = sources.isEmpty
         ? 0
         : _selectedSourceIdx.clamp(0, sources.length - 1);
     final episodes =
         sources.isEmpty ? const <Episode>[] : sources[safeSourceIdx].episodes;
-    final hist = detail?.history;
-    final histMatch = detail == null
+    final hist = displayDetail?.history;
+    final histMatch = displayDetail == null
         ? null
-        : AppController.resolveHistoryEpisodeMatch(detail, safeSourceIdx);
+        : AppController.resolveHistoryEpisodeMatch(displayDetail, safeSourceIdx);
+    final showSiteSection = _siteSources.length > 1 ||
+        _discoveringSites ||
+        st.sites.length > 1;
 
     return Dialog(
       backgroundColor: KimTheme.toolbarBg,
@@ -357,6 +533,114 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                       ],
                     ),
                     const SizedBox(height: 8),
+                    if (showSiteSection) ...[
+                      Row(
+                        children: [
+                          const Text(
+                            '片源站点',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: KimTheme.textMuted,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            '共 ${_siteSources.length} 个',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: KimTheme.srcBlue,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (_discoveringSites) ...[
+                            const SizedBox(width: 8),
+                            const SizedBox(
+                              width: 11,
+                              height: 11,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: KimTheme.cyan,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            const Text(
+                              '正在扫描全站源...',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: KimTheme.textMuted,
+                              ),
+                            ),
+                          ] else if (st.sites.length > 1) ...[
+                            const SizedBox(width: 4),
+                            KimButton(
+                              variant: KimButtonVariant.ghost,
+                              tooltip: '重新检索全站可用源',
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              onPressed: () => _discoverOtherSites(
+                                forceNetwork: true,
+                                targetTitle: title,
+                              ),
+                              child: const Icon(
+                                Icons.refresh_rounded,
+                                size: 14,
+                                color: KimTheme.textMuted,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 156),
+                        child: Scrollbar(
+                          controller: _siteScrollCtrl,
+                          thumbVisibility: true,
+                          child: ScrollConfiguration(
+                            behavior: ScrollConfiguration.of(context).copyWith(
+                              scrollbars: false,
+                            ),
+                            child: SingleChildScrollView(
+                              controller: _siteScrollCtrl,
+                              primary: false,
+                              padding: const EdgeInsets.only(right: 10),
+                              child: SizedBox(
+                                width: double.infinity,
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final s in _siteSources)
+                                      _SiteSourcePill(
+                                        source: s,
+                                        selected: s.siteKey == _activeSiteKey &&
+                                            s.vodId == _activeVodId,
+                                        latencyMs: s.searchMs ??
+                                            ((st.sitePings[s.siteKey]?.ok ==
+                                                    true)
+                                                ? st.sitePings[s.siteKey]!.ms
+                                                : null),
+                                        errorText: _siteErrors[
+                                            _cacheKeyFor(s.siteKey, s.vodId)],
+                                        loadedLines: _detailCache[
+                                                _cacheKeyFor(
+                                                    s.siteKey, s.vodId)]
+                                            ?.playSources
+                                            .length,
+                                        onTap: () => _selectSiteSource(s),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     if (_loading)
                       const Expanded(
                         child: Center(
@@ -401,7 +685,12 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                               KimButton(
                                 label: '重试',
                                 variant: KimButtonVariant.secondary,
-                                onPressed: _loadDetail,
+                                onPressed: () => _loadDetail(
+                                  siteKey: _activeSiteKey,
+                                  vodId: _activeVodId,
+                                  vodName: activeSiteEntry?.vodName ??
+                                      widget.item.vodName,
+                                ),
                               ),
                             ],
                           ),
@@ -420,8 +709,21 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                         ),
                       )
                     else ...[
+                      if (showSiteSection) ...[
+                        Text(
+                          activeSiteName.isNotEmpty
+                              ? '播放线路 · $activeSiteName'
+                              : '播放线路',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: KimTheme.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
                       ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 116),
+                        constraints: const BoxConstraints(maxHeight: 100),
                         child: Scrollbar(
                           controller: _sourceScrollCtrl,
                           thumbVisibility: true,
@@ -482,9 +784,13 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                                       : '上次播放这一集')
                                   : ep.title,
                               onTap: () {
+                                ctrl.primeKnownSameSources(
+                                  displayDetail!.vodName,
+                                  _siteSources,
+                                );
                                 Navigator.of(context).pop();
                                 ctrl.playFromPreloadedDetail(
-                                  detail!,
+                                  displayDetail,
                                   sourceIdx: safeSourceIdx,
                                   epIdx: idx,
                                   resumeAt: resumeAt,
@@ -699,6 +1005,138 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                     ),
                   ),
                 ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SiteSourcePill extends StatefulWidget {
+  final AggregatedSiteSource source;
+  final bool selected;
+  final int? latencyMs;
+  final String? errorText;
+  final int? loadedLines;
+  final VoidCallback onTap;
+
+  const _SiteSourcePill({
+    required this.source,
+    required this.selected,
+    this.latencyMs,
+    this.errorText,
+    this.loadedLines,
+    required this.onTap,
+  });
+
+  @override
+  State<_SiteSourcePill> createState() => _SiteSourcePillState();
+}
+
+class _SiteSourcePillState extends State<_SiteSourcePill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.source;
+    final hasError = widget.errorText != null && widget.errorText!.isNotEmpty;
+    final bg = widget.selected ? KimTheme.accent : KimTheme.cardBg;
+    final borderColor = widget.selected
+        ? KimTheme.accent
+        : (hasError
+            ? KimTheme.danger.withValues(alpha: 0.45)
+            : KimTheme.border);
+    final fg = widget.selected
+        ? Colors.white
+        : (hasError ? KimTheme.textMuted : KimTheme.text);
+
+    final latencyLabel =
+        widget.latencyMs != null ? '${widget.latencyMs}ms' : '';
+    final Color metaColor;
+    if (widget.selected) {
+      metaColor = Colors.white.withValues(alpha: 0.85);
+    } else if (hasError) {
+      metaColor = KimTheme.danger;
+    } else if (widget.latencyMs != null) {
+      final ms = widget.latencyMs!;
+      metaColor = ms < 1000
+          ? KimTheme.green
+          : (ms < 2500 ? KimTheme.textMuted : KimTheme.amber);
+    } else {
+      metaColor = KimTheme.textMuted;
+    }
+
+    final tipParts = <String>[
+      s.siteName,
+      if (s.vodName.isNotEmpty) '片名: ${s.vodName}',
+      if (s.vodRemarks.isNotEmpty) '状态: ${s.vodRemarks}',
+      if (latencyLabel.isNotEmpty) '响应: $latencyLabel',
+      if (widget.loadedLines != null && widget.loadedLines! > 0)
+        '线路: ${widget.loadedLines} 条',
+      if (hasError) '状态: ${widget.errorText}（点击重试）' else '点击切换至该站源',
+    ];
+
+    return Tooltip(
+      message: tipParts.join('\n'),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: borderColor),
+              boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
+            ),
+            foregroundDecoration: kimHoverBorderForeground(
+              Colors.white,
+              _hovered,
+              radius: 8,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    s.siteName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight:
+                          widget.selected ? FontWeight.w700 : FontWeight.w500,
+                      color: fg,
+                    ),
+                  ),
+                ),
+                if (hasError) ...[
+                  const SizedBox(width: 5),
+                  Text(
+                    '无源',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: metaColor,
+                    ),
+                  ),
+                ] else if (latencyLabel.isNotEmpty) ...[
+                  const SizedBox(width: 5),
+                  Text(
+                    latencyLabel,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: metaColor,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

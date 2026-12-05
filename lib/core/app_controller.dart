@@ -125,7 +125,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.48',
+    this.version = '3.18.49',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -197,7 +197,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.48',
+      current: '3.18.49',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -466,6 +466,8 @@ class AppController extends StateNotifier<AppState> {
       {};
   final Map<String, ({DateTime at, List<VideoItem> list, String footerText})>
       _allSearchCache = {};
+  final Map<String, ({DateTime at, List<AggregatedSiteSource> list})>
+      _knownSourcesByTitle = {};
   final Map<String, ({int avgMs, int fails})> _siteSearchStats = {};
   String _lastSearchKeyword = '';
   bool _spiderPingRunning = false;
@@ -842,6 +844,8 @@ class AppController extends StateNotifier<AppState> {
           final changed = oldFp != newFp;
           if (changed) {
             _allSearchCache.removeWhere((k, _) => k.startsWith('${row.id}|'));
+            _knownSourcesByTitle
+                .removeWhere((k, _) => k.startsWith('${row.id}|'));
           }
 
           final nextKey = _resolveNextSiteKey(parsed.sites, row.defaultSite);
@@ -1978,15 +1982,29 @@ class AppController extends StateNotifier<AppState> {
       );
     }
 
-    void onSiteFinished(SiteInfo site, List<VideoItem> items) {
+    void onSiteFinished(
+      SiteInfo site,
+      List<VideoItem> items, {
+      int? elapsedMs,
+    }) {
       if (!mounted || mySeq != _searchSeq) return;
       doneSites++;
       if (items.isNotEmpty) {
         okSites++;
+        final seenKeysThisSite = <String>{};
         for (final v in items) {
           final cleanedName = CmsEngine.cleanTitle(v.vodName);
           final key = normName(cleanedName);
-          if (key.isEmpty) continue;
+          if (key.isEmpty || !seenKeysThisSite.add(key)) continue;
+          final srcEntry = AggregatedSiteSource(
+            siteKey: site.key,
+            siteName: site.name,
+            vodId: v.vodId,
+            vodName: cleanedName,
+            vodPic: v.vodPic,
+            vodRemarks: v.vodRemarks,
+            searchMs: elapsedMs,
+          );
           final prev = merged[key];
           if (prev == null) {
             final faved = favKeys.contains('${site.key}|${v.vodId}');
@@ -1997,11 +2015,15 @@ class AppController extends StateNotifier<AppState> {
                 vodName: cleanedName,
                 faved: faved,
                 sources: 1,
+                matchedSources: [srcEntry],
               ),
               order: nextOrder++,
               exact: normWd.isNotEmpty && key == normWd,
             );
           } else {
+            final existing = prev.item.matchedSources;
+            if (existing.any((s) => s.siteKey == site.key)) continue;
+            final updatedSources = sortAggregatedSources([...existing, srcEntry]);
             final betterPic =
                 prev.item.vodPic.isEmpty && v.vodPic.isNotEmpty
                     ? v.vodPic
@@ -2009,7 +2031,8 @@ class AppController extends StateNotifier<AppState> {
             merged[key] = (
               item: prev.item.copyWith(
                 vodPic: betterPic,
-                sources: prev.item.sources + 1,
+                sources: updatedSources.length,
+                matchedSources: updatedSources,
               ),
               order: prev.order,
               exact: prev.exact,
@@ -2046,13 +2069,13 @@ class AppController extends StateNotifier<AppState> {
         final r = await searchSingleSiteForBatch(site, wd);
         final elapsed = DateTime.now().difference(t0).inMilliseconds;
         _recordSiteSearchStat(site.key, elapsedMs: elapsed, failed: false);
-        onSiteFinished(site, r);
+        onSiteFinished(site, r, elapsedMs: elapsed);
       } catch (_) {
         final elapsed = DateTime.now().difference(t0).inMilliseconds;
         _recordSiteSearchStat(site.key, elapsedMs: elapsed, failed: true);
         if (mounted && mySeq == _searchSeq) {
           failedSites++;
-          onSiteFinished(site, const []);
+          onSiteFinished(site, const [], elapsedMs: elapsed);
         }
       }
     }
@@ -3771,6 +3794,224 @@ class AppController extends StateNotifier<AppState> {
     return null;
   }
 
+  /// 按测速健康度与响应延迟排序聚合站源，健康且低延迟者靠前。
+  List<AggregatedSiteSource> sortAggregatedSources(
+    Iterable<AggregatedSiteSource> sources,
+  ) {
+    final list = sources.toList();
+    int rankMs(AggregatedSiteSource s) {
+      final ping = state.sitePings[s.siteKey];
+      if (ping != null && (!ping.ok || ping.unsupported)) {
+        return 900000 + (s.searchMs ?? ping.ms);
+      }
+      if (s.searchMs != null) return s.searchMs!;
+      if (ping != null && ping.ok) return ping.ms;
+      return 500000;
+    }
+
+    list.sort((a, b) => rankMs(a).compareTo(rankMs(b)));
+    return list;
+  }
+
+  /// 缓存已知片名对应的全部可用站点，供详情弹窗与播放后同片源聚合直接复用（免二次全站重搜）。
+  void primeKnownSameSources(
+    String vodName,
+    Iterable<AggregatedSiteSource> sources,
+  ) {
+    final key = normName(vodName);
+    if (key.isEmpty) return;
+    final cfgId = state.currentConfigId ?? 0;
+    final fullKey = '$cfgId|$key';
+    final bySite = <String, AggregatedSiteSource>{};
+    final prev = _knownSourcesByTitle[fullKey];
+    if (prev != null &&
+        DateTime.now().difference(prev.at) < const Duration(minutes: 5)) {
+      for (final s in prev.list) {
+        bySite[s.siteKey] = s;
+      }
+    }
+    for (final s in sources) {
+      if (s.siteKey.isEmpty || s.vodId.isEmpty) continue;
+      bySite[s.siteKey] = s;
+    }
+    if (bySite.isEmpty) return;
+    _knownSourcesByTitle[fullKey] = (
+      at: DateTime.now(),
+      list: sortAggregatedSources(bySite.values),
+    );
+    if (_knownSourcesByTitle.length > 80) {
+      _knownSourcesByTitle.remove(_knownSourcesByTitle.keys.first);
+    }
+  }
+
+  /// 详情弹窗轻量同片源发现：先合并内存缓存，再高并发仅搜片名（不提前拉重型详情），流式回填新命中站点。
+  Future<List<AggregatedSiteSource>> discoverSiteSourcesForPreview(
+    String vodName, {
+    List<AggregatedSiteSource> seedSources = const [],
+    bool forceNetwork = false,
+    void Function(List<AggregatedSiteSource> updated)? onProgress,
+    bool Function()? isCanceled,
+  }) async {
+    final normTarget = normName(vodName);
+    if (normTarget.isEmpty) return sortAggregatedSources(seedSources);
+
+    final cfgId = state.currentConfigId ?? 0;
+    final bySite = <String, AggregatedSiteSource>{
+      for (final s in seedSources)
+        if (s.siteKey.isNotEmpty) s.siteKey: s,
+    };
+    final seedKeys = bySite.keys.toSet();
+
+    if (!forceNetwork) {
+      final knownHit = _knownSourcesByTitle['$cfgId|$normTarget'];
+      if (knownHit != null &&
+          DateTime.now().difference(knownHit.at) < const Duration(minutes: 5)) {
+        for (final s in knownHit.list) {
+          bySite.putIfAbsent(s.siteKey, () => s);
+        }
+      }
+      final srcHit = _sourceCache['v2|$cfgId|$normTarget'];
+      if (srcHit != null &&
+          DateTime.now().difference(srcHit.at) < const Duration(minutes: 5)) {
+        for (final s in srcHit.list) {
+          bySite.putIfAbsent(
+            s.siteKey,
+            () => AggregatedSiteSource(
+              siteKey: s.siteKey,
+              siteName: s.siteName,
+              vodId: s.vodId,
+              vodName: s.vodName,
+              vodPic: s.pic,
+              searchMs: s.ms,
+            ),
+          );
+        }
+      }
+      for (final entry in _allSearchCache.entries) {
+        if (!entry.key.startsWith('$cfgId|') ||
+            DateTime.now().difference(entry.value.at) >=
+                const Duration(minutes: 3)) {
+          continue;
+        }
+        for (final item in entry.value.list) {
+          if (item.matchedSources.isEmpty) continue;
+          if (matchSameSourceCandidate([item], vodName) != null) {
+            for (final s in item.matchedSources) {
+              bySite.putIfAbsent(s.siteKey, () => s);
+            }
+          }
+        }
+      }
+      if (bySite.length > seedSources.length) {
+        final mergedInitial = sortAggregatedSources(bySite.values);
+        primeKnownSameSources(vodName, mergedInitial);
+        onProgress?.call(mergedInitial);
+      }
+    }
+
+    final allSearchable = state.sites
+        .where((s) =>
+            s.searchable != 0 && (!s.isDexSpider || JvmBridge.installed()))
+        .toList();
+    final pending = _prioritizeSitesForSearch(
+      allSearchable
+          .where((s) => forceNetwork
+              ? !seedKeys.contains(s.key)
+              : !bySite.containsKey(s.key))
+          .toList(),
+    );
+    if (pending.isEmpty) {
+      final sorted = sortAggregatedSources(bySite.values);
+      primeKnownSameSources(vodName, sorted);
+      return sorted;
+    }
+
+    var lastEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
+    var dirty = false;
+
+    void emitIfNeeded({bool force = false}) {
+      if (!dirty || isCanceled?.call() == true) return;
+      final now = DateTime.now();
+      if (!force &&
+          now.difference(lastEmitAt) < const Duration(milliseconds: 160)) {
+        return;
+      }
+      lastEmitAt = now;
+      dirty = false;
+      onProgress?.call(sortAggregatedSources(bySite.values));
+    }
+
+    Future<void> runOne(SiteInfo site) async {
+      if (!mounted || isCanceled?.call() == true) return;
+      final t0 = DateTime.now();
+      try {
+        final candidates = await searchSingleSiteForBatch(site, vodName);
+        final elapsed = DateTime.now().difference(t0).inMilliseconds;
+        _recordSiteSearchStat(site.key, elapsedMs: elapsed, failed: false);
+        if (!mounted || isCanceled?.call() == true) return;
+        final match = matchSameSourceCandidate(candidates, vodName);
+        if (match == null) return;
+        final entry = AggregatedSiteSource(
+          siteKey: site.key,
+          siteName: site.name,
+          vodId: match.vodId,
+          vodName: match.vodName.isNotEmpty ? match.vodName : vodName,
+          vodPic: match.vodPic,
+          vodRemarks: match.vodRemarks,
+          searchMs: elapsed,
+        );
+        if (!seedKeys.contains(site.key)) {
+          bySite[site.key] = entry;
+          dirty = true;
+          emitIfNeeded(force: bySite.length <= 2);
+        }
+      } catch (_) {
+        final elapsed = DateTime.now().difference(t0).inMilliseconds;
+        _recordSiteSearchStat(site.key, elapsedMs: elapsed, failed: true);
+      }
+    }
+
+    final cmsPending = pending.where((s) => !s.isDexSpider).toList();
+    final spiderPending = pending.where((s) => s.isDexSpider).toList();
+    var cmsCursor = 0;
+    var spiderCursor = 0;
+
+    Future<void> cmsWorker() async {
+      while (cmsCursor < cmsPending.length) {
+        if (!mounted || isCanceled?.call() == true) return;
+        await runOne(cmsPending[cmsCursor++]);
+      }
+    }
+
+    Future<void> spiderWorker() async {
+      while (spiderCursor < spiderPending.length) {
+        if (!mounted || isCanceled?.call() == true) return;
+        await runOne(spiderPending[spiderCursor++]);
+      }
+    }
+
+    final jobs = <Future<void>>[];
+    if (cmsPending.isNotEmpty) {
+      jobs.add(Future.wait(
+        List.generate(cmsPending.length.clamp(1, 16), (_) => cmsWorker()),
+      ));
+    }
+    if (spiderPending.isNotEmpty) {
+      jobs.add(Future.wait(
+        List.generate(spiderPending.length.clamp(1, 3), (_) => spiderWorker()),
+      ));
+    }
+    await Future.wait(jobs);
+
+    final finalSorted = sortAggregatedSources(bySite.values);
+    if (!mounted || isCanceled?.call() == true) return finalSorted;
+    primeKnownSameSources(vodName, finalSorted);
+    if (dirty || finalSorted.length != seedSources.length) {
+      onProgress?.call(finalSorted);
+    }
+    return finalSorted;
+  }
+
   Future<void> loadAllSources(String name, String currentSiteKey) async {
     final mySeq = ++_allSourcesSeq;
     final cfgAtStart = state.currentConfigId ?? 0;
@@ -3784,6 +4025,15 @@ class AppController extends StateNotifier<AppState> {
         clearSameSourcesError: true,
       );
       return;
+    }
+
+    final knownBySite = <String, AggregatedSiteSource>{};
+    final knownRec = _knownSourcesByTitle['$cfgAtStart|${normName(name)}'];
+    if (knownRec != null &&
+        DateTime.now().difference(knownRec.at) < const Duration(minutes: 5)) {
+      for (final ks in knownRec.list) {
+        knownBySite[ks.siteKey] = ks;
+      }
     }
 
     final sites = state.sites
@@ -3810,14 +4060,27 @@ class AppController extends StateNotifier<AppState> {
         final site = sites[cursor++];
         final t0 = DateTime.now();
         try {
-          final candidates = site.isDexSpider
-              ? await SpiderEngine.search(
-                      site, name, 1, site.effectiveJar(state.spiderJar), 15000, 1)
-                  .timeout(const Duration(seconds: 15))
-              : await CmsEngine.search(site, name, 1, true)
-                  .timeout(const Duration(seconds: 6));
-          if (mySeq != _allSourcesSeq) return;
-          final match = matchSameSourceCandidate(candidates, name);
+          final known = knownBySite[site.key];
+          VideoItem? match;
+          if (known != null && known.vodId.isNotEmpty) {
+            match = VideoItem(
+              vodId: known.vodId,
+              vodName: known.vodName.isNotEmpty ? known.vodName : name,
+              vodPic: known.vodPic,
+              vodRemarks: known.vodRemarks,
+              siteKey: site.key,
+              siteName: site.name,
+            );
+          } else {
+            final candidates = site.isDexSpider
+                ? await SpiderEngine.search(
+                        site, name, 1, site.effectiveJar(state.spiderJar), 15000, 1)
+                    .timeout(const Duration(seconds: 15))
+                : await CmsEngine.search(site, name, 1, true)
+                    .timeout(const Duration(seconds: 6));
+            if (mySeq != _allSourcesSeq) return;
+            match = matchSameSourceCandidate(candidates, name);
+          }
           if (match == null) continue;
 
           final d = site.isDexSpider

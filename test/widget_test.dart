@@ -3525,6 +3525,286 @@ void main() {
       },
     );
   });
+
+  group('Multi-site aggregation & detail switching', () {
+    test(
+      'doSearch preserves all deduplicated matched sites in VideoItem.matchedSources',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('kimbox_agg_sites_');
+        addTearDown(() {
+          TvboxDb.close();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        TvboxDb.open(p.join(tmp.path, 'test.db'));
+
+        final ctrl = _FastSearchTestController(
+          sites: const [
+            SiteInfo(key: 's1', name: 'TV-鲸鱼', type: 1, api: 'https://s1.com'),
+            SiteInfo(key: 's2', name: 'TV-量子', type: 1, api: 'https://s2.com'),
+            SiteInfo(key: 's3', name: '橘子|秒播', type: 1, api: 'https://s3.com'),
+            SiteInfo(key: 's4', name: '瓜子|秒播', type: 1, api: 'https://s4.com'),
+          ],
+          sitePings: const {
+            's1': SitePing(ms: 280, ok: true),
+            's2': SitePing(ms: 110, ok: true),
+            's3': SitePing(ms: 190, ok: true),
+            's4': SitePing(ms: 420, ok: true),
+          },
+          onSearchSite: (site, wd) async {
+            if (site.key == 's1') {
+              return [
+                VideoItem(vodId: 'id1a', vodName: '谷雨', vodRemarks: '第30集完结'),
+                VideoItem(vodId: 'id1b', vodName: '谷雨', vodRemarks: '重复项'),
+              ];
+            }
+            return [
+              VideoItem(
+                vodId: 'id_${site.key}',
+                vodName: '谷雨',
+                vodRemarks: '更新至30集',
+              ),
+            ];
+          },
+        );
+        addTearDown(ctrl.dispose);
+
+        await ctrl.doSearch('谷雨');
+        expect(ctrl.state.videos.length, 1);
+        final card = ctrl.state.videos.single;
+        expect(card.sources, 4);
+        expect(card.matchedSources.length, 4);
+        expect(
+          card.matchedSources.map((e) => e.siteKey).toSet(),
+          {'s1', 's2', 's3', 's4'},
+        );
+      },
+    );
+
+    testWidgets(
+      'VodDetailDialog shows all 29 matched sites, caches fetched details, isolates failures, and plays chosen site',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final matched = <AggregatedSiteSource>[
+          for (var i = 1; i <= 29; i++)
+            AggregatedSiteSource(
+              siteKey: 'site$i',
+              siteName: '站点${i.toString().padLeft(2, '0')}',
+              vodId: 'vod$i',
+              vodName: '谷雨',
+              vodRemarks: '第30集完结',
+              searchMs: 100 + i * 20,
+            ),
+        ];
+
+        final fetchCounts = <String, int>{};
+        final detailsBySite = <String, VideoDetail>{
+          for (var i = 1; i <= 29; i++)
+            if (i != 5)
+              'site$i': VideoDetail(
+                vodId: 'vod$i',
+                vodName: '谷雨',
+                vodRemarks: '站点$i-全30集',
+                siteKey: 'site$i',
+                playSources: [
+                  PlaySource(
+                    sourceName: 'S${i}_蓝光',
+                    episodes: [
+                      Episode(title: 'S${i}_E1', url: 'https://$i/1.m3u8'),
+                      Episode(title: 'S${i}_E2', url: 'https://$i/2.m3u8'),
+                    ],
+                  ),
+                ],
+              ),
+        };
+
+        final plays = <({String vodId, String siteKey, int sourceIdx, int epIdx})>[];
+        final ctrl = _MultiSitePreviewController(
+          sites: [
+            for (var i = 1; i <= 29; i++)
+              SiteInfo(
+                key: 'site$i',
+                name: '站点${i.toString().padLeft(2, '0')}',
+                type: 1,
+                api: 'https://s$i.com',
+              ),
+          ],
+          onFetchDetail: (id, siteKey) async {
+            fetchCounts[siteKey] = (fetchCounts[siteKey] ?? 0) + 1;
+            final d = detailsBySite[siteKey];
+            if (d == null) return (detail: null, error: '该源暂无响应');
+            return (detail: d, error: null);
+          },
+          onPlay: (detail, sourceIdx, epIdx) {
+            plays.add((
+              vodId: detail.vodId,
+              siteKey: detail.siteKey,
+              sourceIdx: sourceIdx,
+              epIdx: epIdx,
+            ));
+          },
+        );
+
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+        );
+        addTearDown(container.dispose);
+
+        final cardItem = VideoItem(
+          vodId: 'vod1',
+          vodName: '谷雨',
+          siteKey: 'site1',
+          siteName: '站点01',
+          sources: 29,
+          matchedSources: matched,
+        );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => showVodDetailModal(ctx, item: cardItem),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('片源站点'), findsOneWidget);
+        expect(find.text('共 29 个'), findsOneWidget);
+        expect(find.text('S1_蓝光'), findsOneWidget);
+        expect(find.text('S1_E1'), findsOneWidget);
+        expect(find.text('站点29'), findsOneWidget);
+
+        // Switch to 站点08 -> loads site8 detail.
+        await tester.ensureVisible(find.text('站点08'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('站点08'));
+        await tester.pumpAndSettle();
+        expect(find.text('S8_蓝光'), findsOneWidget);
+        expect(find.text('S8_E2'), findsOneWidget);
+        expect(fetchCounts['site8'], 1);
+
+        // Switch to failing 站点05 -> shows error in pane without closing dialog.
+        await tester.ensureVisible(find.text('站点05'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('站点05'));
+        await tester.pumpAndSettle();
+        expect(find.text('该源暂无响应'), findsOneWidget);
+        expect(find.text('无源'), findsOneWidget);
+        expect(find.byType(Dialog), findsOneWidget);
+
+        // Switch back to 站点08 -> hits dialog memory cache with 0 extra network calls.
+        await tester.ensureVisible(find.text('站点08'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('站点08'));
+        await tester.pumpAndSettle();
+        expect(fetchCounts['site8'], 1);
+        expect(find.text('S8_E2'), findsOneWidget);
+
+        // Play episode 2 from 站点08.
+        await tester.tap(find.text('S8_E2'));
+        await tester.pumpAndSettle();
+        expect(plays.length, 1);
+        expect(plays.single.siteKey, 'site8');
+        expect(plays.single.vodId, 'vod8');
+        expect(plays.single.epIdx, 1);
+      },
+    );
+
+    testWidgets(
+      'VodDetailDialog discovers extra matching sites asynchronously for single-site cards',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final ctrl = _MultiSitePreviewController(
+          sites: const [
+            SiteInfo(key: 's1', name: 'TV-鲸鱼', type: 1, api: 'https://s1.com'),
+            SiteInfo(key: 's2', name: 'TV-量子', type: 1, api: 'https://s2.com'),
+            SiteInfo(key: 's3', name: '瓜子|秒播', type: 1, api: 'https://s3.com'),
+          ],
+          onSearchSite: (site, wd) async {
+            if (site.key == 's2') {
+              return [VideoItem(vodId: 'v2', vodName: '谷雨')];
+            }
+            if (site.key == 's3') {
+              return [VideoItem(vodId: 'v3', vodName: '谷雨(2026)')];
+            }
+            return const [];
+          },
+          onFetchDetail: (id, siteKey) async => (
+            detail: VideoDetail(
+              vodId: id,
+              vodName: '谷雨',
+              siteKey: siteKey,
+              playSources: [
+                PlaySource(
+                  sourceName: '${siteKey}_line',
+                  episodes: [Episode(title: '${siteKey}_ep1', url: 'https://x')],
+                ),
+              ],
+            ),
+            error: null,
+          ),
+        );
+
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => showVodDetailModal(
+                      ctx,
+                      item: VideoItem(
+                        vodId: 'v1',
+                        vodName: '谷雨',
+                        siteKey: 's1',
+                        siteName: 'TV-鲸鱼',
+                      ),
+                    ),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('共 3 个'), findsOneWidget);
+        expect(find.text('TV-量子'), findsOneWidget);
+        expect(find.text('瓜子|秒播'), findsOneWidget);
+
+        await tester.tap(find.text('TV-量子'));
+        await tester.pumpAndSettle();
+        expect(find.text('s2_line'), findsOneWidget);
+        expect(find.text('s2_ep1'), findsOneWidget);
+      },
+    );
+  });
 }
 
 class _UpdateSpyController extends AppController {
@@ -3749,4 +4029,50 @@ class _FastSearchTestController extends AppController {
     String wd,
   ) =>
       onSearchSite(site, wd);
+}
+
+class _MultiSitePreviewController extends AppController {
+  final Future<({VideoDetail? detail, String? error})> Function(
+    String id,
+    String siteKey,
+  ) onFetchDetail;
+  final Future<List<VideoItem>> Function(SiteInfo site, String wd)? onSearchSite;
+  final void Function(VideoDetail detail, int sourceIdx, int epIdx)? onPlay;
+
+  _MultiSitePreviewController({
+    required List<SiteInfo> sites,
+    required this.onFetchDetail,
+    this.onSearchSite,
+    this.onPlay,
+  }) {
+    state = state.copyWith(
+      sites: sites,
+      activeSiteKey: sites.isNotEmpty ? sites.first.key : '',
+    );
+  }
+
+  @override
+  Future<({VideoDetail? detail, String? error})> fetchDetailForPreview(
+    String id, {
+    String? siteKey,
+    String vodName = '',
+  }) =>
+      onFetchDetail(id, (siteKey != null && siteKey.isNotEmpty) ? siteKey : state.activeSiteKey);
+
+  @override
+  Future<List<VideoItem>> searchSingleSiteForBatch(
+    SiteInfo site,
+    String wd,
+  ) =>
+      onSearchSite?.call(site, wd) ?? Future.value(const []);
+
+  @override
+  Future<void> playFromPreloadedDetail(
+    VideoDetail detail, {
+    required int sourceIdx,
+    required int epIdx,
+    double resumeAt = 0.0,
+  }) async {
+    onPlay?.call(detail, sourceIdx, epIdx);
+  }
 }
