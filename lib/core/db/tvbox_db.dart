@@ -39,6 +39,7 @@ class TvboxDb {
         vod_id     TEXT NOT NULL,
         vod_name   TEXT,
         vod_pic    TEXT,
+        vod_year   TEXT NOT NULL DEFAULT '',
         source     TEXT,
         ep_name    TEXT,
         ep_index   INTEGER NOT NULL DEFAULT 0,
@@ -62,6 +63,7 @@ class TvboxDb {
         vod_id     TEXT NOT NULL,
         vod_name   TEXT,
         vod_pic    TEXT,
+        vod_year   TEXT NOT NULL DEFAULT '',
         remarks    TEXT,
         created_at INTEGER NOT NULL,
         PRIMARY KEY (site_key, vod_id)
@@ -78,16 +80,21 @@ class TvboxDb {
   }
 
   static void _migrate(Database d) {
-    try {
-      final cols = d
-          .select('PRAGMA table_info(config)')
-          .map((r) => r['name'].toString())
-          .toList();
-      if (!cols.contains('default_site')) {
-        d.execute(
-            "ALTER TABLE config ADD COLUMN default_site TEXT NOT NULL DEFAULT ''");
-      }
-    } catch (_) {}
+    void ensureColumn(String table, String column, String definition) {
+      try {
+        final cols = d
+            .select('PRAGMA table_info($table)')
+            .map((r) => r['name'].toString())
+            .toList();
+        if (!cols.contains(column)) {
+          d.execute('ALTER TABLE $table ADD COLUMN $column $definition');
+        }
+      } catch (_) {}
+    }
+
+    ensureColumn('config', 'default_site', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn('history', 'vod_year', "TEXT NOT NULL DEFAULT ''");
+    ensureColumn('favorite', 'vod_year', "TEXT NOT NULL DEFAULT ''");
   }
 
   static void close() {
@@ -173,6 +180,7 @@ class TvboxDb {
     required String vodId,
     String vodName = '',
     String vodPic = '',
+    String vodYear = '',
     String source = '',
     String epName = '',
     int epIndex = 0,
@@ -180,12 +188,14 @@ class TvboxDb {
     double position = 0,
     double duration = 0,
   }) {
+    final cleanYear = normalizeVodYear(vodYear);
     db.execute('''
-      INSERT INTO history (site_key, vod_id, vod_name, vod_pic, source, ep_name, ep_index, ep_url, position, duration, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO history (site_key, vod_id, vod_name, vod_pic, vod_year, source, ep_name, ep_index, ep_url, position, duration, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(site_key, vod_id) DO UPDATE SET
         vod_name = excluded.vod_name,
         vod_pic  = excluded.vod_pic,
+        vod_year = CASE WHEN excluded.vod_year != '' THEN excluded.vod_year ELSE history.vod_year END,
         source   = excluded.source,
         ep_name  = excluded.ep_name,
         ep_index = excluded.ep_index,
@@ -198,6 +208,7 @@ class TvboxDb {
       vodId,
       vodName,
       vodPic,
+      cleanYear,
       source,
       epName,
       epIndex,
@@ -290,11 +301,13 @@ class TvboxDb {
     required String vodId,
     String vodName = '',
     String vodPic = '',
+    String vodYear = '',
     String remarks = '',
   }) {
+    final cleanYear = normalizeVodYear(vodYear);
     db.execute(
-      'INSERT OR REPLACE INTO favorite (site_key, vod_id, vod_name, vod_pic, remarks, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      [siteKey, vodId, vodName, vodPic, remarks, _now()],
+      'INSERT OR REPLACE INTO favorite (site_key, vod_id, vod_name, vod_pic, vod_year, remarks, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [siteKey, vodId, vodName, vodPic, cleanYear, remarks, _now()],
     );
   }
 
@@ -310,6 +323,7 @@ class TvboxDb {
     required String vodId,
     String vodName = '',
     String vodPic = '',
+    String vodYear = '',
     String remarks = '',
   }) {
     if (hasFavorite(siteKey, vodId)) {
@@ -321,6 +335,7 @@ class TvboxDb {
       vodId: vodId,
       vodName: vodName,
       vodPic: vodPic,
+      vodYear: vodYear,
       remarks: remarks,
     );
     return true;

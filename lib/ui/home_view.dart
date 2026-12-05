@@ -1225,6 +1225,9 @@ class _VideoCardState extends State<_VideoCard> {
   Widget build(BuildContext context) {
     final v = widget.item;
     final isDouban = isBuiltinDoubanSite(v.siteKey ?? '');
+    final displayYear = normalizeVodYear(v.vodYear);
+    final showDeleteBtn =
+        widget.showDelete && _hovered && widget.onDelete != null;
     final pct = (v.position > 0 && v.duration > 0)
         ? (v.position / v.duration).clamp(0.0, 1.0)
         : 0.0;
@@ -1336,7 +1339,30 @@ class _VideoCardState extends State<_VideoCard> {
                             ),
                           ),
                         ),
-                      if (widget.showDelete && _hovered && widget.onDelete != null)
+                      if (displayYear.isNotEmpty && !showDeleteBtn)
+                        Positioned(
+                          top: 6,
+                          left: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.75),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              displayYear,
+                              maxLines: 1,
+                              style: const TextStyle(
+                                color: KimTheme.text,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                height: 1.2,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (showDeleteBtn)
                         Positioned(
                           top: 6,
                           left: 6,

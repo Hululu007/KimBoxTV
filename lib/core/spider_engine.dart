@@ -73,6 +73,7 @@ class SpiderEngine {
       vodName: name.isNotEmpty ? name : '未知影片',
       vodPic: (v['vod_pic'] ?? '').toString(),
       vodRemarks: cleanTitle(v['vod_remarks']),
+      vodYear: normalizeVodYear(v['vod_year'] ?? v['year']),
       typeName: cleanTitle(v['type_name']),
     );
   }

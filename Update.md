@@ -5,6 +5,24 @@
 
 ---
 
+## v3.18.51
+- **版本**：`3.18.51`
+- **日期**：`2026-12-05`
+- **标题**：影片海报左上角新增年份角标展示（兼容 CMS / Spider / 豆瓣 / 收藏 / 历史）
+- **背景**：浏览片单或全站搜索结果时，许多同片名或翻拍作品需点开详情才能确认上映年份；海报左上角原本在非悬停状态下完全留空，适合展示轻量年份信息帮助快速辨识。
+- **改动**：
+  - **年份提取与持久化（`lib/core/models.dart`、`cms_engine.dart`、`spider_engine.dart`、`douban_repository.dart`、`tvbox_db.dart`、`app_controller.dart`）**：
+    - 为 `VideoItem`、`AggregatedSiteSource`、`HistoryItem`、`FavoriteItem` 新增 `vodYear` 字段及 `normalizeVodYear()` 统一校验（仅提取合理 4 位年份 `19xx/20xx`，过滤 `0` / `未知` 等无效值）；
+    - 从 CMS（JSON/XML 列表）、Spider 列表与豆瓣榜单（`year` 及 `card_subtitle` 首段）提取年份并在全站搜索多源聚合时优先补全；
+    - 本地数据库 `history` / `favorite` 表平滑迁移新增 `vod_year` 列，并在收藏/记录播放进度时保存年份；
+  - **海报左上角角标渲染（`lib/ui/home_view.dart`）**：
+    - 在海报左上角叠加半透明圆角年份标签（样式与右下角备注角标一致，无有效年份时自动隐藏）；
+    - 在「收藏 / 历史」页卡片悬停显示左上角删除按钮（`✕`）时，年份角标自动让位隐藏避免遮挡。
+- **验证**：在 `test/widget_test.dart` 新增年份正则提取、临时目录 SQLite 读写与海报左上角角标/悬停让位 Widget 测试；`flutter analyze` 与 `flutter test`（75 项）全通过。
+- **已知边界 / 回滚方式**：少数仅提供极简字段的 `ac=list` 站或精简 JAR 爬虫列表未返回 `vod_year` 时，不会额外批量拉取详情接口，卡片自动不显示年份标签。
+
+---
+
 ## v3.18.50
 - **版本**：`3.18.50`
 - **日期**：`2026-12-05`

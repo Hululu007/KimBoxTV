@@ -3877,6 +3877,151 @@ void main() {
       },
     );
   });
+
+  group('Poster year extraction & badge', () {
+    test('normalizeVodYear, CmsEngine and DoubanRepository extract valid 4-digit year', () {
+      expect(normalizeVodYear('2026'), '2026');
+      expect(normalizeVodYear('2025-11-04'), '2025');
+      expect(normalizeVodYear('0'), '');
+      expect(normalizeVodYear('未知'), '');
+
+      final cmsValid = CmsEngine.formatVideoItem({
+        'vod_id': 'c1',
+        'vod_name': '测试电影',
+        'vod_year': '2026',
+      });
+      expect(cmsValid.vodYear, '2026');
+
+      final cmsInvalid = CmsEngine.formatVideoItem({
+        'vod_id': 'c2',
+        'vod_name': '无年份电影',
+        'vod_year': '0',
+      });
+      expect(cmsInvalid.vodYear, '');
+
+      final doubanDirect = DoubanRepository.parseItem({
+        'id': 'd1',
+        'title': '豆瓣直出年份',
+        'cover': {'url': 'https://img.example.com/a.jpg'},
+        'year': '2024',
+      });
+      expect(doubanDirect?.toVodItem().vodYear, '2024');
+
+      final doubanSubtitle = DoubanRepository.parseItem({
+        'id': 'd2',
+        'title': '豆瓣副标题年份',
+        'cover': {'url': 'https://img.example.com/b.jpg'},
+        'card_subtitle': '2023 / 中国大陆 / 剧情',
+      });
+      expect(doubanSubtitle?.toVodItem().vodYear, '2023');
+    });
+
+    test('TvboxDb persists vodYear for favorite and history in temp DB', () {
+      final tmp = Directory.systemTemp.createTempSync('kimbox_year_db_');
+      try {
+        TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+
+        TvboxDb.saveHistory(
+          siteKey: 's1',
+          vodId: 'h1',
+          vodName: '历史片',
+          vodYear: '2026',
+          position: 30,
+          duration: 120,
+        );
+        expect(TvboxDb.getHistory('s1', 'h1')?.vodYear, '2026');
+
+        // Empty year update preserves previously recorded year.
+        TvboxDb.saveHistory(
+          siteKey: 's1',
+          vodId: 'h1',
+          vodName: '历史片',
+          vodYear: '',
+          position: 60,
+          duration: 120,
+        );
+        expect(TvboxDb.getHistory('s1', 'h1')?.vodYear, '2026');
+
+        TvboxDb.addFavorite(
+          siteKey: 's1',
+          vodId: 'f1',
+          vodName: '收藏片',
+          vodYear: '2025',
+        );
+        final favs = TvboxDb.listFavorites();
+        expect(favs.single.vodYear, '2025');
+
+        TvboxDb.close();
+      } finally {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    });
+
+    testWidgets(
+      'HomeView renders top-left year badge for valid years and yields to hover delete in favorites',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final spy = _UpdateSpyController();
+        spy.state = spy.state.copyWith(
+          updatePopupEnabled: false,
+          listMode: ListMode.favorites,
+          videos: [
+            VideoItem(
+              vodId: 'y1',
+              vodName: '全县最棒的煎饼',
+              vodRemarks: '更新至HD',
+              vodYear: '2026',
+              siteKey: 's1',
+              siteName: '站1',
+            ),
+            VideoItem(
+              vodId: 'y2',
+              vodName: '魔界契约',
+              vodRemarks: '更新至HD',
+              vodYear: '0',
+              siteKey: 's1',
+              siteName: '站1',
+            ),
+          ],
+        );
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => spy)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MaterialApp(home: HomeView()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('2026'), findsOneWidget);
+        expect(find.text('0'), findsNothing);
+
+        final cardRect = tester.getRect(find.text('全县最棒的煎饼'));
+        final badgeRect = tester.getRect(find.text('2026'));
+        expect(badgeRect.top, lessThan(cardRect.top));
+
+        // Hover over the card in favorites mode -> delete button replaces year badge.
+        final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await gesture.addPointer(location: Offset.zero);
+        addTearDown(gesture.removePointer);
+        await gesture.moveTo(cardRect.center);
+        await tester.pumpAndSettle();
+
+        expect(find.text('✕'), findsOneWidget);
+        expect(find.text('2026'), findsNothing);
+      },
+    );
+  });
 }
 
 class _UpdateSpyController extends AppController {

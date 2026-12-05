@@ -125,7 +125,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.50',
+    this.version = '3.18.51',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -197,7 +197,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.50',
+      current: '3.18.51',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -2003,6 +2003,7 @@ class AppController extends StateNotifier<AppState> {
             vodName: cleanedName,
             vodPic: v.vodPic,
             vodRemarks: v.vodRemarks,
+            vodYear: v.vodYear,
             searchMs: elapsedMs,
           );
           final prev = merged[key];
@@ -2028,9 +2029,14 @@ class AppController extends StateNotifier<AppState> {
                 prev.item.vodPic.isEmpty && v.vodPic.isNotEmpty
                     ? v.vodPic
                     : prev.item.vodPic;
+            final betterYear =
+                prev.item.vodYear.isEmpty && v.vodYear.isNotEmpty
+                    ? v.vodYear
+                    : prev.item.vodYear;
             merged[key] = (
               item: prev.item.copyWith(
                 vodPic: betterPic,
+                vodYear: betterYear,
                 sources: updatedSources.length,
                 matchedSources: updatedSources,
               ),
@@ -2168,6 +2174,7 @@ class AppController extends StateNotifier<AppState> {
               vodName: f.vodName,
               vodPic: f.vodPic,
               vodRemarks: f.remarks,
+              vodYear: f.vodYear,
               siteKey: f.siteKey,
               siteName: siteNameOf(f.siteKey),
               faved: true,
@@ -2194,6 +2201,7 @@ class AppController extends StateNotifier<AppState> {
               vodName: h.vodName,
               vodPic: h.vodPic,
               vodRemarks: h.epName,
+              vodYear: h.vodYear,
               siteKey: h.siteKey,
               siteName: [siteNameOf(h.siteKey), h.source]
                   .where((s) => s.isNotEmpty)
@@ -2221,6 +2229,7 @@ class AppController extends StateNotifier<AppState> {
       vodId: item.vodId,
       vodName: item.vodName,
       vodPic: item.vodPic,
+      vodYear: item.vodYear,
       remarks: item.vodRemarks,
     );
     final updated = state.videos.map((v) {
@@ -2479,6 +2488,7 @@ class AppController extends StateNotifier<AppState> {
       vodId: detail.vodId,
       vodName: detail.vodName,
       vodPic: detail.vodPic,
+      vodYear: detail.year,
       remarks: detail.vodRemarks,
     );
     detail.favorited = faved;
@@ -3490,6 +3500,7 @@ class AppController extends StateNotifier<AppState> {
       vodId: detail.vodId,
       vodName: detail.vodName,
       vodPic: detail.vodPic,
+      vodYear: detail.year,
       source: source.sourceName,
       epName: ep.title,
       epIndex: state.currentEpIdx,

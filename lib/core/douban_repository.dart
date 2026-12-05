@@ -70,6 +70,7 @@ class DoubanItem {
         vodName: title,
         vodPic: poster,
         vodRemarks: subtitle ?? '',
+        vodYear: normalizeVodYear(year),
         doubanScore: score ?? '',
         siteKey: kBuiltinDoubanSiteKey,
       );
@@ -336,7 +337,7 @@ class DoubanRepository {
       title: title,
       poster: poster,
       score: _scoreOf(raw),
-      year: _nonEmpty(raw['year']),
+      year: _yearOf(raw),
       subtitle: _subtitleOf(raw),
     );
   }
@@ -377,6 +378,17 @@ class DoubanRepository {
         .take(2)
         .join(' / ');
     return parts.isEmpty ? null : parts;
+  }
+
+  static String? _yearOf(Map<dynamic, dynamic> raw) {
+    final direct = normalizeVodYear(raw['year']);
+    if (direct.isNotEmpty) return direct;
+    final card = _nonEmpty(raw['card_subtitle']);
+    if (card != null) {
+      final m = RegExp(r'^(?:19|20)\d{2}\b').firstMatch(card);
+      if (m != null) return m.group(0);
+    }
+    return null;
   }
 
   static String? _nonEmpty(Object? value) {

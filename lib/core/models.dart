@@ -175,6 +175,14 @@ class SpiderFilterGroup {
   });
 }
 
+/// 从任意片源字段中提取规范化的 4 位年份（1900-2099），无效值返回空串。
+String normalizeVodYear(Object? raw) {
+  final text = (raw ?? '').toString().trim();
+  if (text.isEmpty) return '';
+  final m = RegExp(r'(?:19|20)\d{2}').firstMatch(text);
+  return m?.group(0) ?? '';
+}
+
 class AggregatedSiteSource {
   final String siteKey;
   final String siteName;
@@ -182,6 +190,7 @@ class AggregatedSiteSource {
   final String vodName;
   final String vodPic;
   final String vodRemarks;
+  final String vodYear;
   final int? searchMs;
 
   const AggregatedSiteSource({
@@ -191,6 +200,7 @@ class AggregatedSiteSource {
     this.vodName = '',
     this.vodPic = '',
     this.vodRemarks = '',
+    this.vodYear = '',
     this.searchMs,
   });
 }
@@ -200,6 +210,7 @@ class VideoItem {
   final String vodName;
   final String vodPic;
   final String vodRemarks;
+  final String vodYear;
   final String doubanScore;
   final String typeName;
   final String? siteKey;
@@ -215,6 +226,7 @@ class VideoItem {
     required this.vodName,
     this.vodPic = '',
     this.vodRemarks = '',
+    this.vodYear = '',
     this.doubanScore = '',
     this.typeName = '',
     this.siteKey,
@@ -231,6 +243,7 @@ class VideoItem {
     String? vodName,
     String? vodPic,
     String? vodRemarks,
+    String? vodYear,
     String? doubanScore,
     String? typeName,
     String? siteKey,
@@ -246,6 +259,7 @@ class VideoItem {
       vodName: vodName ?? this.vodName,
       vodPic: vodPic ?? this.vodPic,
       vodRemarks: vodRemarks ?? this.vodRemarks,
+      vodYear: vodYear ?? this.vodYear,
       doubanScore: doubanScore ?? this.doubanScore,
       typeName: typeName ?? this.typeName,
       siteKey: siteKey ?? this.siteKey,
@@ -315,6 +329,7 @@ class HistoryItem {
   final String vodId;
   final String vodName;
   final String vodPic;
+  final String vodYear;
   final String source;
   final String epName;
   final int epIndex;
@@ -328,6 +343,7 @@ class HistoryItem {
     required this.vodId,
     required this.vodName,
     required this.vodPic,
+    this.vodYear = '',
     required this.source,
     required this.epName,
     required this.epIndex,
@@ -343,6 +359,7 @@ class HistoryItem {
       vodId: (m['vod_id'] ?? '').toString(),
       vodName: (m['vod_name'] ?? '').toString(),
       vodPic: (m['vod_pic'] ?? '').toString(),
+      vodYear: normalizeVodYear(m['vod_year']),
       source: (m['source'] ?? '').toString(),
       epName: (m['ep_name'] ?? '').toString(),
       epIndex: (m['ep_index'] as num?)?.toInt() ?? 0,
@@ -359,6 +376,7 @@ class FavoriteItem {
   final String vodId;
   final String vodName;
   final String vodPic;
+  final String vodYear;
   final String remarks;
   final int createdAt;
 
@@ -367,6 +385,7 @@ class FavoriteItem {
     required this.vodId,
     required this.vodName,
     required this.vodPic,
+    this.vodYear = '',
     required this.remarks,
     required this.createdAt,
   });
@@ -377,6 +396,7 @@ class FavoriteItem {
       vodId: (m['vod_id'] ?? '').toString(),
       vodName: (m['vod_name'] ?? '').toString(),
       vodPic: (m['vod_pic'] ?? '').toString(),
+      vodYear: normalizeVodYear(m['vod_year']),
       remarks: (m['remarks'] ?? '').toString(),
       createdAt: (m['created_at'] as num?)?.toInt() ?? 0,
     );
