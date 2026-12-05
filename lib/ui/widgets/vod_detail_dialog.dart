@@ -36,10 +36,17 @@ class _VodDetailDialog extends ConsumerStatefulWidget {
 }
 
 class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
+  final ScrollController _sourceScrollCtrl = ScrollController();
   VideoDetail? _detail;
   bool _loading = true;
   String? _error;
   int _selectedSourceIdx = 0;
+
+  @override
+  void dispose() {
+    _sourceScrollCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -413,24 +420,41 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                         ),
                       )
                     else ...[
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (var i = 0; i < sources.length; i++) ...[
-                              _SourcePill(
-                                label: sources[i].sourceName,
-                                selected: i == safeSourceIdx,
-                                hasHistory: hist != null &&
-                                    (hist.source.isEmpty ||
-                                        hist.source == sources[i].sourceName),
-                                onTap: () =>
-                                    setState(() => _selectedSourceIdx = i),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 116),
+                        child: Scrollbar(
+                          controller: _sourceScrollCtrl,
+                          thumbVisibility: true,
+                          child: ScrollConfiguration(
+                            behavior: ScrollConfiguration.of(context).copyWith(
+                              scrollbars: false,
+                            ),
+                            child: SingleChildScrollView(
+                              controller: _sourceScrollCtrl,
+                              primary: false,
+                              padding: const EdgeInsets.only(right: 10),
+                              child: SizedBox(
+                                width: double.infinity,
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (var i = 0; i < sources.length; i++)
+                                      _SourcePill(
+                                        label: sources[i].sourceName,
+                                        selected: i == safeSourceIdx,
+                                        hasHistory: hist != null &&
+                                            (hist.source.isEmpty ||
+                                                hist.source ==
+                                                    sources[i].sourceName),
+                                        onTap: () => setState(
+                                            () => _selectedSourceIdx = i),
+                                      ),
+                                  ],
+                                ),
                               ),
-                              if (i < sources.length - 1)
-                                const SizedBox(width: 8),
-                            ],
-                          ],
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -561,12 +585,16 @@ class _SourcePillState extends State<_SourcePill> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                widget.label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
+              Flexible(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
                 ),
               ),
               if (widget.hasHistory && !widget.selected) ...[

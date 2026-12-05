@@ -3369,6 +3369,162 @@ void main() {
       },
     );
   });
+
+  group('VodDetailDialog route wrapping', () {
+    testWidgets(
+      'wraps many play sources across rows so all routes remain visible and switchable',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const routeNames = [
+          '自建蓝光',
+          '自建4K-2',
+          '自建4K',
+          'NN蓝光',
+          'VIP4K',
+          '神话蓝光',
+          'NS蓝光',
+          '量子线路',
+          '暴风4K',
+          '非凡蓝光',
+          '无尽4K',
+          '闪电蓝光',
+        ];
+        final detail = VideoDetail(
+          vodId: '200',
+          vodName: '两京十五日',
+          vodRemarks: '更新至第04集',
+          playSources: [
+            for (var i = 0; i < routeNames.length; i++)
+              PlaySource(
+                sourceName: routeNames[i],
+                episodes: [
+                  Episode(title: '线路${i}_01', url: 'https://a/$i.m3u8'),
+                ],
+              ),
+          ],
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            appControllerProvider.overrideWith(
+              (_) => _DetailPlaySpyController(const []),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => showVodDetailModal(
+                      ctx,
+                      item: VideoItem(vodId: '200', vodName: '两京十五日'),
+                      preloadedDetail: detail,
+                    ),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        final dialogRect = tester.getRect(find.byType(Dialog));
+        final rowTops = <double>{};
+        for (final name in routeNames) {
+          final finder = find.text(name);
+          expect(finder, findsOneWidget);
+          final rect = tester.getRect(finder);
+          expect(rect.left, greaterThanOrEqualTo(dialogRect.left));
+          expect(rect.right, lessThanOrEqualTo(dialogRect.right));
+          rowTops.add(rect.top);
+        }
+        // Should wrap onto at least 2 rows within the 920px modal right pane.
+        expect(rowTops.length, greaterThanOrEqualTo(2));
+
+        await tester.tap(find.text('闪电蓝光'));
+        await tester.pumpAndSettle();
+        expect(find.text('线路11_01'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'caps height and scrolls vertically when play sources exceed 3 rows',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final detail = VideoDetail(
+          vodId: '201',
+          vodName: '测试多线路剧集',
+          playSources: [
+            for (var i = 1; i <= 32; i++)
+              PlaySource(
+                sourceName: '超清线路${i.toString().padLeft(2, '0')}',
+                episodes: [
+                  Episode(title: '第$i集', url: 'https://a/$i.m3u8'),
+                ],
+              ),
+          ],
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            appControllerProvider.overrideWith(
+              (_) => _DetailPlaySpyController(const []),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => showVodDetailModal(
+                      ctx,
+                      item: VideoItem(vodId: '201', vodName: '测试多线路剧集'),
+                      preloadedDetail: detail,
+                    ),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        final gridRect = tester.getRect(find.byType(GridView));
+        expect(gridRect.height, greaterThan(250));
+        expect(find.text('第1集'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('超清线路32'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('超清线路32'));
+        await tester.pumpAndSettle();
+        expect(find.text('第32集'), findsOneWidget);
+      },
+    );
+  });
 }
 
 class _UpdateSpyController extends AppController {

@@ -5,6 +5,21 @@
 
 ---
 
+## v3.18.48
+- **版本**：`3.18.48`
+- **日期**：`2026-12-05`
+- **标题**：详情弹窗播放线路改为多行自动换行展示，修复多线路右侧裁切展示不全
+- **背景**：此前详情弹窗（`_VodDetailDialog`）的播放线路栏使用单行横向 `SingleChildScrollView + Row`，无换行也无明显滚动指示；当站点返回 7 条以上线路时，右侧线路会被弹窗边界直接裁切，桌面鼠标也难以横滑查看后续线路。
+- **改动**：
+  - **详情弹窗线路自动换行与滚动上限（`lib/ui/widgets/vod_detail_dialog.dart`）**：
+    - 将单行横向 `Row` 替换为 `Wrap(spacing: 8, runSpacing: 8)`，使 7~18 条常见线路在弹窗内多行完整展开、一眼可见；
+    - 外层限制最大高度 `116px` 并配合垂直 `Scrollbar` + `SingleChildScrollView`（及独立 `_sourceScrollCtrl` 并在 `dispose` 释放），在超多线路（20+ 条）时支持滚轮/滚动条上下浏览，避免挤压下方选集网格空间；
+    - 为 `_SourcePill` 文本增加 `Flexible` 单行省略兜底，防止超长线路名导致横向溢出。
+- **验证**：在 `test/widget_test.dart` 新增 `VodDetailDialog route wrapping` 2 项 Widget 测试，覆盖 12 条线路自动换行完整显示切换及 32 条线路高度受限+纵向滚动切换；`flutter analyze` 与 `flutter test` 全通过。
+- **已知边界 / 回滚方式**：播放页右侧面板（`PlayerView`）此前已采用 `Wrap` 展示线路，不受影响。
+
+---
+
 ## v3.18.47
 - **版本**：`3.18.47`
 - **日期**：`2026-12-05`
