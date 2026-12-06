@@ -5,6 +5,22 @@
 
 ---
 
+## v3.18.55
+- **版本**：`3.18.55`
+- **日期**：`2026-12-06`
+- **标题**：增强网页播放地址解析器的 HTTP 403 地区限制诊断、转义链接提取与 HEAD 405 回退
+- **背景**：在《昏头转向》等站源实测中，`TV-量子`/`TV-如意` 因 CDN 地域封禁返回 `HTTP 403 (The region has been denied.)` 时，`LocalHttpServer.resolveMediaUrl()` 未检查页面 HTTP 状态码而笼统抛出“页面中未找到可播放的视频地址”，易误判为解析器失效；同时原提取正则 `[^'"\s<>\\)]` 排除了反斜杠导致 `https:\/\/...` 转义直链无法匹配，且 `_probeMedia` 缺少 `Referer` 与 `405` 回退。
+- **改动**：
+  - **状态码识别与错误透传（`lib/core/local_http_server.dart`）**：
+    - `resolveMediaUrl()` 在拉取解析页或探测媒体地址遇到 `HTTP 403`（含 `The region has been denied`）及 `>=400` 响应时直接抛出明确的地区/防盗链拒绝提示，避免错误归因于页面未提取到地址；
+  - **转义 URL 提取与探测增强（`lib/core/local_http_server.dart`）**：
+    - 先将页面中的 `\/` 归一化为 `/` 再匹配 `m3u8/mp4/flv` 地址并处理 `&amp;` 与去重；
+    - `_probeMedia()` 携带来源页 `Referer` 并在上游拒绝 `HEAD`（`405`）时自动降级为 `Range` `GET` 探测。
+- **验证**：在 `test/widget_test.dart` 新增 `resolveMediaUrl` 地区封禁 403 报错、JS 转义 `\/` 与 `&amp;` 提取以及 `HEAD 405` 回退单测；`dart analyze` 零问题，`flutter test` 全通过。
+- **已知边界 / 回滚方式**：上游 CDN 自身实施地域拦截（如 `The region has been denied`）仍需切换线路/节点或更换站源；回滚本提交即可恢复原解析行为。
+
+---
+
 ## v3.18.54
 - **版本**：`3.18.54`
 - **日期**：`2026-12-06`

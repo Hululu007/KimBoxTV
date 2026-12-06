@@ -860,24 +860,53 @@ class LocalHttpServer {
     }
   }
 
-  static Future<bool> _probeMedia(String url) async {
+  static Future<({bool ok, int status})> _probeMedia(
+    String url, {
+    String? referer,
+  }) async {
+    final headers = <String, String>{
+      'User-Agent': desktopUa,
+      if (referer != null && referer.isNotEmpty) 'Referer': referer,
+    };
+    bool isAcceptable(int status, String ct) {
+      if (status < 200 || status >= 400) return false;
+      final lower = ct.toLowerCase();
+      return lower.contains('mpegurl') ||
+          lower.contains('video') ||
+          lower.contains('octet-stream') ||
+          lower.contains('mp2t') ||
+          lower.isEmpty;
+    }
+
     try {
       final resp = await _dio.head<void>(
         url,
         options: Options(
           receiveTimeout: const Duration(seconds: 8),
-          headers: const {'User-Agent': desktopUa},
+          headers: headers,
         ),
       );
-      if ((resp.statusCode ?? 500) >= 400) return false;
-      final ct = (resp.headers.value('content-type') ?? '').toLowerCase();
-      return ct.contains('mpegurl') ||
-          ct.contains('video') ||
-          ct.contains('octet-stream') ||
-          ct.contains('mp2t') ||
-          ct.isEmpty;
+      final status = resp.statusCode ?? 500;
+      if (status == 405) {
+        final getResp = await _dio.get<ResponseBody>(
+          url,
+          options: Options(
+            responseType: ResponseType.stream,
+            receiveTimeout: const Duration(seconds: 8),
+            headers: {...headers, 'Range': 'bytes=0-1023'},
+          ),
+        );
+        try {
+          await getResp.data?.stream.drain<void>();
+        } catch (_) {}
+        final gStatus = getResp.statusCode ?? 500;
+        final gCt = getResp.headers.value('content-type') ?? '';
+        return (ok: isAcceptable(gStatus, gCt), status: gStatus);
+      }
+      final ct = resp.headers.value('content-type') ?? '';
+      return (ok: isAcceptable(status, ct), status: status);
     } catch (_) {
-      return false;
+      return (ok: false, status: 0);
     }
   }
 
@@ -892,6 +921,7 @@ class LocalHttpServer {
     if (_resolveCache.containsKey(url)) return _resolveCache[url]!;
 
     final origin = Uri.tryParse(url)?.origin ?? '';
+    final referer = origin.isNotEmpty ? '$origin/' : '';
     final resp = await _dio.get<String>(
       url,
       options: Options(
@@ -899,32 +929,52 @@ class LocalHttpServer {
         receiveTimeout: const Duration(seconds: 12),
         headers: {
           'User-Agent': desktopUa,
-          'Referer': '$origin/',
+          if (referer.isNotEmpty) 'Referer': referer,
           'Accept': 'text/html,application/xhtml+xml',
         },
       ),
     );
+    final status = resp.statusCode ?? 0;
     final html = resp.data ?? '';
+    if (status >= 400) {
+      if (status == 403) {
+        if (RegExp(r'region\s+has\s+been\s+denied', caseSensitive: false)
+            .hasMatch(html)) {
+          throw Exception('HTTP 403：片源限制当前地区访问（The region has been denied）');
+        }
+        throw Exception('HTTP 403：源站拒绝访问（可能存在地区或防盗链限制）');
+      }
+      throw Exception('解析页返回 HTTP $status');
+    }
+
+    final normalizedHtml = html.replaceAll(r'\/', '/');
     final matches = RegExp(
       r'''https?://[^'"\s<>\\)]+?\.(?:m3u8|mp4|flv)[^'"\s<>\\)]*''',
       caseSensitive: false,
     )
-        .allMatches(html)
-        .map((m) => m.group(0)!.replaceAll(r'\/', '/'))
+        .allMatches(normalizedHtml)
+        .map((m) => m.group(0)!.replaceAll('&amp;', '&'))
+        .toSet()
         .toList();
 
     if (matches.isEmpty) {
       matches.add('${url.replaceAll(RegExp(r'/+$'), '')}/index.m3u8');
     }
 
+    var sawForbidden = false;
     for (final cand in matches) {
-      if (await _probeMedia(cand)) {
+      final probe = await _probeMedia(cand, referer: referer);
+      if (probe.ok) {
         if (_resolveCache.length > 500) {
           _resolveCache.remove(_resolveCache.keys.first);
         }
         _resolveCache[url] = cand;
         return cand;
       }
+      if (probe.status == 403) sawForbidden = true;
+    }
+    if (sawForbidden) {
+      throw Exception('HTTP 403：媒体地址拒绝访问（可能存在地区或防盗链限制）');
     }
     throw Exception('页面中未找到可播放的视频地址');
   }

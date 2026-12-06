@@ -4507,6 +4507,68 @@ void main() {
       expect(fallback!.ranges.length, 1);
       expect(fallback.chunks[1].ad, true);
     });
+
+    test('LocalHttpServer.resolveMediaUrl reports 403 region denial and decodes escaped URLs with HEAD->GET fallback',
+        () async {
+      final prevHttpOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      LocalHttpServer.resetHttpClientForTest();
+      addTearDown(() {
+        HttpOverrides.global = prevHttpOverrides;
+        LocalHttpServer.resetHttpClientForTest();
+      });
+      PlaybackNetwork.systemProxyOverride = () => null;
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        if (req.uri.path == '/denied') {
+          req.response.statusCode = 403;
+          req.response.write('<h1>403 Forbidden</h1><p>The region has been denied.</p>');
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/share/1') {
+          req.response.headers.contentType = ContentType.html;
+          req.response.write(
+            '<script>var playUrl = "http:\\/\\/127.0.0.1:${server.port}\\/v\\/stream.m3u8?a=1&amp;b=2";</script>',
+          );
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/v/stream.m3u8') {
+          if (req.method == 'HEAD') {
+            req.response.statusCode = 405;
+            await req.response.close();
+            return;
+          }
+          req.response.headers.contentType =
+              ContentType('application', 'vnd.apple.mpegurl');
+          req.response.write('#EXTM3U\n#EXTINF:5.0,\nseg0.ts\n#EXT-X-ENDLIST\n');
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = 404;
+        await req.response.close();
+      });
+
+      await expectLater(
+        () => LocalHttpServer.resolveMediaUrl('http://127.0.0.1:${server.port}/denied'),
+        throwsA(
+          predicate<Object>(
+            (e) => e.toString().contains('HTTP 403') && e.toString().contains('地区'),
+          ),
+        ),
+      );
+
+      final resolved = await LocalHttpServer.resolveMediaUrl(
+        'http://127.0.0.1:${server.port}/share/1',
+      );
+      expect(
+        resolved,
+        'http://127.0.0.1:${server.port}/v/stream.m3u8?a=1&b=2',
+      );
+    });
   });
 }
 
