@@ -36,6 +36,7 @@ Future<void> main() async {
   };
 
   await windowManager.ensureInitialized();
+  await windowManager.setPreventClose(true);
   final ws = WindowStateService.load();
 
   final windowOptions = WindowOptions(
@@ -60,7 +61,7 @@ Future<void> main() async {
     await windowManager.focus();
   });
 
-  var appVersion = '3.18.53';
+  var appVersion = '3.18.54';
   try {
     final pkg = await PackageInfo.fromPlatform();
     if (pkg.version.isNotEmpty) appVersion = pkg.version;
@@ -166,17 +167,26 @@ class _KimBoxAppState extends ConsumerState<KimBoxApp> with WindowListener {
   @override
   void onWindowUnmaximize() => WindowStateService.scheduleSave();
 
+  bool _closing = false;
+
   @override
   void onWindowClose() async {
-    final ctrl = mounted ? ref.read(appControllerProvider.notifier) : null;
-    ctrl?.saveHistory(force: true);
-    await WindowStateService.saveNow();
-    if (ctrl != null) {
-      await ctrl.mpvService.dispose();
+    if (_closing) return;
+    _closing = true;
+    try {
+      final ctrl = mounted ? ref.read(appControllerProvider.notifier) : null;
+      ctrl?.saveHistory(force: true);
+      await WindowStateService.saveNow();
+      if (ctrl != null) {
+        await ctrl.mpvService.dispose();
+      }
+      JvmBridge.stop();
+      await LocalHttpServer.stop();
+      TvboxDb.close();
+    } catch (_) {
+    } finally {
+      await windowManager.destroy();
     }
-    JvmBridge.stop();
-    await LocalHttpServer.stop();
-    TvboxDb.close();
   }
 
   @override

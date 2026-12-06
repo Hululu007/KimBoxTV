@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../../core/local_http_server.dart';
+import '../../core/playback_network.dart';
 import '../../core/poster_disk_cache.dart';
 
 /// 桌面海报默认缩略解码宽度，避免原图全尺寸占满纹理/内存缓存。
@@ -18,7 +19,8 @@ const int kPosterTargetWidth = 512;
 /// 非豆瓣站源不限制单主机并发，仅对豆瓣图床通过 `_doubanDownloadGate` 限流。
 final HttpClient _sharedPosterClient = HttpClient()
   ..connectionTimeout = const Duration(seconds: 10)
-  ..idleTimeout = const Duration(seconds: 5);
+  ..idleTimeout = const Duration(seconds: 5)
+  ..findProxy = PlaybackNetwork.findProxyForUri;
 
 class _PosterSemaphore {
   _PosterSemaphore(this.maxConcurrent);

@@ -603,8 +603,8 @@ class MpvPlayerService {
         'cacheSecs': cacheSecs,
         'headers': headerList,
         'hwdecMode': hwdecMode,
+        'httpProxy': httpProxy ?? '',
       };
-      if (httpProxy != null) payload['httpProxy'] = httpProxy;
       final ok = await _nativeChannel.invokeMethod<bool>('open', payload) ??
           false;
       if (!ok) {
@@ -646,9 +646,7 @@ class MpvPlayerService {
     final maxBytes = (secs * 0.75 * mb).round().clamp(64 * mb, 512 * mb);
     await _applyNativeOpt('demuxer-max-bytes', '$maxBytes');
     await _applyNativeOpt('demuxer-max-back-bytes', '${maxBytes ~/ 2}');
-    if (httpProxy != null) {
-      await _applyNativeOpt('http-proxy', httpProxy);
-    }
+    await _applyNativeOpt('http-proxy', httpProxy ?? '');
 
     final startDur = startPos > 0
         ? Duration(milliseconds: (startPos * 1000).round())

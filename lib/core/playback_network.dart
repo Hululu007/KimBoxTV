@@ -93,6 +93,18 @@ class PlaybackNetwork {
     return false;
   }
 
+  static String findProxyForUri(Uri uri) {
+    if (isLoopbackHost(uri.host)) return 'DIRECT';
+    final proxy = systemProxy();
+    if (proxy == null || proxy.isEmpty) return 'DIRECT';
+    return 'PROXY $proxy; DIRECT';
+  }
+
+  static HttpClient configureHttpClientProxy(HttpClient client) {
+    client.findProxy = findProxyForUri;
+    return client;
+  }
+
   /// Reads the active Windows system HTTP/HTTPS proxy (`ProxyEnable=1`),
   /// cached for 60 seconds.
   static String? systemProxy() {

@@ -50,13 +50,7 @@ class LocalHttpServer {
       createHttpClient: () {
         final client = HttpClient();
         client.idleTimeout = const Duration(seconds: 3);
-        client.findProxy = (uri) {
-          if (PlaybackNetwork.isLoopbackHost(uri.host)) return 'DIRECT';
-          final proxy = PlaybackNetwork.systemProxy();
-          if (proxy == null || proxy.isEmpty) return 'DIRECT';
-          return 'PROXY $proxy; DIRECT';
-        };
-        return client;
+        return PlaybackNetwork.configureHttpClientProxy(client);
       },
     );
   }
@@ -593,25 +587,68 @@ class LocalHttpServer {
     return bestUri.isNotEmpty ? bestUri : firstUri;
   }
 
+  static Future<({String text, String finalUrl})> _getPlaylistTextGuarded(
+    String initialUrl,
+    Map<String, String> headers, {
+    int maxRedirects = 5,
+  }) async {
+    final initialUri = Uri.tryParse(initialUrl);
+    final initialPrivate =
+        initialUri != null && _isPrivateHost(initialUri.host);
+    var currentUrl = initialUrl;
+    var reqHeaders = Map<String, String>.from(headers);
+    for (var hop = 0; hop <= maxRedirects; hop++) {
+      final curUri = Uri.tryParse(currentUrl);
+      if (curUri == null ||
+          !RegExp(r'^https?$', caseSensitive: false).hasMatch(curUri.scheme) ||
+          curUri.host.isEmpty ||
+          (!initialPrivate && _isPrivateHost(curUri.host))) {
+        throw HttpException('Blocked unsafe playlist URL host', uri: curUri);
+      }
+      final resp = await _dio.get<String>(
+        currentUrl,
+        options: Options(
+          responseType: ResponseType.plain,
+          receiveTimeout: const Duration(seconds: 15),
+          headers: reqHeaders,
+          followRedirects: false,
+        ),
+      );
+      final status = resp.statusCode ?? 0;
+      final loc = resp.headers.value('location')?.trim();
+      if (status >= 300 && status < 400 && loc != null && loc.isNotEmpty) {
+        if (hop == maxRedirects) {
+          throw HttpException('Too many redirects', uri: curUri);
+        }
+        final nextUri = curUri.resolve(loc);
+        if (!RegExp(r'^https?$', caseSensitive: false).hasMatch(nextUri.scheme) ||
+            nextUri.host.isEmpty ||
+            (!initialPrivate && _isPrivateHost(nextUri.host))) {
+          throw HttpException('Blocked unsafe playlist redirect host',
+              uri: nextUri);
+        }
+        if (!_isSameOrSubHost(curUri.host, nextUri.host)) {
+          reqHeaders = Map<String, String>.fromEntries(
+            reqHeaders.entries.where((e) {
+              final lk = e.key.toLowerCase();
+              return lk != 'cookie' && lk != 'authorization';
+            }),
+          );
+        }
+        currentUrl = nextUri.toString();
+        continue;
+      }
+      return (text: resp.data ?? '', finalUrl: currentUrl);
+    }
+    throw const HttpException('Redirect loop');
+  }
+
   static Future<({String text, String finalUrl})> _fetchPlaylistMaybeMaster(
     String url,
     Map<String, String>? headers,
   ) async {
-    Future<({String text, String finalUrl})> fetchText(String u) async {
-      final resp = await _dio.get<String>(
-        u,
-        options: Options(
-          responseType: ResponseType.plain,
-          receiveTimeout: const Duration(seconds: 15),
-          headers: sanitizeHeaders(headers),
-        ),
-      );
-      final finalUri = resp.realUri.toString();
-      return (
-        text: resp.data ?? '',
-        finalUrl: finalUri.isNotEmpty ? finalUri : u,
-      );
-    }
+    Future<({String text, String finalUrl})> fetchText(String u) =>
+        _getPlaylistTextGuarded(u, sanitizeHeaders(headers));
 
     var cur = url;
     for (var depth = 0; depth < 3; depth++) {
@@ -740,7 +777,8 @@ class LocalHttpServer {
     }
     try {
       final got = await _fetchPlaylistMaybeMaster(url, headers);
-      final r = HlsAdFilter.analyzeAdRanges(got.text);
+      final abs = HlsAdFilter.absolutizePlaylist(got.text, got.finalUrl);
+      final r = HlsAdFilter.analyzeAdRanges(abs);
       _adsCache[url] = (result: r, ts: DateTime.now());
       if (_adsCache.length > 120) _adsCache.remove(_adsCache.keys.first);
       return r;

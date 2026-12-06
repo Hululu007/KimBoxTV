@@ -4410,6 +4410,102 @@ void main() {
       final call2 = calls.lastWhere((c) => c.method == 'open');
       final args2 = Map<Object?, Object?>.from(call2.arguments as Map);
       expect(args2['httpProxy'], 'http://127.0.0.1:7890');
+
+      PlaybackNetwork.systemProxyOverride = () => null;
+      await mpv.open(
+        url: 'https://cdn.example.com/direct2.m3u8',
+        title: 'DirectAfterDisable',
+      );
+      final call3 = calls.lastWhere((c) => c.method == 'open');
+      final args3 = Map<Object?, Object?>.from(call3.arguments as Map);
+      expect(args3['httpProxy'], '');
+    });
+
+    test('PlaybackNetwork.findProxyForUri routes loopback direct and remote via system proxy',
+        () {
+      PlaybackNetwork.systemProxyOverride = () => '127.0.0.1:7890';
+      expect(
+        PlaybackNetwork.findProxyForUri(Uri.parse('http://127.0.0.1:9978/a')),
+        'DIRECT',
+      );
+      expect(
+        PlaybackNetwork.findProxyForUri(Uri.parse('https://api.github.com/repos')),
+        'PROXY 127.0.0.1:7890; DIRECT',
+      );
+
+      PlaybackNetwork.systemProxyOverride = () => null;
+      expect(
+        PlaybackNetwork.findProxyForUri(Uri.parse('https://api.github.com/repos')),
+        'DIRECT',
+      );
+    });
+
+    test('LocalHttpServer playlist redirect strips credentials and analyzeAdsFallback absolutizes relative URIs',
+        () async {
+      final prevHttpOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      LocalHttpServer.resetHttpClientForTest();
+      addTearDown(() {
+        HttpOverrides.global = prevHttpOverrides;
+        LocalHttpServer.resetHttpClientForTest();
+      });
+      PlaybackNetwork.systemProxyOverride = () => null;
+
+      final mainHead = List.generate(40, (i) => '#EXTINF:5.0,\nm_$i.ts').join('\n');
+      final adMid = List.generate(3, (i) => '#EXTINF:5.0,\n../ad/a_$i.ts').join('\n');
+      final mainTail = List.generate(4, (i) => '#EXTINF:5.0,\nt_$i.ts').join('\n');
+      final relM3u8 = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n'
+          '$mainHead\n'
+          '#EXT-X-DISCONTINUITY\n$adMid\n'
+          '#EXT-X-DISCONTINUITY\n$mainTail\n'
+          '#EXT-X-ENDLIST\n';
+
+      String? targetCookie;
+      String? targetAuth;
+      String? targetRef;
+      final targetServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => targetServer.close(force: true));
+      targetServer.listen((req) async {
+        targetCookie = req.headers.value('cookie');
+        targetAuth = req.headers.value('authorization');
+        targetRef = req.headers.value('referer');
+        req.response.headers.contentType =
+            ContentType('application', 'vnd.apple.mpegurl');
+        req.response.write(relM3u8);
+        await req.response.close();
+      });
+
+      final originServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => originServer.close(force: true));
+      originServer.listen((req) async {
+        req.response.statusCode = 302;
+        req.response.headers.set(
+          'location',
+          'http://localhost:${targetServer.port}/drama/index.m3u8',
+        );
+        await req.response.close();
+      });
+
+      final res = await LocalHttpServer.prepareHls(
+        'http://127.0.0.1:${originServer.port}/start.m3u8',
+        headers: const {
+          'Cookie': 'sid=secret',
+          'Authorization': 'Bearer tok',
+          'Referer': 'https://site.example/',
+        },
+      );
+      expect(res, isNotNull);
+      expect(res!.source, 'http://localhost:${targetServer.port}/drama/index.m3u8');
+      expect(targetCookie, isNull);
+      expect(targetAuth, isNull);
+      expect(targetRef, 'https://site.example/');
+
+      final fallback = await LocalHttpServer.analyzeAdsFallback(
+        'http://localhost:${targetServer.port}/drama/index.m3u8',
+      );
+      expect(fallback, isNotNull);
+      expect(fallback!.ranges.length, 1);
+      expect(fallback.chunks[1].ad, true);
     });
   });
 }

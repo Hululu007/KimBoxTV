@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:path/path.dart' as p;
 import 'paths.dart';
+import 'playback_network.dart';
 
 class UpdateAsset {
   final String name;
@@ -111,7 +113,7 @@ class AppUpdater {
   static const String _ua = 'KimBoxTV-Updater';
   static const int _checkIntervalMs = 15 * 60 * 1000;
 
-  static String currentVersion = '3.18.53';
+  static String currentVersion = '3.18.54';
   static bool _checking = false;
   static int _lastCheck = 0;
   static ReleaseInfo? _latest;
@@ -121,12 +123,19 @@ class AppUpdater {
   static int _progress = 0;
   static Map<String, dynamic>? _applied;
 
-  static final Dio _dio = Dio(
-    BaseOptions(
-      headers: const {'User-Agent': _ua},
-      validateStatus: (_) => true,
-    ),
-  );
+  static final Dio _dio = () {
+    final dio = Dio(
+      BaseOptions(
+        headers: const {'User-Agent': _ua},
+        validateStatus: (_) => true,
+      ),
+    );
+    dio.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () =>
+          PlaybackNetwork.configureHttpClientProxy(HttpClient()),
+    );
+    return dio;
+  }();
 
   static String get _stateFile => p.join(AppPaths.updatesDir, 'state.json');
 

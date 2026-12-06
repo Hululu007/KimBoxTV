@@ -5,6 +5,26 @@
 
 ---
 
+## v3.18.54
+- **版本**：`3.18.54`
+- **日期**：`2026-12-06`
+- **标题**：全量体检修复代理关闭残留、HLS 跨域重定向凭据剥离、窗口退出落盘与异步生命周期防护
+- **背景**：全量体检排查出 5 类稳定性与安全隐患：（1）系统代理开启后在运行期间关闭时，`libmpv` 全局 `http-proxy` 未清空导致远端流持续走失效代理失败；（2）`LocalHttpServer._fetchPlaylistMaybeMaster` 未剥离跨域重定向 `Cookie`/`Authorization` 且 `analyzeAdsFallback` 未先绝对化相对 URI；（3）`onWindowClose` 与安装更新 `exit(0)` 未拦截/同步等待收尾，存在状态与 WAL checkpoint 被截断风险；（4）`AppController` 多处定时器/异步回调缺少 `mounted` 校验且 `resetAll()` 未清空部分内存缓存；（5）更新器与海报下载器未跟随 Windows 系统代理。
+- **改动**：
+  - **系统代理动态重置与统一代理路由（`lib/core/playback_network.dart`、`lib/core/mpv_player_service.dart`、`lib/core/updater.dart`、`lib/ui/widgets/poster_image_provider.dart`）**：
+    - `MpvPlayerService.open` 在无系统代理或回环地址时均显式下发空字符串 `httpProxy`/`http-proxy` 清除历史代理；
+    - 抽出 `PlaybackNetwork.findProxyForUri` / `configureHttpClientProxy` 供 `LocalHttpServer`、`AppUpdater._dio` 与 `_sharedPosterClient` 统一接入 Windows 系统代理。
+  - **HLS 列表重定向凭据防护与跳过兜底绝对化（`lib/core/local_http_server.dart`、`lib/core/app_controller.dart`）**：
+    - 新增 `_getPlaylistTextGuarded` 在跨域重定向时剥离 `Cookie`/`Authorization` 并拦截公网向内网重定向，同时返回准确的重定向后 `finalUrl` 供 `headerOriginUrl` 使用；
+    - `analyzeAdsFallback` 在分析广告前先执行 `HlsAdFilter.absolutizePlaylist`，保留相对分片路径的目录签名识别能力。
+  - **窗口安全关闭与控制器生命周期/重置加固（`lib/main.dart`、`lib/core/app_controller.dart`）**：
+    - 启动启用 `windowManager.setPreventClose(true)`，在 `onWindowClose` 与安装更新退出前完整执行历史落盘、窗口状态保存、播放器销毁、JVM/HTTP 服务停止及 `TvboxDb.close()`后再调用 `windowManager.destroy()`；
+    - 补齐 `_tailSkipTimer`、`_startCatScanWatcher`、`_refreshMpvMetaOnce`、`refreshTracks`、`pingSites`、`measureSpiderLatencies` 等回调的 `mounted`/配置一致性守卫，并在 `resetAll()` 中同步清理残留内存缓存与状态字段。
+- **验证**：在 `test/widget_test.dart` 新增代理关闭清空 `httpProxy`、`PlaybackNetwork.findProxyForUri`、HLS 跨域重定向剥离凭据及 `analyzeAdsFallback` 相对 URI 绝对化广告识别单测；`dart analyze` 零问题，`flutter test` 全通过。
+- **已知边界 / 回滚方式**：测试中使用 `127.0.0.1` 与 `localhost` 模拟跨域跳转，依赖本机回环解析；回滚本提交即可恢复原行为。
+
+---
+
 ## v3.18.53
 - **版本**：`3.18.53`
 - **日期**：`2026-12-06`

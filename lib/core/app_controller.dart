@@ -126,7 +126,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.53',
+    this.version = '3.18.54',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -198,7 +198,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.53',
+      current: '3.18.54',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -1066,20 +1066,32 @@ class AppController extends StateNotifier<AppState> {
     TvboxDb.clearFavorites();
     _clearAllConfigCache();
     _douban.clearCache();
+    _allSearchCache.clear();
+    _sourceCache.clear();
+    _knownSourcesByTitle.clear();
+    _sitePingCache.clear();
+    _siteSearchStats.clear();
+    SpiderJarResolver.clearMemoryCache();
+    unawaited(JvmBridge.resetAll());
     _prefs.setString('tvbox_douban_hot', '1');
     state = state.copyWith(
       configs: const [],
       clearCurrentConfigId: true,
       currentConfigUrl: '',
       sites: const [],
+      spiderJar: '',
       activeSiteKey: kBuiltinDoubanSiteKey,
       defaultSiteKey: '',
+      sitePings: const {},
+      spiderFilters: const {},
+      spiderFilterSel: const {},
       doubanHotEnabled: true,
       categories: const [],
       activeCategoryId: '',
       videos: const [],
       footerText: '',
       clearCurrentDetail: true,
+      jvmStatus: _buildJvmStatus(),
     );
     unawaited(loadHome());
   }
@@ -1206,9 +1218,11 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(sitePings: out);
     if (todo.isEmpty) return;
 
+    final cfgAtStart = state.currentConfigId;
     var cursor = 0;
     Future<void> worker() async {
       while (cursor < todo.length) {
+        if (!mounted || state.currentConfigId != cfgAtStart) return;
         final s = todo[cursor++];
         final t0 = DateTime.now();
         var ok = false;
@@ -1219,6 +1233,7 @@ class AppController extends StateNotifier<AppState> {
         } catch (_) {
           ok = false;
         }
+        if (!mounted || state.currentConfigId != cfgAtStart) return;
         final ms = DateTime.now().difference(t0).inMilliseconds;
         _sitePingCache[s.key] = (ms: ms, ok: ok, dex: false, ts: DateTime.now());
         out[s.key] = SitePing(ms: ms, ok: ok);
@@ -1243,8 +1258,10 @@ class AppController extends StateNotifier<AppState> {
     if (pending.isEmpty) return;
 
     _spiderPingRunning = true;
+    final cfgAtStart = state.currentConfigId;
     try {
       for (final s in pending) {
+        if (!mounted || state.currentConfigId != cfgAtStart) break;
         final t0 = DateTime.now();
         var ok = false;
         try {
@@ -1254,6 +1271,7 @@ class AppController extends StateNotifier<AppState> {
         } catch (_) {
           ok = false;
         }
+        if (!mounted || state.currentConfigId != cfgAtStart) break;
         final ms = DateTime.now().difference(t0).inMilliseconds;
         _sitePingCache[s.key] = (ms: ms, ok: ok, dex: true, ts: DateTime.now());
         final next = Map<String, SitePing>.from(state.sitePings);
@@ -1344,7 +1362,8 @@ class AppController extends StateNotifier<AppState> {
       final home = site.isDexSpider
           ? await SpiderEngine.home(site, site.effectiveJar(state.spiderJar))
           : await CmsEngine.getHome(site);
-      if (myHomeSeq != _homeSeq ||
+      if (!mounted ||
+          myHomeSeq != _homeSeq ||
           siteAtStart != state.activeSiteKey ||
           state.listMode != ListMode.category) {
         return;
@@ -1403,6 +1422,10 @@ class AppController extends StateNotifier<AppState> {
     _catScanWatcher?.cancel();
     var tries = 0;
     _catScanWatcher = Timer.periodic(const Duration(seconds: 3), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
       tries++;
       if (state.activeSiteKey != siteKey || tries > 40) {
         t.cancel();
@@ -1855,7 +1878,7 @@ class AppController extends StateNotifier<AppState> {
           ? await SpiderEngine.search(
               site, wd, 1, site.effectiveJar(state.spiderJar))
           : await CmsEngine.search(site, wd, 1);
-      if (mySeq != _searchSeq) return;
+      if (!mounted || mySeq != _searchSeq) return;
       final favKeys = _favoriteKeySet();
       for (final v in list) {
         v.faved = favKeys.contains('${site.key}|${v.vodId}');
@@ -1869,7 +1892,7 @@ class AppController extends StateNotifier<AppState> {
         footerText: '搜索结果 ${list.length} 部',
       );
     } catch (e) {
-      if (mySeq != _searchSeq) return;
+      if (!mounted || mySeq != _searchSeq) return;
       state = state.copyWith(
         listLoading: false,
         statusMessage: '搜索失败: $e',
@@ -2625,7 +2648,7 @@ class AppController extends StateNotifier<AppState> {
     try {
       final loaded =
           await loadDetailForPlay(id, siteKey: siteKey, vodName: vodName);
-      if (myDetailSeq != _detailSeq || !state.playerOpen) return;
+      if (!mounted || myDetailSeq != _detailSeq || !state.playerOpen) return;
 
       final fullDetail = loaded.detail;
       if (fullDetail == null || fullDetail.playSources.isEmpty) {
@@ -2658,7 +2681,7 @@ class AppController extends StateNotifier<AppState> {
         unawaited(loadAllSources(fullDetail.vodName, fullDetail.siteKey));
       }
     } catch (e) {
-      if (myDetailSeq != _detailSeq) return;
+      if (!mounted || myDetailSeq != _detailSeq) return;
       _pendingEpIdx = null;
       _pendingPos = null;
       await _handlePlaybackFailure(
@@ -3214,7 +3237,7 @@ class AppController extends StateNotifier<AppState> {
         finalUrl,
         headers: _mediaHeaders,
       );
-      if (myToken != _playToken) return;
+      if (!mounted || myToken != _playToken) return;
       if (fallback != null) {
         adTotalDur = fallback.duration;
         adRanges = fallback.ranges;
@@ -3279,7 +3302,7 @@ class AppController extends StateNotifier<AppState> {
         start: effectiveResume,
         cacheSecs: state.cacheSecs,
         headers: _mediaHeaders,
-        headerOriginUrl: finalUrl,
+        headerOriginUrl: hlsResult?.source ?? finalUrl,
         hwdecMode: state.hwdecMode,
         renderResMode: state.renderResMode,
       );
@@ -3327,7 +3350,7 @@ class AppController extends StateNotifier<AppState> {
     bool isHls = false,
   }) async {
     if (hlsResult != null) {
-      if (myToken != _playToken || !state.playerOpen) return;
+      if (!mounted || myToken != _playToken || !state.playerOpen) return;
       final totalSegs =
           hlsResult.chunks.fold<int>(0, (sum, c) => sum + c.n);
       state = state.copyWith(
@@ -3345,7 +3368,7 @@ class AppController extends StateNotifier<AppState> {
       headers: _mediaHeaders,
       forceHls: isHls,
     );
-    if (myToken != _playToken || !state.playerOpen) return;
+    if (!mounted || myToken != _playToken || !state.playerOpen) return;
     state = state.copyWith(lastProbe: p);
   }
 
@@ -3477,7 +3500,7 @@ class AppController extends StateNotifier<AppState> {
       _tailSkipTimer?.cancel();
       _tailSkipTimer = Timer(const Duration(seconds: 8), () {
         _tailSkipTimer = null;
-        if (myToken != _playToken || !state.playerOpen) return;
+        if (!mounted || myToken != _playToken || !state.playerOpen) return;
         if (state.mpv.paused) return;
         if (state.mpv.position < from + 1) playNextEpisode();
       });
@@ -4296,6 +4319,7 @@ class AppController extends StateNotifier<AppState> {
 
   Future<void> _refreshMpvMetaOnce() async {
     final meta = await mpvService.readProps();
+    if (!mounted) return;
     state = state.copyWith(mpvMeta: meta);
   }
 
@@ -4354,7 +4378,9 @@ class AppController extends StateNotifier<AppState> {
     _prefs.setString('tvbox_render_res', res);
     state = state.copyWith(renderResMode: res);
     unawaited(mpvService.setRenderResMode(res));
-    Future.delayed(const Duration(milliseconds: 250), _refreshMpvMetaOnce);
+    Future.delayed(const Duration(milliseconds: 250), () {
+      if (mounted) unawaited(_refreshMpvMetaOnce());
+    });
     const labels = {'auto': '跟随窗口', '720': '720p', '1080': '1080p'};
     showToast('渲染分辨率：${labels[res] ?? res}', 2500);
   }
@@ -4385,6 +4411,7 @@ class AppController extends StateNotifier<AppState> {
 
   Future<void> refreshTracks() async {
     final res = await mpvService.getTracks();
+    if (!mounted) return;
     state = state.copyWith(
       tracks: res.list,
       currentSubId: res.sid,
@@ -4407,7 +4434,9 @@ class AppController extends StateNotifier<AppState> {
   Future<void> addExternalSubtitle(String path) async {
     await mpvService.addExternalSubtitle(path);
     showToast('外挂字幕已加载', 2000);
-    Future.delayed(const Duration(milliseconds: 600), refreshTracks);
+    Future.delayed(const Duration(milliseconds: 600), () {
+      if (mounted && state.playerOpen) unawaited(refreshTracks());
+    });
   }
 
   void setExternalPlayer(String id) {
@@ -4581,7 +4610,17 @@ class AppController extends StateNotifier<AppState> {
       if (!mounted) return false;
       if (r.action == 'installer') {
         showToast('安装程序即将弹出，按提示完成安装，装完会自动启动新版本', 8000);
-        Future.delayed(const Duration(milliseconds: 1200), () {
+        Future.delayed(const Duration(milliseconds: 1200), () async {
+          try {
+            saveHistory(force: true);
+            await WindowStateService.saveNow();
+            await mpvService.dispose();
+          } catch (_) {}
+          JvmBridge.stop();
+          try {
+            await LocalHttpServer.stop();
+          } catch (_) {}
+          TvboxDb.close();
           exit(0);
         });
       } else {
