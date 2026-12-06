@@ -5,6 +5,24 @@
 
 ---
 
+## v3.18.53
+- **版本**：`3.18.53`
+- **日期**：`2026-12-06`
+- **标题**：对齐起播请求头兜底、免分片中转与原生 libmpv 缓冲参数，提升 Seek 与缓冲吞吐
+- **背景**：同源同剧对比 KimBoKu 时，拖进度条或缓冲期网络速度在 KimBoKu 可跑满 `10 MB/s`，而在 KimBoxTV 常被限制在 `< 2 MB/s`。排查发现三类原因：（1）无显式请求头的站源会以 `Lavf` 默认 UA 且无 `Referer` 请求 CDN，易触发限速；（2）带非凭据头（仅 UA/Referer）的 HLS 会触发 `HlsAdFilter.proxyUris` 把所有 `.ts` 分片重写走 Dart `/api/seg`（`Dio` 单线程拷贝转发）而非 `mpv` 原生直连；（3）原生 `NativeMpvHost` 缺少 `demuxer-lavf-o`（`seg_max_retry=5` 与 `httpproxy` 白名单）、`cache-on-disk=yes`、`network-timeout=60`、`hr-seek=yes` 及系统代理 `http-proxy` 下发。
+- **改动**：
+  - **浏览器请求头兜底与系统代理识别（`lib/core/playback_network.dart`、`lib/core/mpv_player_service.dart`、`lib/core/app_controller.dart`）**：
+    - 对远端 HTTP/HTTPS 起播（即使经本地 `.m3u8` 代理，仍按原始源地址推导）在站点未指定时自动补齐 Chrome `User-Agent` 与来源站 `Referer`；
+    - 读取 Windows 系统代理并按本地回环清空 / 远端下发 `http-proxy`，开启系统代理时远端 HLS 自动绕过本地 `.m3u8` 回环代理并保留 `analyzeAdsFallback` 跳过兜底；同步让 `LocalHttpServer._dio` 适配器跟随系统代理。
+  - **非凭据 HLS 分片免 Dart 中转（`lib/core/local_http_server.dart`）**：
+    - `LocalHttpServer.prepareHls()` 仍完整执行广告识别与 `.m3u8` 剪辑，仅在请求头包含 `Cookie` / `Authorization` 时走 `/api/seg` 分片代理以保障跨域凭据剥离，常规带 UA/Referer 源的分片一律保持 CDN 直连；同时本地 `.m3u8` 显式输出 `Content-Length` 并关闭 `autoCompress`。
+  - **对齐原生 `NativeMpvHost` 与纹理引擎 `libmpv` 参数（`windows/runner/native_mpv_host.h`、`windows/runner/native_mpv_host.cpp`、`lib/core/mpv_player_service.dart`）**：
+    - 补齐 `cache=yes`、`cache-on-disk=yes`、`cache-pause-wait=1`、`hr-seek=yes`、`hr-seek-framedrop=no`、`network-timeout=60`、`demuxer-lavf-o`（含 `seg_max_retry=5` 与 `httpproxy` 协议白名单），将 `demuxer-max-bytes` 下限抬升至 `64 MiB`，并在 `open` 通道支持 `httpProxy` 下发。
+- **验证**：在 `test/widget_test.dart` 新增浏览器头兜底、系统代理、非凭据 HLS 免 `/api/seg` 中转且保持广告剪辑、以及 `MpvPlayerService.open` 通道转发单测；`flutter analyze` 无告警，`flutter test` 83 项全通过；Release 构建验证 C++ 与 Flutter 链路编译通过。
+- **已知边界 / 回滚方式**：带 `Cookie`/`Authorization` 的少数源仍会走 `/api/seg` 以防止跨域泄露凭据；开启系统代理时 `mpv` 全局 `http-proxy` 会自动避开回环 `.m3u8` 代理并改走跳过检测兜底。回滚本提交即可恢复原行为。
+
+---
+
 ## v3.18.52
 - **版本**：`3.18.52`
 - **日期**：`2026-12-05`

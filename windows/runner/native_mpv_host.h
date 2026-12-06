@@ -45,7 +45,9 @@ class NativeMpvHost {
                  double start_sec,
                  int cache_secs,
                  const std::vector<std::string>& headers,
-                 const std::string& hwdec_mode);
+                 const std::string& hwdec_mode,
+                 bool has_http_proxy,
+                 const std::string& http_proxy);
   void ApplyHwdec(const std::string& mode);
   void StopPlayback();
   void SetPaused(bool paused);

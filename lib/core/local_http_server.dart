@@ -4,8 +4,10 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'hls_ad_filter.dart';
 import 'models.dart';
+import 'playback_network.dart';
 
 class LocalHttpServer {
   LocalHttpServer._();
@@ -43,13 +45,38 @@ class LocalHttpServer {
     return 'http://127.0.0.1:$port/api/spider-jar/$token.jar$suffix';
   }
 
-  static final Dio _dio = Dio(
-    BaseOptions(
-      followRedirects: true,
-      maxRedirects: 5,
-      validateStatus: (_) => true,
-    ),
-  );
+  static IOHttpClientAdapter _buildHttpAdapter() {
+    return IOHttpClientAdapter(
+      createHttpClient: () {
+        final client = HttpClient();
+        client.idleTimeout = const Duration(seconds: 3);
+        client.findProxy = (uri) {
+          if (PlaybackNetwork.isLoopbackHost(uri.host)) return 'DIRECT';
+          final proxy = PlaybackNetwork.systemProxy();
+          if (proxy == null || proxy.isEmpty) return 'DIRECT';
+          return 'PROXY $proxy; DIRECT';
+        };
+        return client;
+      },
+    );
+  }
+
+  static final Dio _dio = () {
+    final dio = Dio(
+      BaseOptions(
+        followRedirects: true,
+        maxRedirects: 5,
+        validateStatus: (_) => true,
+      ),
+    );
+    dio.httpClientAdapter = _buildHttpAdapter();
+    return dio;
+  }();
+
+  static void resetHttpClientForTest() {
+    _dio.httpClientAdapter.close(force: true);
+    _dio.httpClientAdapter = _buildHttpAdapter();
+  }
 
   static bool _isSameOrSubHost(String a, String b) {
     final la = a.toLowerCase();
@@ -122,6 +149,7 @@ class LocalHttpServer {
   static Future<void> start() async {
     if (_server != null) return;
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server!.autoCompress = false;
     port = _server!.port;
     _server!.listen(_handleRequest);
   }
@@ -149,7 +177,9 @@ class LocalHttpServer {
         }
         req.response.headers.set('Content-Type', 'application/vnd.apple.mpegurl');
         req.response.headers.set('Cache-Control', 'no-store');
-        req.response.write(hit.text);
+        final bytes = utf8.encode(hit.text);
+        req.response.contentLength = bytes.length;
+        req.response.add(bytes);
         await req.response.close();
         return;
       }
@@ -666,7 +696,7 @@ class LocalHttpServer {
       }
     }
 
-    if (extraHeaders.isNotEmpty) {
+    if (PlaybackNetwork.hasCredentialHeaders(extraHeaders)) {
       served = HlsAdFilter.proxyUris(
         served,
         extraHeaders,

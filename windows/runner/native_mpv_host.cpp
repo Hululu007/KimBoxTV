@@ -323,6 +323,17 @@ bool NativeMpvHost::EnsureMpvCreated() {
     g_procs.set_option_string(c, "audio-client-name", "KimBoxTV");
     g_procs.set_option_string(c, "audio-pitch-correction", "no");
     g_procs.set_option_string(c, "sub-auto", "fuzzy");
+    g_procs.set_option_string(c, "cache", "yes");
+    g_procs.set_option_string(c, "cache-on-disk", "yes");
+    g_procs.set_option_string(c, "cache-pause-wait", "1");
+    g_procs.set_option_string(c, "hr-seek", "yes");
+    g_procs.set_option_string(c, "hr-seek-framedrop", "no");
+    g_procs.set_option_string(c, "network-timeout", "60");
+    g_procs.set_option_string(
+        c, "demuxer-lavf-o",
+        "seg_max_retry=5,strict=experimental,allowed_extensions=ALL,"
+        "protocol_whitelist=[udp,rtp,tcp,tls,data,file,http,https,crypto,"
+        "httpproxy]");
     g_procs.request_log_messages(c, "info");
 
     if (g_procs.initialize(c) < 0) {
@@ -606,7 +617,9 @@ bool NativeMpvHost::OpenMedia(const std::string& url,
                               double start_sec,
                               int cache_secs,
                               const std::vector<std::string>& headers,
-                              const std::string& hwdec_mode) {
+                              const std::string& hwdec_mode,
+                              bool has_http_proxy,
+                              const std::string& http_proxy) {
   hwdec_mode_ = hwdec_mode.empty() ? "auto" : hwdec_mode;
   if (!EnsureMpvCreated()) return false;
 
@@ -624,7 +637,7 @@ bool NativeMpvHost::OpenMedia(const std::string& url,
   g_procs.set_property_string(ctx_, "cache", "yes");
   g_procs.set_property_string(ctx_, "cache-secs", secs_buf);
   const int64_t max_bytes = std::clamp<int64_t>(
-      static_cast<int64_t>(secs * 0.75 * 1024 * 1024), 32LL * 1024 * 1024,
+      static_cast<int64_t>(secs * 0.75 * 1024 * 1024), 64LL * 1024 * 1024,
       512LL * 1024 * 1024);
   char bytes_buf[32];
   std::snprintf(bytes_buf, sizeof(bytes_buf), "%lld",
@@ -633,6 +646,9 @@ bool NativeMpvHost::OpenMedia(const std::string& url,
   std::snprintf(bytes_buf, sizeof(bytes_buf), "%lld",
                 static_cast<long long>(max_bytes / 2));
   g_procs.set_property_string(ctx_, "demuxer-max-back-bytes", bytes_buf);
+  if (has_http_proxy) {
+    g_procs.set_property_string(ctx_, "http-proxy", http_proxy.c_str());
+  }
 
   // Set custom HTTP headers using MPV_FORMAT_NODE_ARRAY to safely preserve commas/colons.
   if (headers.empty()) {
@@ -1079,7 +1095,10 @@ void NativeMpvHost::HandleMethodCall(
         }
       }
     }
-    bool ok = OpenMedia(url, title, start, cache_secs, hdrs, hwdec_mode);
+    std::string http_proxy;
+    const bool has_http_proxy = GetStringArg(args, "httpProxy", &http_proxy);
+    bool ok = OpenMedia(url, title, start, cache_secs, hdrs, hwdec_mode,
+                        has_http_proxy, http_proxy);
     result->Success(flutter::EncodableValue(ok));
     return;
   }

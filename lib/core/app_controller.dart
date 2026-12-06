@@ -18,6 +18,7 @@ import 'local_http_server.dart';
 import 'models.dart';
 import 'mpv_player_service.dart';
 import 'paths.dart';
+import 'playback_network.dart';
 import 'player_launcher.dart';
 import 'poster_disk_cache.dart';
 import 'settings_store.dart';
@@ -125,7 +126,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.52',
+    this.version = '3.18.53',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -197,7 +198,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.52',
+      current: '3.18.53',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -3179,7 +3180,12 @@ class AppController extends StateNotifier<AppState> {
       if (kind == 'hls') isHls = true;
     }
 
-    if (isHls && state.adFilterEnabled) {
+    final bypassHlsProxy = PlaybackNetwork.shouldBypassHlsLocalProxy(
+      url: finalUrl,
+      systemProxy: PlaybackNetwork.systemProxy(),
+    );
+
+    if (isHls && state.adFilterEnabled && !bypassHlsProxy) {
       try {
         final wantCut = state.adMode == 'cut';
         hlsResult = await LocalHttpServer.prepareHls(
@@ -3273,6 +3279,7 @@ class AppController extends StateNotifier<AppState> {
         start: effectiveResume,
         cacheSecs: state.cacheSecs,
         headers: _mediaHeaders,
+        headerOriginUrl: finalUrl,
         hwdecMode: state.hwdecMode,
         renderResMode: state.renderResMode,
       );

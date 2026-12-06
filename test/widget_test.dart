@@ -18,6 +18,7 @@ import 'package:kimbox_tv/core/local_http_server.dart';
 import 'package:kimbox_tv/core/models.dart';
 import 'package:kimbox_tv/core/mpv_player_service.dart';
 import 'package:kimbox_tv/core/paths.dart';
+import 'package:kimbox_tv/core/playback_network.dart';
 import 'package:kimbox_tv/core/poster_disk_cache.dart';
 import 'package:kimbox_tv/core/search_suggest_service.dart';
 import 'package:kimbox_tv/core/settings_store.dart';
@@ -4205,6 +4206,211 @@ void main() {
         expect(find.text('动作大片 1'), findsOneWidget);
       },
     );
+  });
+
+  group('Playback network parity (headers, proxy, no-seg-proxy)', () {
+    tearDown(() {
+      PlaybackNetwork.systemProxyOverride = null;
+      PlaybackNetwork.clearSystemProxyCacheForTest();
+    });
+
+    test('withBrowserHeaderFallbacks fills UA & Referer for remote URLs only',
+        () {
+      final remote = PlaybackNetwork.withBrowserHeaderFallbacks(
+        null,
+        'https://cdn.example.com:8443/live/index.m3u8',
+      );
+      expect(remote['User-Agent'], PlaybackNetwork.defaultPlaybackUserAgent);
+      expect(remote['Referer'], 'https://cdn.example.com:8443/');
+
+      final preserved = PlaybackNetwork.withBrowserHeaderFallbacks(
+        const {'user-agent': 'CustomUA/2.0', 'referer': 'https://keep.me/'},
+        'https://cdn.example.com/v.mp4',
+      );
+      expect(preserved['user-agent'], 'CustomUA/2.0');
+      expect(preserved['referer'], 'https://keep.me/');
+      expect(preserved.containsKey('User-Agent'), false);
+      expect(preserved.containsKey('Referer'), false);
+
+      final loopback = PlaybackNetwork.withBrowserHeaderFallbacks(
+        const {'X-Test': '1'},
+        'http://127.0.0.1:9978/proxy?url=abc',
+      );
+      expect(loopback, const {'X-Test': '1'});
+    });
+
+    test('hasCredentialHeaders & proxy helpers handle credentials and system proxy',
+        () {
+      expect(PlaybackNetwork.hasCredentialHeaders(null), false);
+      expect(
+        PlaybackNetwork.hasCredentialHeaders(
+          const {'User-Agent': 'Chrome', 'Referer': 'https://a.example/'},
+        ),
+        false,
+      );
+      expect(
+        PlaybackNetwork.hasCredentialHeaders(const {'Cookie': 'sid=1'}),
+        true,
+      );
+      expect(
+        PlaybackNetwork.hasCredentialHeaders(
+            const {'authorization': 'Bearer tok'}),
+        true,
+      );
+
+      expect(PlaybackNetwork.parseProxyServer('127.0.0.1:7890'), '127.0.0.1:7890');
+      expect(
+        PlaybackNetwork.parseProxyServer('http=127.0.0.1:7890;https=127.0.0.1:7891'),
+        '127.0.0.1:7891',
+      );
+      expect(
+        PlaybackNetwork.parseProxyServer('http://127.0.0.1:7890/'),
+        '127.0.0.1:7890',
+      );
+      expect(PlaybackNetwork.parseProxyServer('bad proxy value'), isNull);
+
+      expect(
+        PlaybackNetwork.resolvePlaybackHttpProxy(
+          playUrl: 'http://127.0.0.1:5000/api/hls/abc.m3u8',
+          systemProxy: '127.0.0.1:7890',
+        ),
+        '',
+      );
+      expect(
+        PlaybackNetwork.resolvePlaybackHttpProxy(
+          playUrl: 'https://cdn.example.com/v.m3u8',
+          systemProxy: '127.0.0.1:7890',
+        ),
+        'http://127.0.0.1:7890',
+      );
+      expect(
+        PlaybackNetwork.resolvePlaybackHttpProxy(
+          playUrl: 'https://cdn.example.com/v.m3u8',
+          systemProxy: null,
+        ),
+        isNull,
+      );
+
+      expect(
+        PlaybackNetwork.shouldBypassHlsLocalProxy(
+          url: 'https://cdn.example.com/v.m3u8',
+          systemProxy: '127.0.0.1:7890',
+        ),
+        true,
+      );
+      expect(
+        PlaybackNetwork.shouldBypassHlsLocalProxy(
+          url: 'http://127.0.0.1:9978/local.m3u8',
+          systemProxy: '127.0.0.1:7890',
+        ),
+        false,
+      );
+    });
+
+    test('prepareHls skips /api/seg proxying for UA/Referer-only playlists while keeping ad cutting',
+        () async {
+      final prevHttpOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      LocalHttpServer.resetHttpClientForTest();
+      addTearDown(() {
+        HttpOverrides.global = prevHttpOverrides;
+        LocalHttpServer.resetHttpClientForTest();
+      });
+      PlaybackNetwork.systemProxyOverride = () => null;
+      final segLines = List.generate(
+        50,
+        (i) => '#EXTINF:5.0,\nhttps://cdn.example.com/main_$i.ts',
+      ).join('\n');
+      final adLines = List.generate(
+        3,
+        (i) => '#EXTINF:5.0,\nhttps://ad.example.com/ad_$i.ts',
+      ).join('\n');
+      final m3u8 = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n'
+          '$segLines\n'
+          '#EXT-X-DISCONTINUITY\n$adLines\n'
+          '#EXT-X-DISCONTINUITY\n$segLines\n'
+          '#EXT-X-ENDLIST\n';
+
+      final mockCdn = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => mockCdn.close(force: true));
+      mockCdn.listen((req) async {
+        req.response.headers.contentType =
+            ContentType('application', 'vnd.apple.mpegurl');
+        req.response.write(m3u8);
+        await req.response.close();
+      });
+
+      final sourceUrl = 'http://127.0.0.1:${mockCdn.port}/index.m3u8';
+      final uaOnly = await LocalHttpServer.prepareHls(
+        sourceUrl,
+        headers: const {'Referer': 'https://site.example/'},
+      );
+      expect(uaOnly, isNotNull);
+      expect(uaOnly!.cut, true);
+      expect(uaOnly.cuts.length, 1);
+
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final req1 = await client.getUrl(Uri.parse(uaOnly.absoluteUrl));
+      final resp1 = await req1.close();
+      final body1 = await utf8.decodeStream(resp1);
+      expect(body1.contains('https://cdn.example.com/main_0.ts'), true);
+      expect(body1.contains('/api/seg?u='), false);
+      expect(body1.contains('ad_0.ts'), false);
+
+      final withCookie = await LocalHttpServer.prepareHls(
+        sourceUrl,
+        headers: const {'Cookie': 'sid=secret', 'Referer': 'https://site.example/'},
+      );
+      expect(withCookie, isNotNull);
+      final req2 = await client.getUrl(Uri.parse(withCookie!.absoluteUrl));
+      final resp2 = await req2.close();
+      final body2 = await utf8.decodeStream(resp2);
+      expect(body2.contains('/api/seg?u='), true);
+    });
+
+    test('MpvPlayerService open forwards browser fallbacks, headerOriginUrl and httpProxy',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('kimbox/native_mpv');
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'open') return true;
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final mpv = MpvPlayerService();
+      PlaybackNetwork.systemProxyOverride = () => '127.0.0.1:7890';
+
+      await mpv.open(
+        url: 'http://127.0.0.1:5000/api/hls/tok.m3u8',
+        title: 'Test',
+        headerOriginUrl: 'https://cdn.example.com:8443/v/1.m3u8',
+      );
+      final call1 = calls.lastWhere((c) => c.method == 'open');
+      final args1 = Map<Object?, Object?>.from(call1.arguments as Map);
+      final hdrs1 = List<String>.from(args1['headers'] as List);
+      expect(
+        hdrs1.any((h) => h.startsWith('User-Agent: Mozilla/5.0')),
+        true,
+      );
+      expect(hdrs1.contains('Referer: https://cdn.example.com:8443/'), true);
+      expect(args1['httpProxy'], '');
+
+      await mpv.open(
+        url: 'https://cdn.example.com/direct.m3u8',
+        title: 'Direct',
+      );
+      final call2 = calls.lastWhere((c) => c.method == 'open');
+      final args2 = Map<Object?, Object?>.from(call2.arguments as Map);
+      expect(args2['httpProxy'], 'http://127.0.0.1:7890');
+    });
   });
 }
 

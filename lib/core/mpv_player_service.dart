@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'app_logger.dart';
+import 'playback_network.dart';
 
 class MpvTrackItem {
   final String type; // 'sub' | 'audio' | 'video'
@@ -321,6 +322,7 @@ class MpvPlayerService {
         libass: true,
         bufferSize: 64 * 1024 * 1024,
         logLevel: MPVLogLevel.warn,
+        protocolWhitelist: PlaybackNetwork.mpvProtocolWhitelist,
       ),
     );
     _videoController = VideoController(_player!);
@@ -555,6 +557,7 @@ class MpvPlayerService {
     double start = 0,
     int cacheSecs = 120,
     Map<String, String>? headers,
+    String? headerOriginUrl,
     String hwdecMode = 'auto',
     String renderResMode = 'auto',
   }) async {
@@ -578,21 +581,31 @@ class MpvPlayerService {
     _nativeEndReason = null;
     _textureErrorMessage = '';
 
+    final effectiveHeaders = PlaybackNetwork.withBrowserHeaderFallbacks(
+      headers,
+      headerOriginUrl ?? url,
+    );
+    final httpProxy = PlaybackNetwork.resolvePlaybackHttpProxy(
+      playUrl: url,
+      systemProxy: PlaybackNetwork.systemProxy(),
+    );
+
     if (isNativeEngine) {
       final headerList = <String>[
-        if (headers != null)
-          for (final e in headers.entries)
-            if (e.key.trim().isNotEmpty && e.value.trim().isNotEmpty)
-              '${e.key.trim()}: ${e.value.trim()}',
+        for (final e in effectiveHeaders.entries)
+          if (e.key.trim().isNotEmpty && e.value.trim().isNotEmpty)
+            '${e.key.trim()}: ${e.value.trim()}',
       ];
-      final ok = await _nativeChannel.invokeMethod<bool>('open', {
-            'url': url,
-            'title': title,
-            'start': startPos,
-            'cacheSecs': cacheSecs,
-            'headers': headerList,
-            'hwdecMode': hwdecMode,
-          }) ??
+      final payload = <String, dynamic>{
+        'url': url,
+        'title': title,
+        'start': startPos,
+        'cacheSecs': cacheSecs,
+        'headers': headerList,
+        'hwdecMode': hwdecMode,
+      };
+      if (httpProxy != null) payload['httpProxy'] = httpProxy;
+      final ok = await _nativeChannel.invokeMethod<bool>('open', payload) ??
           false;
       if (!ok) {
         if (op == _opSeq) _playbackStarted = false;
@@ -624,11 +637,18 @@ class MpvPlayerService {
 
     final secs = cacheSecs.clamp(5, 600);
     await _applyNativeOpt('cache', 'yes');
+    await _applyNativeOpt('cache-on-disk', 'yes');
+    await _applyNativeOpt('cache-pause-wait', '1');
+    await _applyNativeOpt('network-timeout', '60');
+    await _applyNativeOpt('demuxer-lavf-o', PlaybackNetwork.mpvDemuxerLavfOptions);
     await _applyNativeOpt('cache-secs', '$secs');
     const mb = 1024 * 1024;
-    final maxBytes = (secs * 0.75 * mb).round().clamp(32 * mb, 512 * mb);
+    final maxBytes = (secs * 0.75 * mb).round().clamp(64 * mb, 512 * mb);
     await _applyNativeOpt('demuxer-max-bytes', '$maxBytes');
     await _applyNativeOpt('demuxer-max-back-bytes', '${maxBytes ~/ 2}');
+    if (httpProxy != null) {
+      await _applyNativeOpt('http-proxy', httpProxy);
+    }
 
     final startDur = startPos > 0
         ? Duration(milliseconds: (startPos * 1000).round())
@@ -638,7 +658,7 @@ class MpvPlayerService {
     await player.open(
       Media(
         url,
-        httpHeaders: headers,
+        httpHeaders: effectiveHeaders.isEmpty ? null : effectiveHeaders,
         start: startDur,
       ),
       play: true,
