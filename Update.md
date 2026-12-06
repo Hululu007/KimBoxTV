@@ -5,6 +5,19 @@
 
 ---
 
+## v3.18.56
+- **版本**：`3.18.56`
+- **日期**：`2026-12-06`
+- **标题**：修复纹理兼容模式下左上角 OSD 丢失第 3 行分辨率与渲染后端信息的问题
+- **背景**：切换到「纹理兼容 (ANGLE)」模式按 `i` 打开信息层（OSD）时，左上角仅显示片名与站源两行，第 3 行分辨率、渲染后端（`H/W(ANGLE)`）与解码方式被截断丢失，而原生直出模式（ASS 叠层）正常显示 3 行。排查发现 `lib/ui/player_view.dart` 中纹理模式 `_buildOsd()` 给 `osd.topLeft` 硬编码了 `maxLines: 2`，导致包含 3 行的文本被 `TextOverflow.ellipsis` 裁掉第 3 行。
+- **改动**：
+  - **放宽纹理模式 OSD 左上角行数限制（`lib/ui/player_view.dart`）**：
+    - 抽出 `PlayerView.buildOsdLayer()` 并将其左上角 `Text` 的 `maxLines` 从 `2` 调整为 `4`，完整展示片名、站源线路与分辨率/渲染后端/硬解状态 3 行信息（兼顾较长片名折行时不挤掉第 3 行）。
+- **验证**：在 `test/widget_test.dart` 新增纹理 OSD 3 行完整渲染与 `didExceedMaxLines == false` Widget 测试；`dart analyze` 零问题，`flutter test` 全通过。
+- **已知边界 / 回滚方式**：仅调整纹理模式 Flutter OSD 叠层行数上限，不影响原生直出 ASS 叠层；回滚本提交即可恢复原行为。
+
+---
+
 ## v3.18.55
 - **版本**：`3.18.55`
 - **日期**：`2026-12-06`

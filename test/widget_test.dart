@@ -4569,6 +4569,36 @@ void main() {
         'http://127.0.0.1:${server.port}/v/stream.m3u8?a=1&b=2',
       );
     });
+
+    testWidgets('PlayerView texture OSD renders all 3 top-left lines without truncation',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const topLeft3Lines =
+          '侦战 - HD\n👽TV-暴风采集👽 · bfzym3u8\n1920 × 800 · H/W(ANGLE) · d3d11va';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayerView.buildOsdLayer(
+              topLeft: topLeft3Lines,
+              topRight: '14:33:00',
+              bottomLeft: '0:12 / 90:00',
+              bottomRight: '5.2 MB/s  缓冲 12.0s',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final textWidget = tester.widget<Text>(find.text(topLeft3Lines));
+      expect(textWidget.maxLines, greaterThanOrEqualTo(3));
+      final renderParagraph =
+          tester.renderObject(find.text(topLeft3Lines)) as dynamic;
+      expect(renderParagraph.didExceedMaxLines, false);
+    });
   });
 }
 

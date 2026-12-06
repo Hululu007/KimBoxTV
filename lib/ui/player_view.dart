@@ -13,6 +13,48 @@ import 'widgets/common_widgets.dart';
 class PlayerView extends ConsumerStatefulWidget {
   const PlayerView({super.key});
 
+  @visibleForTesting
+  static Widget buildOsdLayer({
+    required String topLeft,
+    required String topRight,
+    required String bottomLeft,
+    required String bottomRight,
+  }) {
+    const osdStyle = TextStyle(
+      color: Colors.white,
+      fontFamily: 'Consolas',
+      fontSize: 17,
+      fontWeight: FontWeight.w500,
+      height: 1.4,
+      shadows: [
+        Shadow(color: Color(0xF2000000), blurRadius: 2),
+        Shadow(color: Color(0xD9000000), blurRadius: 5),
+        Shadow(color: Color(0xE6000000), blurRadius: 3, offset: Offset(0, 1)),
+      ],
+    );
+
+    return IgnorePointer(
+      child: Stack(
+        children: [
+          Positioned(
+            top: 14,
+            left: 16,
+            right: 110,
+            child: Text(
+              topLeft,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: osdStyle,
+            ),
+          ),
+          Positioned(top: 14, right: 16, child: Text(topRight, style: osdStyle)),
+          Positioned(bottom: 26, left: 16, child: Text(bottomLeft, style: osdStyle)),
+          Positioned(bottom: 26, right: 16, child: Text(bottomRight, style: osdStyle)),
+        ],
+      ),
+    );
+  }
+
   @override
   ConsumerState<PlayerView> createState() => _PlayerViewState();
 }
@@ -665,39 +707,11 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
 
   Widget _buildOsd(AppState st, AppController ctrl) {
     final osd = _composeOsdStrings(st, ctrl);
-
-    const osdStyle = TextStyle(
-      color: Colors.white,
-      fontFamily: 'Consolas',
-      fontSize: 17,
-      fontWeight: FontWeight.w500,
-      height: 1.4,
-      shadows: [
-        Shadow(color: Color(0xF2000000), blurRadius: 2),
-        Shadow(color: Color(0xD9000000), blurRadius: 5),
-        Shadow(color: Color(0xE6000000), blurRadius: 3, offset: Offset(0, 1)),
-      ],
-    );
-
-    return IgnorePointer(
-      child: Stack(
-        children: [
-          Positioned(
-            top: 14,
-            left: 16,
-            right: 110,
-            child: Text(
-              osd.topLeft,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: osdStyle,
-            ),
-          ),
-          Positioned(top: 14, right: 16, child: Text(osd.topRight, style: osdStyle)),
-          Positioned(bottom: 26, left: 16, child: Text(osd.bottomLeft, style: osdStyle)),
-          Positioned(bottom: 26, right: 16, child: Text(osd.bottomRight, style: osdStyle)),
-        ],
-      ),
+    return PlayerView.buildOsdLayer(
+      topLeft: osd.topLeft,
+      topRight: osd.topRight,
+      bottomLeft: osd.bottomLeft,
+      bottomRight: osd.bottomRight,
     );
   }
 
