@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/app_controller.dart';
 import '../../core/models.dart';
@@ -11,6 +13,7 @@ Future<void> showVodDetailModal(
   BuildContext context, {
   required VideoItem item,
   VideoDetail? preloadedDetail,
+  bool playbackMode = false,
 }) {
   return showDialog<void>(
     context: context,
@@ -18,6 +21,7 @@ Future<void> showVodDetailModal(
     builder: (ctx) => _VodDetailDialog(
       item: item,
       preloadedDetail: preloadedDetail,
+      playbackMode: playbackMode,
     ),
   );
 }
@@ -25,10 +29,12 @@ Future<void> showVodDetailModal(
 class _VodDetailDialog extends ConsumerStatefulWidget {
   final VideoItem item;
   final VideoDetail? preloadedDetail;
+  final bool playbackMode;
 
   const _VodDetailDialog({
     required this.item,
     this.preloadedDetail,
+    this.playbackMode = false,
   });
 
   @override
@@ -89,9 +95,54 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
         (pre != null && pre.vodId.isNotEmpty) ? pre.vodId : widget.item.vodId;
 
     final bySite = <String, AggregatedSiteSource>{};
+    if (widget.playbackMode) {
+      for (final s in st.sameSources) {
+        if (s.siteKey.isNotEmpty) {
+          bySite[s.siteKey] = AggregatedSiteSource(
+            siteKey: s.siteKey,
+            siteName: s.siteName,
+            vodId: s.vodId,
+            vodName: s.vodName,
+            vodPic: s.pic,
+            searchMs: s.ms,
+          );
+        }
+      }
+      ref.listenManual<List<SameSourceResult>>(
+        appControllerProvider.select((s) => s.sameSources),
+        (_, next) {
+          if (!mounted || _disposed || next.isEmpty) return;
+          final merged = <String, AggregatedSiteSource>{
+            for (final s in _siteSources) s.siteKey: s,
+          };
+          var changed = false;
+          for (final s in next) {
+            if (s.siteKey.isEmpty) continue;
+            final existing = merged[s.siteKey];
+            if (existing == null || existing.searchMs == null) {
+              merged[s.siteKey] = AggregatedSiteSource(
+                siteKey: s.siteKey,
+                siteName: s.siteName,
+                vodId: s.vodId,
+                vodName: s.vodName.isNotEmpty
+                    ? s.vodName
+                    : (existing?.vodName ?? widget.item.vodName),
+                vodPic: s.pic.isNotEmpty ? s.pic : (existing?.vodPic ?? ''),
+                vodRemarks: existing?.vodRemarks ?? '',
+                searchMs: s.ms,
+              );
+              changed = true;
+            }
+          }
+          if (changed) {
+            setState(() => _siteSources = ctrl.sortAggregatedSources(merged.values));
+          }
+        },
+      );
+    }
     for (final s in widget.item.matchedSources) {
       if (s.siteKey.isNotEmpty) {
-        bySite[s.siteKey] = s;
+        bySite.putIfAbsent(s.siteKey, () => s);
       }
     }
     if (initSiteKey.isNotEmpty && !bySite.containsKey(initSiteKey)) {
@@ -127,7 +178,9 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
       _detailCache[_cacheKeyFor(_activeSiteKey, _activeVodId)] = pre;
       _detail = pre;
       _loading = false;
-      _selectedSourceIdx = AppController.resolveInitialSourceIndex(pre);
+      _selectedSourceIdx = widget.playbackMode && pre.playSources.isNotEmpty
+          ? st.currentSourceIdx.clamp(0, pre.playSources.length - 1)
+          : AppController.resolveInitialSourceIndex(pre);
     } else {
       _loadDetail(
         siteKey: _activeSiteKey,
@@ -142,9 +195,26 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
         pre?.vodName.isNotEmpty == true ? pre!.vodName : widget.item.vodName;
     if (_siteSources.length <= 1 &&
         st.sites.length > 1 &&
+        (!widget.playbackMode || !st.sameSourcesLoading) &&
         targetTitle.trim().isNotEmpty) {
       _discoverOtherSites(forceNetwork: false, targetTitle: targetTitle);
     }
+  }
+
+  KeyEventResult _handleDialogKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (ModalRoute.of(context)?.isCurrent == false) {
+      return KeyEventResult.ignored;
+    }
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isAltPressed || hw.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (widget.playbackMode && event.logicalKey == LogicalKeyboardKey.keyE) {
+      Navigator.of(context).pop();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   Future<void> _discoverOtherSites({
@@ -181,13 +251,19 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
     final cached = _detailCache[key];
     if (cached != null) {
       ++_loadToken;
+      final st = ref.read(appControllerProvider);
       setState(() {
         _activeSiteKey = target.siteKey;
         _activeVodId = target.vodId;
         _detail = cached;
         _loading = false;
         _error = null;
-        _selectedSourceIdx = AppController.resolveInitialSourceIndex(cached);
+        _selectedSourceIdx = (widget.playbackMode &&
+                st.playerOpen &&
+                target.siteKey == st.playingSiteKey &&
+                cached.playSources.isNotEmpty)
+            ? st.currentSourceIdx.clamp(0, cached.playSources.length - 1)
+            : AppController.resolveInitialSourceIndex(cached);
       });
       return;
     }
@@ -260,6 +336,30 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
     return '上次播放：${parts.join(' · ')}';
   }
 
+  String? _nowPlayingLabel(AppState st) {
+    final playingDetail = st.currentDetail;
+    if (!widget.playbackMode || !st.playerOpen || playingDetail == null) {
+      return null;
+    }
+    if (playingDetail.playSources.isEmpty) return null;
+    final sIdx =
+        st.currentSourceIdx.clamp(0, playingDetail.playSources.length - 1);
+    final src = playingDetail.playSources[sIdx];
+    final epTitle = (src.episodes.isNotEmpty &&
+            st.currentEpIdx >= 0 &&
+            st.currentEpIdx < src.episodes.length)
+        ? src.episodes[st.currentEpIdx].title
+        : '第${st.currentEpIdx + 1}集';
+    final posStr =
+        st.mpv.position > 0 ? AppController.fmtTime(st.mpv.position) : '00:00';
+    final parts = <String>[
+      epTitle,
+      if (src.sourceName.isNotEmpty) src.sourceName,
+      posStr,
+    ];
+    return '正在播放：${parts.join(' · ')}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = ref.read(appControllerProvider.notifier);
@@ -273,10 +373,11 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
       mq.height - 48,
       math.max(660.0, math.min(980.0, mq.height * 0.86)),
     );
-    final leftPaneWidth = width >= 1360 ? 360.0 : 320.0;
+    final leftPaneWidth =
+        width >= 1360 ? 360.0 : (width >= 900 ? 320.0 : 250.0);
     final posterWidth = width >= 1360 ? 114.0 : 96.0;
     final posterHeight = width >= 1360 ? 160.0 : 136.0;
-    final rightInnerWidth = width - leftPaneWidth - 1 - 40;
+    final rightInnerWidth = math.max(240.0, width - leftPaneWidth - 1 - 40);
     final epColumns = rightInnerWidth >= 1040
         ? 5
         : (rightInnerWidth >= 780 ? 4 : 3);
@@ -320,11 +421,20 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
     final histMatch = displayDetail == null
         ? null
         : AppController.resolveHistoryEpisodeMatch(displayDetail, safeSourceIdx);
+    final viewingPlayingSite =
+        widget.playbackMode && st.playerOpen && _activeSiteKey == st.playingSiteKey;
+    final nowPlayingBanner = _nowPlayingLabel(st);
+    final statusBadgeText =
+        nowPlayingBanner ?? (hist != null ? _lastWatchedLabel(hist) : null);
     final showSiteSection = _siteSources.length > 1 ||
         _discoveringSites ||
+        (widget.playbackMode && st.sameSourcesLoading) ||
         st.sites.length > 1;
 
-    return Dialog(
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _handleDialogKey,
+      child: Dialog(
       backgroundColor: KimTheme.toolbarBg,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.all(20),
@@ -406,7 +516,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                         ),
                       ],
                     ),
-                    if (hist != null) ...[
+                    if (statusBadgeText != null) ...[
                       const SizedBox(height: 12),
                       Container(
                         width: double.infinity,
@@ -421,12 +531,17 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.history_rounded,
-                                size: 14, color: KimTheme.cyan),
+                            Icon(
+                              nowPlayingBanner != null
+                                  ? Icons.play_circle_outline_rounded
+                                  : Icons.history_rounded,
+                              size: 14,
+                              color: KimTheme.cyan,
+                            ),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                _lastWatchedLabel(hist),
+                                statusBadgeText,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -568,7 +683,8 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          if (_discoveringSites) ...[
+                          if (_discoveringSites ||
+                              (widget.playbackMode && st.sameSourcesLoading)) ...[
                             const SizedBox(width: 8),
                             const SizedBox(
                               width: 11,
@@ -633,6 +749,9 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                                         source: s,
                                         selected: s.siteKey == _activeSiteKey &&
                                             s.vodId == _activeVodId,
+                                        isPlayingSite: widget.playbackMode &&
+                                            st.playerOpen &&
+                                            s.siteKey == st.playingSiteKey,
                                         latencyMs: s.searchMs ??
                                             ((st.sitePings[s.siteKey]?.ok ==
                                                     true)
@@ -760,10 +879,13 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                                       _SourcePill(
                                         label: sources[i].sourceName,
                                         selected: i == safeSourceIdx,
-                                        hasHistory: hist != null &&
-                                            (hist.source.isEmpty ||
-                                                hist.source ==
-                                                    sources[i].sourceName),
+                                        hasHistory: widget.playbackMode
+                                            ? (viewingPlayingSite &&
+                                                i == st.currentSourceIdx)
+                                            : (hist != null &&
+                                                (hist.source.isEmpty ||
+                                                    hist.source ==
+                                                        sources[i].sourceName)),
                                         onTap: () => setState(
                                             () => _selectedSourceIdx = i),
                                       ),
@@ -787,29 +909,60 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                           itemCount: episodes.length,
                           itemBuilder: (_, idx) {
                             final ep = episodes[idx];
-                            final isHistoryEp = histMatch?.epIdx == idx;
-                            final resumeAt =
-                                isHistoryEp ? histMatch!.resumeAt : 0.0;
+                            final isCurrentPlaying = widget.playbackMode &&
+                                viewingPlayingSite &&
+                                safeSourceIdx == st.currentSourceIdx &&
+                                idx == st.currentEpIdx;
+                            final isCrossSiteSameEp = widget.playbackMode &&
+                                !isCurrentPlaying &&
+                                idx == st.currentEpIdx;
+                            final isHistoryEp =
+                                !widget.playbackMode && histMatch?.epIdx == idx;
+                            final resumeAt = histMatch?.epIdx == idx
+                                ? histMatch!.resumeAt
+                                : 0.0;
+                            final String epTooltip;
+                            if (isCurrentPlaying) {
+                              epTooltip = st.mpv.position > 0
+                                  ? '正在播放（${AppController.fmtTime(st.mpv.position)}）'
+                                  : '正在播放这一集';
+                            } else if (isCrossSiteSameEp) {
+                              epTooltip = st.mpv.position > 1
+                                  ? '切换至此播放（继承当前进度 ${AppController.fmtTime(st.mpv.position)}）'
+                                  : '切换至同一集继续播放';
+                            } else if (isHistoryEp) {
+                              epTooltip = resumeAt > 0
+                                  ? '继续播放（上次看到 ${AppController.fmtTime(resumeAt)}）'
+                                  : '上次播放这一集';
+                            } else {
+                              epTooltip = ep.title;
+                            }
                             return _EpisodeTile(
                               title: ep.title,
-                              highlighted: isHistoryEp,
-                              tooltip: isHistoryEp
-                                  ? (resumeAt > 0
-                                      ? '继续播放（上次看到 ${AppController.fmtTime(resumeAt)}）'
-                                      : '上次播放这一集')
-                                  : ep.title,
+                              highlighted: isCurrentPlaying || isHistoryEp,
+                              syncHint: isCrossSiteSameEp,
+                              tooltip: epTooltip,
                               onTap: () {
                                 ctrl.primeKnownSameSources(
                                   displayDetail!.vodName,
                                   _siteSources,
                                 );
                                 Navigator.of(context).pop();
-                                ctrl.playFromPreloadedDetail(
-                                  displayDetail,
-                                  sourceIdx: safeSourceIdx,
-                                  epIdx: idx,
-                                  resumeAt: resumeAt,
-                                );
+                                if (widget.playbackMode) {
+                                  unawaited(ctrl.playSelectionFromModal(
+                                    displayDetail,
+                                    sourceIdx: safeSourceIdx,
+                                    epIdx: idx,
+                                    historyResumeAt: resumeAt,
+                                  ));
+                                } else {
+                                  ctrl.playFromPreloadedDetail(
+                                    displayDetail,
+                                    sourceIdx: safeSourceIdx,
+                                    epIdx: idx,
+                                    resumeAt: resumeAt,
+                                  );
+                                }
                               },
                             );
                           },
@@ -822,6 +975,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -940,12 +1094,14 @@ class _SourcePillState extends State<_SourcePill> {
 class _EpisodeTile extends StatefulWidget {
   final String title;
   final bool highlighted;
+  final bool syncHint;
   final String tooltip;
   final VoidCallback onTap;
 
   const _EpisodeTile({
     required this.title,
     required this.highlighted,
+    this.syncHint = false,
     required this.tooltip,
     required this.onTap,
   });
@@ -966,6 +1122,10 @@ class _EpisodeTileState extends State<_EpisodeTile> {
       bg = KimTheme.cyan.withValues(alpha: _hovered ? 0.30 : 0.20);
       border = KimTheme.cyan;
       borderWidth = 1.5;
+    } else if (widget.syncHint) {
+      bg = KimTheme.cardBg;
+      border = KimTheme.cyan.withValues(alpha: 0.55);
+      borderWidth = 1.2;
     } else {
       bg = KimTheme.cardBg;
       border = KimTheme.border;
@@ -1032,6 +1192,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
 class _SiteSourcePill extends StatefulWidget {
   final AggregatedSiteSource source;
   final bool selected;
+  final bool isPlayingSite;
   final int? latencyMs;
   final String? errorText;
   final int? loadedLines;
@@ -1040,6 +1201,7 @@ class _SiteSourcePill extends StatefulWidget {
   const _SiteSourcePill({
     required this.source,
     required this.selected,
+    this.isPlayingSite = false,
     this.latencyMs,
     this.errorText,
     this.loadedLines,
@@ -1118,6 +1280,17 @@ class _SiteSourcePillState extends State<_SiteSourcePill> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (widget.isPlayingSite && !widget.selected) ...[
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: KimTheme.cyan,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                ],
                 Flexible(
                   child: Text(
                     s.siteName,

@@ -9,6 +9,8 @@ import '../core/models.dart';
 import '../core/mpv_player_service.dart';
 import 'theme.dart';
 import 'widgets/common_widgets.dart';
+import 'widgets/player_settings_dialog.dart';
+import 'widgets/vod_detail_dialog.dart';
 
 class PlayerView extends ConsumerStatefulWidget {
   const PlayerView({super.key});
@@ -66,6 +68,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   late final MpvPlayerService _mpv;
   bool _barsVisible = true;
   bool _hideCursor = false;
+  bool _modalOpen = false;
   Timer? _barHideTimer;
 
   double? _seekDragPct;
@@ -235,16 +238,61 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     }
   }
 
+  Future<void> _openEpisodesModal() async {
+    if (_modalOpen || !mounted || !context.mounted) return;
+    final st = ref.read(appControllerProvider);
+    final detail = st.currentDetail;
+    if (detail == null) {
+      _ctrl.showToast('正在获取选集信息，请稍候…', 1800);
+      return;
+    }
+    _modalOpen = true;
+    _barHideTimer?.cancel();
+    try {
+      final item = VideoItem(
+        vodId: detail.vodId,
+        vodName: detail.vodName,
+        vodPic: detail.vodPic,
+        vodRemarks: detail.vodRemarks,
+        siteKey: detail.siteKey,
+        siteName: _ctrl.siteNameOf(detail.siteKey),
+      );
+      await showVodDetailModal(
+        context,
+        item: item,
+        preloadedDetail: detail,
+        playbackMode: true,
+      );
+    } finally {
+      _modalOpen = false;
+      if (mounted && context.mounted) {
+        _playerFocus.requestFocus();
+        _showBars();
+      }
+    }
+  }
+
+  Future<void> _openSettingsModal() async {
+    if (_modalOpen || !mounted || !context.mounted) return;
+    _modalOpen = true;
+    _barHideTimer?.cancel();
+    try {
+      await showPlayerSettingsModal(context);
+    } finally {
+      _modalOpen = false;
+      if (mounted && context.mounted) {
+        _playerFocus.requestFocus();
+        _showBars();
+      }
+    }
+  }
+
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     final isDown = event is KeyDownEvent;
     final isRepeat = event is KeyRepeatEvent;
     if (!isDown && !isRepeat) return KeyEventResult.ignored;
-    final primaryFocus = FocusManager.instance.primaryFocus;
-    if (primaryFocus != null && primaryFocus != _playerFocus) {
-      // Do not hijack when typing in any dialog input
-      if (ModalRoute.of(context)?.isCurrent == false) {
-        return KeyEventResult.ignored;
-      }
+    if (_modalOpen || ModalRoute.of(context)?.isCurrent == false) {
+      return KeyEventResult.ignored;
     }
 
     final ctrl = ref.read(appControllerProvider.notifier);
@@ -314,6 +362,17 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       _showBars(assumePaused: nextPaused);
       return KeyEventResult.handled;
     }
+    final hw = HardwareKeyboard.instance;
+    final hasModifier =
+        hw.isControlPressed || hw.isAltPressed || hw.isMetaPressed;
+    if (!hasModifier && k == LogicalKeyboardKey.keyE) {
+      unawaited(_openEpisodesModal());
+      return KeyEventResult.handled;
+    }
+    if (!hasModifier && k == LogicalKeyboardKey.keyS) {
+      unawaited(_openSettingsModal());
+      return KeyEventResult.handled;
+    }
     if (k == LogicalKeyboardKey.keyF) {
       ctrl.toggleFullscreen();
       return KeyEventResult.handled;
@@ -341,7 +400,6 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   Widget build(BuildContext context) {
     final st = ref.watch(appControllerProvider);
     final ctrl = ref.read(appControllerProvider.notifier);
-    final detail = st.currentDetail;
 
     if (!st.isFullscreen && (!_barsVisible || _hideCursor)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -475,9 +533,6 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
               // 非全屏控制条：紧贴视频下方
               if (!st.isFullscreen)
                 _buildControlsBar(context, st, ctrl, floatingFullscreen: false),
-
-              // 选集与播放设置面板（非全屏、可折叠）
-              if (!st.isFullscreen) _buildBottomPanel(context, st, ctrl, detail),
             ],
           ),
         ),
@@ -772,6 +827,13 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
             hoverBorderColor: Colors.white,
             onTap: ctrl.closePlayer,
           ),
+          const SizedBox(width: 6),
+          _CtrlLabelButton(
+            label: '选集',
+            tooltip: '选集与换源 (E)',
+            hoverBorderColor: Colors.white,
+            onTap: _openEpisodesModal,
+          ),
           const SizedBox(width: 4),
           _CtrlIconButton(
             icon: Icons.skip_previous,
@@ -919,6 +981,14 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
             color: st.osdVisible ? KimTheme.cyanText : null,
             onTap: ctrl.toggleOsd,
           ),
+          const SizedBox(width: 4),
+          _CtrlLabelButton(
+            label: '功能',
+            tooltip: '播放设置与功能 (S)',
+            hoverBorderColor: Colors.white,
+            onTap: _openSettingsModal,
+          ),
+          const SizedBox(width: 2),
           _CtrlIconButton(
             icon: st.isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
             tooltip: st.isFullscreen ? '退出全屏 (F)' : '全屏 (F)',
@@ -941,412 +1011,6 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       }
     }
     return best;
-  }
-
-  Widget _buildBottomPanel(
-    BuildContext context,
-    AppState st,
-    AppController ctrl,
-    VideoDetail? detail,
-  ) {
-    final curSource = (detail != null &&
-            detail.playSources.isNotEmpty &&
-            st.currentSourceIdx < detail.playSources.length)
-        ? detail.playSources[st.currentSourceIdx]
-        : null;
-    final epMeta = curSource != null
-        ? '选集 · ${curSource.sourceName} · 共 ${curSource.episodes.length} 集'
-        : '选集';
-    final titleText = detail?.vodName ?? '加载中...';
-    final metaLine = detail == null
-        ? ''
-        : [detail.year, detail.area, detail.typeName]
-            .where((s) => s.trim().isNotEmpty)
-            .join(' · ');
-    final playerItems = st.externalPlayers.isEmpty
-        ? const [KimSelectItem<String>(value: '', label: '未装播放器')]
-        : st.externalPlayers
-            .map((p) => KimSelectItem<String>(
-                  value: p.id,
-                  label: p.name + (p.hasUi ? '' : '（无界面）'),
-                ))
-            .toList();
-
-    final auds = st.tracks.where((t) => t.type == 'audio').toList();
-    final jvm = st.jvmStatus;
-    final plText = jvm.preloadTotal > 0
-        ? '｜预加载 ${jvm.preloadDone}/${jvm.preloadTotal}${jvm.preloadRunning ? '…' : (jvm.preloadFailed > 0 ? '（失败 ${jvm.preloadFailed}）' : '（完成）')}'
-        : '';
-    final jvmStatusText = (jvm.running
-            ? '运行中（端口 ${jvm.port}，冷启动 ${(jvm.coldStartMs / 1000).toStringAsFixed(1)}s）'
-            : (jvm.installed
-                ? '未启动（首次使用虫包站源时自动启动）'
-                : '运行时缺失（需 jvm/ 与 runtime/jre/）')) +
-        plText;
-
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.5,
-      ),
-      decoration: const BoxDecoration(
-        color: KimTheme.headerBg,
-        border: Border(top: BorderSide(color: KimTheme.border)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(
-                          text: titleText,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                        if (metaLine.isNotEmpty)
-                          TextSpan(
-                            text: '  ($metaLine)',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: KimTheme.textMuted,
-                            ),
-                          ),
-                        TextSpan(
-                          text: '  ·  $epMeta',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: KimTheme.textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                KimButton(
-                  label: st.panelCollapsed ? '展开 ▾' : '收起 ▴',
-                  variant: KimButtonVariant.primary,
-                  hoverBorderColor: Colors.white,
-                  fontSize: 12,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  onPressed: ctrl.togglePanel,
-                ),
-              ],
-            ),
-          ),
-          if (!st.panelCollapsed)
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (detail != null && detail.content.isNotEmpty) ...[
-                      Text(
-                        detail.content,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          color: Color(0xFFB9C6D1),
-                          height: 1.75,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8, bottom: 6),
-                      child: Text(
-                        '选择播放源线路：',
-                        style:
-                            TextStyle(fontSize: 12, color: KimTheme.textMuted),
-                      ),
-                    ),
-                    if (detail == null || detail.playSources.isEmpty)
-                      const Text(
-                        '未发现有效播放线路',
-                        style: TextStyle(color: Color(0xFF777777)),
-                      )
-                    else
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (var i = 0; i < detail.playSources.length; i++)
-                            _SourceChip(
-                              label: detail.playSources[i].sourceName,
-                              active: i == st.currentSourceIdx,
-                              onTap: () => ctrl.selectPlaySource(i),
-                            ),
-                        ],
-                      ),
-
-                    const Padding(
-                      padding: EdgeInsets.only(top: 10, bottom: 6),
-                      child: Text(
-                        '选集列表：',
-                        style:
-                            TextStyle(fontSize: 12, color: KimTheme.textMuted),
-                      ),
-                    ),
-                    if (curSource != null)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 168),
-                        child: SingleChildScrollView(
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (var i = 0;
-                                  i < curSource.episodes.length;
-                                  i++)
-                                _EpisodeChip(
-                                  label: curSource.episodes[i].title,
-                                  active: i == st.currentEpIdx,
-                                  onTap: () => ctrl.selectEpisode(i),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                    const Padding(
-                      padding: EdgeInsets.only(top: 10, bottom: 6),
-                      child: Text(
-                        '同片源 · 按延迟排序（点一下即可换源）：',
-                        style:
-                            TextStyle(fontSize: 12, color: KimTheme.textMuted),
-                      ),
-                    ),
-                    if (st.sameSourcesLoading)
-                      const Text(
-                        '正在聚合各站点同片源…（首次约 10 秒）',
-                        style:
-                            TextStyle(fontSize: 12, color: KimTheme.textMuted),
-                      )
-                    else if (st.sameSources.isEmpty)
-                      const Text(
-                        '其它站点暂未找到同名影片',
-                        style:
-                            TextStyle(fontSize: 12, color: KimTheme.textMuted),
-                      )
-                    else
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final s in st.sameSources)
-                            _SameSourceChip(
-                              source: s,
-                              active: s.siteKey == st.playingSiteKey,
-                              onTap: () => ctrl.switchToSameSource(s),
-                            ),
-                        ],
-                      ),
-
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 18,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _CheckOption(
-                          value: st.autoNextEnabled,
-                          label: '自动连播下一集',
-                          onChanged: ctrl.saveAutoNext,
-                        ),
-                        _CheckOption(
-                          value: st.autoSwitchSourceEnabled,
-                          label: '异常自动换源',
-                          onChanged: ctrl.toggleAutoSwitchSource,
-                        ),
-                        _CheckOption(
-                          value: st.adFilterEnabled,
-                          label: '拦截插播广告',
-                          onChanged: ctrl.toggleAdFilter,
-                        ),
-                        KimDropdown<String>(
-                          value: st.adMode,
-                          items: const [
-                            KimSelectItem(value: 'cut', label: '广告：剪辑'),
-                            KimSelectItem(value: 'skip', label: '广告：跳过'),
-                          ],
-                          fontSize: 12,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          tooltip:
-                              '广告处理方式：\n· 剪辑：直接删掉广告分片、重算播放列表（默认）\n· 跳过：保留源列表，播到广告处自动跳走',
-                          onChanged: (v) {
-                            if (v != null) ctrl.changeAdMode(v);
-                          },
-                        ),
-                        _LabeledOptionDropdown<int>(
-                          label: '缓冲',
-                          value: st.cacheSecs,
-                          items: const [
-                            KimSelectItem(value: 15, label: '小（15 秒）'),
-                            KimSelectItem(value: 30, label: '中（30 秒）'),
-                            KimSelectItem(value: 60, label: '大（60 秒）'),
-                            KimSelectItem(value: 120, label: '超大（120 秒，默认）'),
-                            KimSelectItem(value: 180, label: '3 分钟（180 秒）'),
-                            KimSelectItem(value: 240, label: '4 分钟（240 秒）'),
-                            KimSelectItem(value: 300, label: '5 分钟（300 秒）'),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) ctrl.saveCacheLevel(v);
-                          },
-                        ),
-                        _LabeledOptionDropdown<String>(
-                          label: '解码',
-                          value: st.hwdecMode,
-                          items: const [
-                            KimSelectItem(value: 'auto', label: '自动（推荐）'),
-                            KimSelectItem(value: 'hw', label: '强制硬解'),
-                            KimSelectItem(value: 'sw', label: '软解（CPU）'),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) ctrl.saveHwdecMode(v);
-                          },
-                        ),
-                        _LabeledOptionDropdown<String>(
-                          label: '引擎',
-                          value: st.renderEngine,
-                          items: const [
-                            KimSelectItem(value: 'native', label: '原生直出（低开销）'),
-                            KimSelectItem(value: 'texture', label: '纹理兼容（高开销）'),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) unawaited(ctrl.saveRenderEngine(v));
-                          },
-                        ),
-                        if (st.renderEngine == 'texture')
-                          _LabeledOptionDropdown<String>(
-                            label: '渲染',
-                            value: st.renderResMode,
-                            items: const [
-                              KimSelectItem(value: 'auto', label: '跟随窗口'),
-                              KimSelectItem(value: '720', label: '720p（省 CPU）'),
-                              KimSelectItem(value: '1080', label: '1080p'),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) ctrl.saveRenderRes(v);
-                            },
-                          ),
-                      ],
-                    ),
-
-                    if (jvm.spiderSites > 0) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Text(
-                            '站源服务（JVM 虫包）：$jvmStatusText',
-                            style: const TextStyle(
-                                fontSize: 12, color: KimTheme.textMuted),
-                          ),
-                          const SizedBox(width: 8),
-                          KimButton(
-                            label: '重启服务',
-                            variant: KimButtonVariant.secondary,
-                            fontSize: 12,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 3),
-                            onPressed: ctrl.restartJvm,
-                          ),
-                        ],
-                      ),
-                    ],
-
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8, bottom: 4),
-                      child: Text(
-                        '音轨 / 外部播放器：',
-                        style:
-                            TextStyle(fontSize: 12, color: KimTheme.textMuted),
-                      ),
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        KimDropdown<String>(
-                          value: auds.any((a) => a.id == st.currentAudioId)
-                              ? st.currentAudioId
-                              : (auds.isNotEmpty ? auds.first.id : ''),
-                          items: auds.isEmpty
-                              ? const [
-                                  KimSelectItem(value: '', label: '（无音轨）'),
-                                ]
-                              : auds
-                                  .map((t) => KimSelectItem(
-                                        value: t.id,
-                                        label: t.title.isNotEmpty
-                                            ? t.title
-                                            : (t.lang.isNotEmpty
-                                                ? t.lang
-                                                : '音轨 ${t.id}'),
-                                      ))
-                                  .toList(),
-                          minWidth: 150,
-                          maxWidth: 260,
-                          fontSize: 12,
-                          tooltip: '音轨',
-                          onChanged: auds.isEmpty
-                              ? null
-                              : (v) {
-                                  if (v != null && v.isNotEmpty) {
-                                    ctrl.changeAudioTrack(v);
-                                  }
-                                },
-                        ),
-                        KimDropdown<String>(
-                          value: st.selectedExternalPlayerId,
-                          items: playerItems,
-                          fontSize: 12,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 5),
-                          tooltip: '选择外部播放器',
-                          onChanged: st.externalPlayers.isEmpty
-                              ? null
-                              : (v) {
-                                  if (v != null) ctrl.setExternalPlayer(v);
-                                },
-                        ),
-                        KimButton(
-                          label: '🚀 用 PC 播放器播放',
-                          variant: KimButtonVariant.primary,
-                          hoverBorderColor: Colors.white,
-                          fontSize: 12,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
-                          onPressed: ctrl.playWithExternalPlayer,
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 10),
-                    const Text(
-                      '快捷键：空格 播放/暂停 · ←/→ 快退/快进 10 秒 · ↑/↓ 音量 · F 全屏 · I 信息层 · D 调试 · Esc 返回',
-                      style: TextStyle(fontSize: 11, color: Color(0xFF5D6B76)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
   }
 }
 
@@ -1981,259 +1645,6 @@ class _CustomSeekSliderState extends State<_CustomSeekSlider> {
           ),
         );
       },
-    );
-  }
-}
-
-class _SourceChip extends StatefulWidget {
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  const _SourceChip({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  @override
-  State<_SourceChip> createState() => _SourceChipState();
-}
-
-class _SourceChipState extends State<_SourceChip> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: widget.active ? KimTheme.accent : const Color(0xFF252A31),
-            borderRadius: BorderRadius.circular(6),
-            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
-          ),
-          foregroundDecoration:
-              kimHoverBorderForeground(Colors.white, _hovered),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: widget.active ? FontWeight.w600 : FontWeight.normal,
-              color: Colors.white,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EpisodeChip extends StatefulWidget {
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  const _EpisodeChip({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  @override
-  State<_EpisodeChip> createState() => _EpisodeChipState();
-}
-
-class _EpisodeChipState extends State<_EpisodeChip> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          constraints: const BoxConstraints(maxWidth: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: widget.active ? KimTheme.accent : const Color(0xFF242A32),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: widget.active ? KimTheme.accent : KimTheme.border,
-            ),
-            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
-          ),
-          foregroundDecoration:
-              kimHoverBorderForeground(Colors.white, _hovered),
-          child: Text(
-            widget.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: widget.active ? FontWeight.bold : FontWeight.normal,
-              color: KimTheme.text,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SameSourceChip extends StatefulWidget {
-  final SameSourceResult source;
-  final bool active;
-  final VoidCallback onTap;
-
-  const _SameSourceChip({
-    required this.source,
-    required this.active,
-    required this.onTap,
-  });
-
-  @override
-  State<_SameSourceChip> createState() => _SameSourceChipState();
-}
-
-class _SameSourceChipState extends State<_SameSourceChip> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.source;
-    final metaColor = widget.active
-        ? Colors.white.withValues(alpha: 0.85)
-        : (s.ms < 1000
-            ? KimTheme.green
-            : (s.ms < 2500 ? const Color(0xFF9FB3C0) : KimTheme.amber));
-
-    return Tooltip(
-      message:
-          '${s.siteName}${s.vodName.isNotEmpty ? '\n片名: ${s.vodName}' : ''}\n线路: ${s.lines.join(' / ')}\n集数: ${s.episodes}\n响应: ${s.ms}ms',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            constraints: const BoxConstraints(maxWidth: 240),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: widget.active ? KimTheme.accent : const Color(0xFF252A31),
-              borderRadius: BorderRadius.circular(6),
-              boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
-            ),
-            foregroundDecoration:
-                kimHoverBorderForeground(Colors.white, _hovered),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  s.siteName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, color: Colors.white),
-                ),
-                Text(
-                  '${s.ms}ms · ${s.lines.length} 线路',
-                  style: TextStyle(fontSize: 10, color: metaColor),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CheckOption extends StatelessWidget {
-  final bool value;
-  final String label;
-  final ValueChanged<bool> onChanged;
-
-  const _CheckOption({
-    required this.value,
-    required this.label,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ExcludeFocus(
-      child: GestureDetector(
-        onTap: () => onChanged(!value),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 18,
-                height: 18,
-                child: Checkbox(
-                  value: value,
-                  onChanged: (v) => onChanged(v ?? false),
-                  activeColor: KimTheme.accent,
-                  side: const BorderSide(color: KimTheme.textMuted),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: const TextStyle(fontSize: 12, color: KimTheme.textMuted),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LabeledOptionDropdown<T> extends StatelessWidget {
-  final String label;
-  final T value;
-  final List<KimSelectItem<T>> items;
-  final ValueChanged<T?> onChanged;
-
-  const _LabeledOptionDropdown({
-    required this.label,
-    required this.value,
-    required this.items,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(label,
-            style: const TextStyle(fontSize: 12, color: KimTheme.textMuted)),
-        const SizedBox(width: 6),
-        KimDropdown<T>(
-          value: value,
-          items: items,
-          fontSize: 12,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          onChanged: onChanged,
-        ),
-      ],
     );
   }
 }

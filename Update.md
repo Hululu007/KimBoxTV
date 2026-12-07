@@ -5,6 +5,27 @@
 
 ---
 
+## v3.18.57
+- **版本**：`3.18.57`
+- **日期**：`2026-12-07`
+- **标题**：播放页底部选集与功能区全面弹窗化，支持窗口与全屏快捷呼出（`E` / `S`）
+- **背景**：此前 `PlayerView` 视频下方挂接了可折叠底部面板，窗口模式下收起仍占用底部状态栏、展开会压缩视频舞台，且在全屏模式下完全不可见，换集、换源或调整解码/广告设置都必须退回窗口模式操作。
+- **改动**：
+  - **移除播放页底部静态面板与折叠状态栏（`lib/ui/player_view.dart`、`lib/core/app_controller.dart`）**：
+    - 彻底取消 `PlayerView` 视频下方的折叠栏与展开面板（移除 `AppState.panelCollapsed` / `togglePanel`），窗口与全屏统一聚焦纯视频舞台 + 54px 控制条。
+  - **控制条集成「选集」并复用增强 `VodDetailDialog`（`lib/ui/player_view.dart`、`lib/ui/widgets/vod_detail_dialog.dart`、`lib/core/app_controller.dart`）**：
+    - 在控制条左侧「主页」旁新增 `选集` 按钮（快捷键 `E`），以 `playbackMode: true` 复用桌面双栏选集详情弹窗；
+    - 打开即预填当前内存详情与后台已聚合站点，默认定位并高亮当前在播站点、线路与剧集及实时进度；同站/跨站切换同一集时自动继承当前播放进度并保留已扫描同片源列表。
+  - **新建独立「功能」设置弹窗（`lib/ui/widgets/player_settings_dialog.dart`、`lib/ui/player_view.dart`）**：
+    - 在控制条右侧 `ⓘ` 与全屏按钮之间新增 `功能` 按钮（快捷键 `S`），完整收纳自动连播、异常换源、广告拦截与剪辑/跳过模式、缓冲、硬/软解、渲染引擎与分辨率、音轨、外部 PC 播放器、JVM 服务状态与完整快捷键说明。
+  - **原生全屏模态适配与焦点防穿透（`lib/ui/player_view.dart`）**：
+    - 两个弹窗均经 `showDialog` 弹出以触发 `_ModalVideoObscurer` 抓帧隐藏底层原生 HWND，确保 `native` 与 `texture` 引擎的全屏下均可无遮挡交互；
+    - 修复弹窗打开期间 `_handleKey` 在特定焦点下拦截键盘事件的问题，并支持再按一次 `E` / `S` 或 `Esc` 关闭对应弹窗并恢复播放器焦点。
+- **验证**：更新并补充 `test/widget_test.dart`（控制条新按钮与悬停样式、`E`/`S` 弹窗呼出与切换关闭、在播站点高亮、功能状态联动及 `playSelectionFromModal` 跨站续播等测试）；`dart analyze` 零问题，`flutter test` 全通过。
+- **已知边界 / 回滚方式**：选集/功能区统一通过控制条按钮或 `E` / `S` 快捷键弹窗操作；回滚本提交即可恢复底部静态面板布局。
+
+---
+
 ## v3.18.56
 - **版本**：`3.18.56`
 - **日期**：`2026-12-06`

@@ -1463,7 +1463,7 @@ void main() {
     });
 
     testWidgets(
-        'PlayerView 主页 and 展开 buttons share red styling and white hover border',
+        'PlayerView removes bottom bar and renders 主页, 选集, and 功能 buttons with white hover border',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
@@ -1494,36 +1494,39 @@ void main() {
       );
       await tester.pump();
 
-      final expandFinder = find.widgetWithText(KimButton, '展开 ▾');
-      expect(expandFinder, findsOneWidget);
-      final expandBtn = tester.widget<KimButton>(expandFinder);
-      expect(expandBtn.variant, KimButtonVariant.primary);
-      expect(expandBtn.hoverBorderColor, Colors.white);
+      expect(find.text('展开 ▾'), findsNothing);
+      expect(find.text('收起 ▴'), findsNothing);
+      expect(find.text('主页'), findsOneWidget);
+      expect(find.text('选集'), findsOneWidget);
+      expect(find.text('功能'), findsOneWidget);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
 
-      for (final targetFinder in [find.text('主页'), expandFinder]) {
+      for (final label in ['主页', '选集', '功能']) {
+        final targetFinder = find.text(label);
         await mouse.moveTo(tester.getCenter(targetFinder));
         await tester.pumpAndSettle();
         final animated = tester.widget<AnimatedContainer>(
           find
               .ancestor(
-                of: find.text(targetFinder == expandFinder ? '展开 ▾' : '主页'),
+                of: targetFinder,
                 matching: find.byType(AnimatedContainer),
               )
               .first,
         );
-        final dec = animated.decoration! as BoxDecoration;
-        expect(dec.color, KimTheme.accentHover);
+        if (label == '主页') {
+          final dec = animated.decoration! as BoxDecoration;
+          expect(dec.color, KimTheme.accentHover);
+        }
         final fgDec = animated.foregroundDecoration! as BoxDecoration;
         expect(fgDec.border?.top.color, Colors.white);
       }
     });
 
     testWidgets(
-        'PlayerView expanded panel sources, episodes, same-source cards, and external play show white hover border',
+        'PlayerView 选集 and 功能 modals render sources, episodes, same-source cards, and external play with white hover border',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 960);
       tester.view.devicePixelRatio = 1.0;
@@ -1541,10 +1544,10 @@ void main() {
       final spy = _UpdateSpyController();
       spy.state = spy.state.copyWith(
         playerOpen: true,
-        panelCollapsed: false,
         currentDetail: VideoDetail(
           vodId: 'v1',
           vodName: '测试剧集',
+          siteKey: 's1',
           playSources: const [
             PlaySource(
               sourceName: 'liangzi',
@@ -1555,6 +1558,16 @@ void main() {
           ],
         ),
         sameSources: const [
+          SameSourceResult(
+            siteKey: 's1',
+            siteName: 'TV-当前',
+            vodId: 'v1',
+            vodName: '测试剧集',
+            pic: '',
+            lines: ['liangzi'],
+            episodes: 1,
+            ms: 200,
+          ),
           SameSourceResult(
             siteKey: 's2',
             siteName: 'TV-量子',
@@ -1586,7 +1599,12 @@ void main() {
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
 
-      for (final label in ['liangzi', '第01集', 'TV-量子', '🚀 用 PC 播放器播放']) {
+      // 打开选集弹窗并检查站源/线路/剧集悬浮白框
+      await tester.tap(find.text('选集'));
+      await tester.pumpAndSettle();
+      expect(find.text('选集播放'), findsOneWidget);
+
+      for (final label in ['liangzi', '第01集', 'TV-量子']) {
         final finder = find.text(label);
         await tester.ensureVisible(finder);
         await tester.pumpAndSettle();
@@ -1603,6 +1621,35 @@ void main() {
         final fgDec = animated.foregroundDecoration! as BoxDecoration;
         expect(fgDec.border?.top.color, Colors.white);
       }
+
+      // 再按 E 关闭选集弹窗
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await tester.pumpAndSettle();
+      expect(find.text('选集播放'), findsNothing);
+
+      // 打开功能弹窗并检查外部播放按钮悬浮白框
+      await tester.tap(find.text('功能'));
+      await tester.pumpAndSettle();
+      expect(find.text('播放设置与功能'), findsOneWidget);
+
+      final extFinder = find.text('🚀 用 PC 播放器播放');
+      await mouse.moveTo(tester.getCenter(extFinder));
+      await tester.pumpAndSettle();
+      final extAnimated = tester.widget<AnimatedContainer>(
+        find
+            .ancestor(
+              of: extFinder,
+              matching: find.byType(AnimatedContainer),
+            )
+            .first,
+      );
+      final extFg = extAnimated.foregroundDecoration! as BoxDecoration;
+      expect(extFg.border?.top.color, Colors.white);
+
+      // 再按 S 关闭功能弹窗
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.pumpAndSettle();
+      expect(find.text('播放设置与功能'), findsNothing);
     });
 
     testWidgets(
@@ -2574,7 +2621,6 @@ void main() {
         activeSiteKey: 'baofeng',
         defaultSiteKey: 'baofeng',
         playerOpen: true,
-        panelCollapsed: false,
         currentDetail: VideoDetail(
           vodId: 'v_lz',
           vodName: '测试剧集',
@@ -2625,6 +2671,9 @@ void main() {
       );
       await tester.pump();
 
+      await tester.tap(find.text('选集'));
+      await tester.pumpAndSettle();
+
       AnimatedContainer chipContainer(String label) => tester.widget<AnimatedContainer>(
             find
                 .ancestor(
@@ -2637,7 +2686,7 @@ void main() {
       final bfDeco = chipContainer('TV-暴风').decoration! as BoxDecoration;
       final lzDeco = chipContainer('TV-量子').decoration! as BoxDecoration;
       expect(lzDeco.color, KimTheme.accent);
-      expect(bfDeco.color, const Color(0xFF252A31));
+      expect(bfDeco.color, KimTheme.cardBg);
       expect(spy.state.activeSiteKey, 'baofeng');
       expect(spy.state.defaultSiteKey, 'baofeng');
     });
@@ -2894,7 +2943,7 @@ void main() {
       ctrl.dispose();
     });
 
-    testWidgets('PlayerView exposes auto-switch checkbox and toggles controller state',
+    testWidgets('PlayerView S shortcut opens settings modal, toggles auto-switch, and closes on S',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 960);
       tester.view.devicePixelRatio = 1.0;
@@ -2912,7 +2961,6 @@ void main() {
       final spy = _UpdateSpyController();
       spy.state = spy.state.copyWith(
         playerOpen: true,
-        panelCollapsed: false,
         currentDetail: VideoDetail(
           vodId: 'v1',
           vodName: '测试剧集',
@@ -2939,8 +2987,13 @@ void main() {
       );
       await tester.pump();
 
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.pumpAndSettle();
+
+      expect(find.text('播放设置与功能'), findsOneWidget);
       expect(find.text('自动连播下一集'), findsOneWidget);
       expect(find.text('拦截插播广告'), findsOneWidget);
+      expect(find.textContaining('E 选集 · S 功能'), findsOneWidget);
       final toggleFinder = find.text('异常自动换源');
       expect(toggleFinder, findsOneWidget);
       expect(spy.state.autoSwitchSourceEnabled, true);
@@ -2949,6 +3002,12 @@ void main() {
       await tester.tap(toggleFinder);
       await tester.pump();
       expect(spy.state.autoSwitchSourceEnabled, false);
+
+      // 弹窗开启期间 Esc 只关弹窗，不退出播放器
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('播放设置与功能'), findsNothing);
+      expect(spy.state.playerOpen, true);
       await tester.pump(const Duration(seconds: 3));
     });
   });
@@ -4599,6 +4658,120 @@ void main() {
           tester.renderObject(find.text(topLeft3Lines)) as dynamic;
       expect(renderParagraph.didExceedMaxLines, false);
     });
+
+    test('AppController.playSelectionFromModal preserves position and sameSources across line/site switches',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('kimbox_modal_play_');
+      TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+      addTearDown(() {
+        TvboxDb.close();
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final ctrl = _ModalPlaySpyController();
+      final detailA = VideoDetail(
+        vodId: 'v_a',
+        vodName: '地狱大状',
+        siteKey: 'site_a',
+        playSources: const [
+          PlaySource(
+            sourceName: 'line1',
+            episodes: [
+              Episode(title: '第1集', url: 'https://a.example/1.m3u8'),
+              Episode(title: '第2集', url: 'https://a.example/2.m3u8'),
+            ],
+          ),
+          PlaySource(
+            sourceName: 'line2',
+            episodes: [
+              Episode(title: '第1集', url: 'https://a2.example/1.m3u8'),
+              Episode(title: '第2集', url: 'https://a2.example/2.m3u8'),
+            ],
+          ),
+        ],
+      );
+      final detailB = VideoDetail(
+        vodId: 'v_b',
+        vodName: '地狱大状',
+        siteKey: 'site_b',
+        playSources: const [
+          PlaySource(
+            sourceName: 'bline',
+            episodes: [
+              Episode(title: '第1集', url: 'https://b.example/1.m3u8'),
+              Episode(title: '第2集', url: 'https://b.example/2.m3u8'),
+            ],
+          ),
+        ],
+      );
+      ctrl.state = ctrl.state.copyWith(
+        playerOpen: true,
+        currentDetail: detailA,
+        currentSourceIdx: 0,
+        currentEpIdx: 0,
+        mpv: const MpvStateSnapshot(position: 325.0),
+        sameSources: const [
+          SameSourceResult(
+            siteKey: 'site_a',
+            siteName: '站A',
+            vodId: 'v_a',
+            vodName: '地狱大状',
+            pic: '',
+            lines: ['line1', 'line2'],
+            episodes: 2,
+            ms: 120,
+          ),
+          SameSourceResult(
+            siteKey: 'site_b',
+            siteName: '站B',
+            vodId: 'v_b',
+            vodName: '地狱大状',
+            pic: '',
+            lines: ['bline'],
+            episodes: 2,
+            ms: 210,
+          ),
+        ],
+      );
+
+      // 1. 同站同线同集 -> 不重播
+      await ctrl.playSelectionFromModal(detailA, sourceIdx: 0, epIdx: 0);
+      expect(ctrl.playCalls, isEmpty);
+
+      // 2. 同站切线路同一集 -> 继承当前进度 325s，不清空 sameSources
+      await ctrl.playSelectionFromModal(detailA, sourceIdx: 1, epIdx: 0);
+      expect(ctrl.playCalls.length, 1);
+      expect(ctrl.playCalls.last.url, 'https://a2.example/1.m3u8');
+      expect(ctrl.playCalls.last.resumeAt, 325.0);
+      expect(ctrl.state.sameSources.length, 2);
+
+      // 3. 跨站切同集 -> 继承当前进度 325s 且保留 sameSources
+      await ctrl.playSelectionFromModal(detailB, sourceIdx: 0, epIdx: 0);
+      expect(ctrl.playCalls.length, 2);
+      expect(ctrl.playCalls.last.url, 'https://b.example/1.m3u8');
+      expect(ctrl.playCalls.last.resumeAt, 325.0);
+      expect(ctrl.state.sameSources.length, 2);
+
+      // 4. 同站切另一集 -> 使用目标历史或从 0 开始
+      await ctrl.playSelectionFromModal(
+        detailA,
+        sourceIdx: 0,
+        epIdx: 1,
+        historyResumeAt: 90.0,
+      );
+      expect(ctrl.playCalls.length, 3);
+      expect(ctrl.playCalls.last.url, 'https://a.example/2.m3u8');
+      expect(ctrl.playCalls.last.resumeAt, 90.0);
+    });
   });
 }
 
@@ -4668,6 +4841,7 @@ class _DetailPlaySpyController extends AppController {
     required int sourceIdx,
     required int epIdx,
     double resumeAt = 0.0,
+    bool preserveSameSources = false,
   }) async {
     plays.add((
       vodId: detail.vodId,
@@ -4867,9 +5041,27 @@ class _MultiSitePreviewController extends AppController {
     required int sourceIdx,
     required int epIdx,
     double resumeAt = 0.0,
+    bool preserveSameSources = false,
   }) async {
     onPlay?.call(detail, sourceIdx, epIdx);
   }
+}
+
+class _ModalPlaySpyController extends AppController {
+  final List<({String url, double resumeAt})> playCalls = [];
+
+  @override
+  Future<void> playEpisode(
+    String rawUrl, {
+    double resumeAt = 0,
+    Map<String, String>? extraHeaders,
+    bool spiderDirect = false,
+  }) async {
+    playCalls.add((url: rawUrl, resumeAt: resumeAt));
+  }
+
+  @override
+  Future<void> loadAllSources(String name, String currentSiteKey) async {}
 }
 
 class _CategoryFillTestController extends AppController {

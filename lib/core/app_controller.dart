@@ -84,7 +84,6 @@ class AppState {
   final VideoDetail? currentDetail;
   final int currentSourceIdx;
   final int currentEpIdx;
-  final bool panelCollapsed;
   final bool isFullscreen;
   final MpvStateSnapshot mpv;
   final List<MpvTrackItem> tracks;
@@ -126,7 +125,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.56',
+    this.version = '3.18.57',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -159,7 +158,6 @@ class AppState {
     this.currentDetail,
     this.currentSourceIdx = 0,
     this.currentEpIdx = 0,
-    this.panelCollapsed = true,
     this.isFullscreen = false,
     this.mpv = const MpvStateSnapshot(),
     this.tracks = const [],
@@ -198,7 +196,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.56',
+      current: '3.18.57',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -266,7 +264,6 @@ class AppState {
     bool clearCurrentDetail = false,
     int? currentSourceIdx,
     int? currentEpIdx,
-    bool? panelCollapsed,
     bool? isFullscreen,
     MpvStateSnapshot? mpv,
     List<MpvTrackItem>? tracks,
@@ -345,7 +342,6 @@ class AppState {
           clearCurrentDetail ? null : (currentDetail ?? this.currentDetail),
       currentSourceIdx: currentSourceIdx ?? this.currentSourceIdx,
       currentEpIdx: currentEpIdx ?? this.currentEpIdx,
-      panelCollapsed: panelCollapsed ?? this.panelCollapsed,
       isFullscreen: isFullscreen ?? this.isFullscreen,
       mpv: mpv ?? this.mpv,
       tracks: tracks ?? this.tracks,
@@ -2534,6 +2530,7 @@ class AppController extends StateNotifier<AppState> {
     required int sourceIdx,
     required int epIdx,
     double resumeAt = 0.0,
+    bool preserveSameSources = false,
   }) async {
     ++_detailSeq;
     _playToken++;
@@ -2552,16 +2549,17 @@ class AppController extends StateNotifier<AppState> {
         ? 0
         : sourceIdx.clamp(0, detail.playSources.length - 1);
     final mark = TvboxDb.getShowMark(detail.vodName) ?? const ShowMark();
+    final keepSame = preserveSameSources &&
+        (state.sameSources.isNotEmpty || state.sameSourcesLoading);
 
     state = state.copyWith(
       playerOpen: true,
       currentDetail: detail,
       currentSourceIdx: safeSourceIdx,
-      panelCollapsed: true,
       showMark: mark,
-      sameSources: const [],
-      sameSourcesLoading: false,
-      clearSameSourcesError: true,
+      sameSources: keepSame ? state.sameSources : const [],
+      sameSourcesLoading: keepSame ? state.sameSourcesLoading : false,
+      clearSameSourcesError: !keepSame,
       clearAdDebug: true,
       clearLastProbe: true,
     );
@@ -2571,7 +2569,9 @@ class AppController extends StateNotifier<AppState> {
       isManualSwitch: false,
       targetPos: resumeAt > 0 ? resumeAt : null,
     );
-    unawaited(loadAllSources(detail.vodName, detail.siteKey));
+    if (!keepSame) {
+      unawaited(loadAllSources(detail.vodName, detail.siteKey));
+    }
   }
 
   bool toggleDetailFavorite(VideoDetail detail) {
@@ -2634,7 +2634,6 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(
       playerOpen: true,
       clearCurrentDetail: true,
-      panelCollapsed: fromAutoFailover ? state.panelCollapsed : true,
       sameSources: fromAutoFailover ? state.sameSources : const [],
       sameSourcesLoading: fromAutoFailover ? state.sameSourcesLoading : false,
       clearSameSourcesError: !fromAutoFailover,
@@ -2694,15 +2693,85 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
-  void selectPlaySource(int idx) {
+  void selectPlaySource(
+    int idx, {
+    int? targetEpIdx,
+    double? targetPos,
+  }) {
     final detail = state.currentDetail;
     if (detail == null || idx < 0 || idx >= detail.playSources.length) return;
     _failedLineIndices.remove(idx);
     _playOpenAt = null;
     _sawVideoFrame = false;
     _failoverInFlight = false;
-    final keepPos = state.mpv.position;
+    final desiredEpIdx = targetEpIdx ?? state.currentEpIdx;
+    final keepPos = targetPos ?? state.mpv.position;
+    if (targetEpIdx != null) {
+      if (targetEpIdx != state.currentEpIdx) {
+        _resetFailoverSession(
+          epIdx: targetEpIdx,
+          resumePos: keepPos > 1 ? keepPos : 0.0,
+        );
+        saveHistory(force: true);
+      }
+      _pendingEpIdx = desiredEpIdx;
+      _pendingPos = keepPos > 0 ? keepPos : null;
+    }
     _selectSourceAndPlay(idx, isManualSwitch: true, targetPos: keepPos);
+  }
+
+  /// Handles episode/line/site selection from the in-player episode modal
+  /// without wiping cached same-source sites or resetting progress mid-stream.
+  Future<void> playSelectionFromModal(
+    VideoDetail detail, {
+    required int sourceIdx,
+    required int epIdx,
+    double? historyResumeAt,
+  }) async {
+    if (detail.playSources.isEmpty) return;
+    final safeSourceIdx = sourceIdx.clamp(0, detail.playSources.length - 1);
+    final eps = detail.playSources[safeSourceIdx].episodes;
+    if (eps.isEmpty) return;
+    final safeEpIdx = epIdx.clamp(0, eps.length - 1);
+
+    final sameSite = state.playerOpen && detail.siteKey == state.playingSiteKey;
+    final sameLine = sameSite && safeSourceIdx == state.currentSourceIdx;
+    final sameEp = safeEpIdx == state.currentEpIdx;
+
+    if (sameLine && sameEp) {
+      return;
+    }
+    if (sameLine) {
+      selectEpisode(safeEpIdx);
+      return;
+    }
+
+    final activePos = resolveActivePlaybackPosition(
+      currentPos: state.mpv.position,
+      lastGoodPos: _lastGoodPos,
+    );
+    if (sameSite) {
+      selectPlaySource(
+        safeSourceIdx,
+        targetEpIdx: safeEpIdx,
+        targetPos: sameEp ? activePos : (historyResumeAt ?? 0.0),
+      );
+      return;
+    }
+
+    final targetResume = (sameEp && activePos > 1)
+        ? activePos
+        : ((historyResumeAt != null && historyResumeAt > 1)
+            ? historyResumeAt
+            : 0.0);
+    await playFromPreloadedDetail(
+      detail,
+      sourceIdx: safeSourceIdx,
+      epIdx: safeEpIdx,
+      resumeAt: targetResume,
+      preserveSameSources:
+          normName(detail.vodName) == normName(state.currentDetail?.vodName ?? ''),
+    );
   }
 
   void _selectSourceAndPlay(
@@ -3662,7 +3731,6 @@ class AppController extends StateNotifier<AppState> {
       clearCurrentDetail: true,
       currentSourceIdx: 0,
       currentEpIdx: 0,
-      panelCollapsed: true,
       mpv: const MpvStateSnapshot(),
       tracks: const [],
       currentSubId: 'no',
@@ -3697,10 +3765,6 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> toggleFullscreen() => setFullscreen(!state.isFullscreen);
-
-  void togglePanel() {
-    state = state.copyWith(panelCollapsed: !state.panelCollapsed);
-  }
 
   Future<void> seekBy(double delta) async {
     final d = state.mpv.duration;
