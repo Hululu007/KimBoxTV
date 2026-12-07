@@ -5,6 +5,20 @@
 
 ---
 
+## v3.18.65
+- **版本**：`3.18.65`
+- **日期**：`2026-12-07`
+- **标题**：修复播放页原生弹窗（「播放设置与功能」/「选集」/「更新」）打开时功能切换提示被遮挡不可见的问题
+- **背景**：在播放页开启原生模态窗口（如按 `S` 或点击设置图标打开「播放设置与功能」调整缓冲大小、广告拦截/模式、解码方式、自动连播、异常自动换源或音轨）时，主窗口侧 `GlobalToastOverlay` 已在 `st.playerOpen` 下被禁用，提示文案仅通过 `MpvPlayerService.buildNativeToastAss` 绘制在底层 libmpv 视频中心 `(640,360)`，导致其完全被压在上层原生 `HWND` 居中弹窗及遮罩之后无法看到。
+- **改动**：
+  - **跨引擎同步 Toast 状态（`lib/core/overlay_bridge.dart`）**：在 `OverlayBridgeCodec.encodeState` 与 `decodeState` 中补充 `toastText` 与 `toastSeq` 序列化及清空同步逻辑，确保相同文案重复触发时也能更新、计时器到期后能够同步淡出。
+  - **原生弹窗顶层渲染 Toast（`lib/overlay_main.dart`、`lib/ui/widgets/common_widgets.dart`）**：为 `GlobalToastOverlay` 增加可选 `padding`、`maxWidth` 与 `borderColor` 参数；在 `OverlayHostPage` 弹窗打开期间（`_kind.isNotEmpty`）于内容 `Stack` 顶层叠加 `IgnorePointer` 的 `GlobalToastOverlay`，以高对比度样式显示来自主引擎的即时操作提示，既清晰可见又不阻塞下方按钮与下拉框点击。
+  - **版本与测试**：版本号同步升级至 `3.18.65`，并在 `test/widget_test.dart` 补充 `OverlayBridgeCodec` Toast 编解码与 `OverlayHostPage` 弹窗打开态显示/清除 `GlobalToastOverlay` 的回归测试。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test`（99/99 通过）与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：弹窗关闭瞬间仍在有效期内的提示将继续由底层视频区 `ASS OSD` 接力显示至超时；如需回退可恢复上一提交。
+
+---
+
 ## v3.18.64
 - **版本**：`3.18.64`
 - **日期**：`2026-12-07`

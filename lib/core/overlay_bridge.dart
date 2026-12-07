@@ -153,6 +153,9 @@ class OverlayBridgeCodec {
   static Map<String, dynamic> encodeState(AppState st) => {
         'version': st.version,
         'playerOpen': st.playerOpen,
+        if (st.toastText != null && st.toastText!.isNotEmpty)
+          'toastText': st.toastText,
+        'toastSeq': st.toastSeq,
         'activeSiteKey': st.activeSiteKey,
         'currentSourceIdx': st.currentSourceIdx,
         'currentEpIdx': st.currentEpIdx,
@@ -380,6 +383,10 @@ class OverlayBridgeCodec {
     return base.copyWith(
       version: (m['version'] ?? base.version).toString(),
       playerOpen: m['playerOpen'] == true,
+      toastText: m['toastText']?.toString(),
+      clearToast:
+          m['toastText'] == null || m['toastText'].toString().trim().isEmpty,
+      toastSeq: (m['toastSeq'] as num?)?.toInt() ?? base.toastSeq,
       activeSiteKey: (m['activeSiteKey'] ?? '').toString(),
       currentSourceIdx: (m['currentSourceIdx'] as num?)?.toInt() ?? 0,
       currentEpIdx: (m['currentEpIdx'] as num?)?.toInt() ?? 0,

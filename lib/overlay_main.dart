@@ -7,6 +7,7 @@ import 'core/modal_actions.dart';
 import 'core/models.dart';
 import 'core/overlay_bridge.dart';
 import 'ui/theme.dart';
+import 'ui/widgets/common_widgets.dart';
 import 'ui/widgets/player_settings_dialog.dart';
 import 'ui/widgets/update_dialog.dart';
 import 'ui/widgets/vod_detail_dialog.dart';
@@ -39,19 +40,19 @@ class _OverlayApp extends StatelessWidget {
       title: 'KimBoxTV Overlay',
       debugShowCheckedModeBanner: false,
       theme: KimTheme.buildTheme(),
-      home: const _OverlayHostPage(),
+      home: const OverlayHostPage(),
     );
   }
 }
 
-class _OverlayHostPage extends ConsumerStatefulWidget {
-  const _OverlayHostPage();
+class OverlayHostPage extends ConsumerStatefulWidget {
+  const OverlayHostPage({super.key});
 
   @override
-  ConsumerState<_OverlayHostPage> createState() => _OverlayHostPageState();
+  ConsumerState<OverlayHostPage> createState() => _OverlayHostPageState();
 }
 
-class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
+class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
   final FocusNode _rootFocus = FocusNode();
   final GlobalKey _measureKey = GlobalKey();
   String _kind = '';
@@ -233,7 +234,28 @@ class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
       onKeyEvent: _handleKey,
       child: Scaffold(
         backgroundColor: KimTheme.toolbarBg,
-        body: content,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            content,
+            if (_kind.isNotEmpty)
+              Positioned.fill(
+                child: Consumer(
+                  builder: (context, ref, _) {
+                    final toastText = ref.watch(
+                      overlayProxyProvider.select((s) => s.toastText),
+                    );
+                    return GlobalToastOverlay(
+                      text: toastText,
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                      maxWidth: 660,
+                      borderColor: Colors.white.withValues(alpha: 0.28),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

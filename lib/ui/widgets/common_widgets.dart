@@ -641,8 +641,17 @@ class _PosterImageState extends State<PosterImage> {
 
 class GlobalToastOverlay extends StatelessWidget {
   final String? text;
+  final EdgeInsetsGeometry padding;
+  final double maxWidth;
+  final Color? borderColor;
 
-  const GlobalToastOverlay({super.key, required this.text});
+  const GlobalToastOverlay({
+    super.key,
+    required this.text,
+    this.padding = const EdgeInsets.only(top: 24),
+    this.maxWidth = 680,
+    this.borderColor,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -651,7 +660,7 @@ class GlobalToastOverlay extends StatelessWidget {
       child: Align(
         alignment: Alignment.topCenter,
         child: Padding(
-          padding: const EdgeInsets.only(top: 24),
+          padding: padding,
           child: AnimatedOpacity(
             duration: const Duration(milliseconds: 200),
             opacity: visible ? 1.0 : 0.0,
@@ -659,14 +668,14 @@ class GlobalToastOverlay extends StatelessWidget {
               duration: const Duration(milliseconds: 200),
               offset: visible ? Offset.zero : const Offset(0, -0.3),
               child: Container(
-                constraints: const BoxConstraints(maxWidth: 680),
+                constraints: BoxConstraints(maxWidth: maxWidth),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
                 decoration: BoxDecoration(
                   color: const Color(0xF512161C),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.18),
+                    color: borderColor ?? Colors.white.withValues(alpha: 0.18),
                   ),
                   boxShadow: [
                     BoxShadow(

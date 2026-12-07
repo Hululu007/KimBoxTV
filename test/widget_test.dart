@@ -16,6 +16,7 @@ import 'package:kimbox_tv/core/douban_repository.dart';
 import 'package:kimbox_tv/core/hls_ad_filter.dart';
 import 'package:kimbox_tv/core/jvm_bridge.dart';
 import 'package:kimbox_tv/core/local_http_server.dart';
+import 'package:kimbox_tv/core/modal_actions.dart';
 import 'package:kimbox_tv/core/models.dart';
 import 'package:kimbox_tv/core/mpv_player_service.dart';
 import 'package:kimbox_tv/core/overlay_bridge.dart';
@@ -26,6 +27,7 @@ import 'package:kimbox_tv/core/search_suggest_service.dart';
 import 'package:kimbox_tv/core/settings_store.dart';
 import 'package:kimbox_tv/core/spider_jar_resolver.dart';
 import 'package:kimbox_tv/core/updater.dart';
+import 'package:kimbox_tv/overlay_main.dart';
 import 'package:kimbox_tv/ui/home_view.dart';
 import 'package:kimbox_tv/ui/player_view.dart';
 import 'package:kimbox_tv/ui/theme.dart';
@@ -5211,6 +5213,8 @@ void main() {
         startedAt: DateTime(2026),
         version: '3.18.61',
         playerOpen: true,
+        toastText: '缓冲已设为 300 秒（重新打开该集生效）',
+        toastSeq: 7,
         activeSiteKey: 's1',
         currentSourceIdx: 1,
         currentEpIdx: 2,
@@ -5299,6 +5303,16 @@ void main() {
       final decoded = OverlayBridgeCodec.decodeState(encoded);
       expect(decoded.version, '3.18.61');
       expect(decoded.playerOpen, isTrue);
+      expect(decoded.toastText, '缓冲已设为 300 秒（重新打开该集生效）');
+      expect(decoded.toastSeq, 7);
+      final clearedEncoded = OverlayBridgeCodec.encodeState(
+        decoded.copyWith(clearToast: true),
+      );
+      final clearedDecoded = OverlayBridgeCodec.decodeState(
+        clearedEncoded,
+        fallback: decoded,
+      );
+      expect(clearedDecoded.toastText, isNull);
       expect(decoded.activeSiteKey, 's1');
       expect(decoded.currentSourceIdx, 1);
       expect(decoded.currentEpIdx, 2);
@@ -5768,6 +5782,118 @@ void main() {
       await mpv.hideNativeMenu();
       expect(await f2, isNull);
     });
+
+    testWidgets(
+      'OverlayHostPage displays and clears GlobalToastOverlay above open settings modal',
+      (tester) async {
+        tester.view.physicalSize = const Size(700, 420);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('kimbox/overlay_bridge'),
+          (call) async => true,
+        );
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(
+            const MethodChannel('kimbox/overlay_bridge'),
+            null,
+          );
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              modalStateProvider
+                  .overrideWith((ref) => ref.watch(overlayProxyProvider)),
+              modalActionsProvider.overrideWith(
+                  (ref) => ref.read(overlayProxyProvider.notifier)),
+            ],
+            child: MaterialApp(
+              theme: KimTheme.buildTheme(),
+              home: const OverlayHostPage(),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        const codec = StandardMethodCodec();
+        final openMsg = codec.encodeMethodCall(
+          MethodCall('openModal', {
+            'kind': 'settings',
+            'payloadJson': jsonEncode(<String, dynamic>{}),
+          }),
+        );
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage('kimbox/overlay_bridge', openMsg, (_) {});
+        await tester.pumpAndSettle();
+
+        expect(find.text('播放设置与功能'), findsOneWidget);
+
+        final toastMsg = codec.encodeMethodCall(
+          MethodCall(
+            'syncState',
+            jsonEncode(
+              OverlayBridgeCodec.encodeState(
+                AppState(
+                  startedAt: DateTime(2026),
+                  playerOpen: true,
+                  toastText: '缓冲已设为 300 秒（重新打开该集生效）',
+                  toastSeq: 1,
+                ),
+              ),
+            ),
+          ),
+        );
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage('kimbox/overlay_bridge', toastMsg, (_) {});
+        await tester.pumpAndSettle();
+
+        final overlayFinder = find.byType(GlobalToastOverlay);
+        expect(overlayFinder, findsOneWidget);
+        expect(
+          tester.widget<GlobalToastOverlay>(overlayFinder).text,
+          '缓冲已设为 300 秒（重新打开该集生效）',
+        );
+        final opacityBefore = tester.widget<AnimatedOpacity>(
+          find.descendant(
+            of: overlayFinder,
+            matching: find.byType(AnimatedOpacity),
+          ),
+        );
+        expect(opacityBefore.opacity, 1.0);
+
+        final clearMsg = codec.encodeMethodCall(
+          MethodCall(
+            'syncState',
+            jsonEncode(
+              OverlayBridgeCodec.encodeState(
+                AppState(
+                  startedAt: DateTime(2026),
+                  playerOpen: true,
+                  toastSeq: 1,
+                ),
+              ),
+            ),
+          ),
+        );
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage('kimbox/overlay_bridge', clearMsg, (_) {});
+        await tester.pumpAndSettle();
+
+        expect(tester.widget<GlobalToastOverlay>(overlayFinder).text, isNull);
+        final opacityAfter = tester.widget<AnimatedOpacity>(
+          find.descendant(
+            of: overlayFinder,
+            matching: find.byType(AnimatedOpacity),
+          ),
+        );
+        expect(opacityAfter.opacity, 0.0);
+      },
+    );
   });
 }
 
