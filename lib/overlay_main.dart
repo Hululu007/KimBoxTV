@@ -190,7 +190,11 @@ class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
       );
       _scheduleEpisodesReady();
     } else if (_kind == 'settings') {
-      content = Align(
+      content = OverflowBox(
+        minWidth: 0,
+        maxWidth: 700,
+        minHeight: 0,
+        maxHeight: 720,
         alignment: Alignment.topCenter,
         child: Container(
           key: _measureKey,
@@ -203,7 +207,11 @@ class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
       );
       _scheduleMeasureResize();
     } else if (_kind == 'update') {
-      content = Align(
+      content = OverflowBox(
+        minWidth: 0,
+        maxWidth: 520,
+        minHeight: 0,
+        maxHeight: 720,
         alignment: Alignment.topCenter,
         child: Container(
           key: _measureKey,

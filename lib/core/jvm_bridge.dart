@@ -254,10 +254,13 @@ class JvmBridge {
           done = true;
           timer.cancel();
           if (_starting == completer.future) _starting = null;
-          _lastError = _stopping ? '服务已停止' : '服务启动失败（code=$code）';
-          if (isCurrent || _proc == null) _stopping = false;
+          final msg = _stopping ? '服务已停止' : '服务启动失败（code=$code）';
+          if (isCurrent || _proc == null) {
+            _lastError = msg;
+            _stopping = false;
+          }
           if (!completer.isCompleted) {
-            completer.completeError(JvmException(_lastError));
+            completer.completeError(JvmException(msg));
           }
           return;
         }

@@ -1715,8 +1715,8 @@ class _BossKeyDialogState extends ConsumerState<_BossKeyDialog> {
     super.dispose();
   }
 
-  void _handleKey(KeyEvent event) {
-    if (event is! KeyDownEvent) return;
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final mods = HardwareKeyboard.instance.logicalKeysPressed;
     final hasCtrl = mods.contains(LogicalKeyboardKey.controlLeft) ||
@@ -1740,7 +1740,7 @@ class _BossKeyDialogState extends ConsumerState<_BossKeyDialog> {
         if (hasShift) 'Shift',
       ];
       setState(() => _recorded = '${parts.join('+')}+...');
-      return;
+      return KeyEventResult.handled;
     }
 
     var label = key.keyLabel.toUpperCase();
@@ -1763,6 +1763,7 @@ class _BossKeyDialogState extends ConsumerState<_BossKeyDialog> {
     }
     parts.add(label);
     setState(() => _recorded = parts.join('+'));
+    return KeyEventResult.handled;
   }
 
   Future<void> _apply(String shortcut) async {
@@ -1884,7 +1885,7 @@ class _BossKeyDialogState extends ConsumerState<_BossKeyDialog> {
                   Row(
                     children: [
                       Expanded(
-                        child: KeyboardListener(
+                        child: Focus(
                           focusNode: _recorderFocus,
                           onKeyEvent: _handleKey,
                           child: GestureDetector(

@@ -288,19 +288,20 @@ class ConfigParser {
     final suffix = md5Match != null ? trimmed.substring(md5Match.start).trim() : '';
     if (urlPart.isEmpty) return '';
 
+    final cleanBase = _stripWrappingQuotes(baseUrl.trim());
+    final isHttpBase = cleanBase.isNotEmpty && _isHttpUrl(cleanBase);
     final lower = urlPart.toLowerCase();
     final isAbs = lower.startsWith('http://') ||
         lower.startsWith('https://') ||
         lower.startsWith('file://') ||
-        lower.startsWith('/') ||
+        (!isHttpBase && lower.startsWith('/')) ||
         RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(urlPart);
-    if (isAbs || baseUrl.trim().isEmpty) {
+    if (isAbs || cleanBase.isEmpty) {
       return '$urlPart$suffix';
     }
 
-    final cleanBase = _stripWrappingQuotes(baseUrl.trim());
     String resolved;
-    if (_isHttpUrl(cleanBase)) {
+    if (isHttpBase) {
       try {
         resolved = Uri.parse(cleanBase).resolve(urlPart).toString();
       } catch (_) {

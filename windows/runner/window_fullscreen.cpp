@@ -10,14 +10,16 @@ void WindowFullscreen::SetFullScreen(bool value) {
   }
   if (value) {
     saved_style_ = ::GetWindowLongPtr(window_, GWL_STYLE);
-    ::GetWindowRect(window_, &saved_rect_);
+    saved_placement_.length = sizeof(saved_placement_);
+    ::GetWindowPlacement(window_, &saved_placement_);
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
     if (!::GetMonitorInfo(::MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST),
                           &monitor)) {
       return;
     }
-    ::SetWindowLongPtr(window_, GWL_STYLE, saved_style_ & ~WS_OVERLAPPEDWINDOW);
+    ::SetWindowLongPtr(window_, GWL_STYLE,
+                       saved_style_ & ~(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE));
     fullscreen_ = true;
     const RECT& r = monitor.rcMonitor;
     ::SetWindowPos(window_, HWND_TOP, r.left, r.top, r.right - r.left,
@@ -25,11 +27,11 @@ void WindowFullscreen::SetFullScreen(bool value) {
   } else {
     fullscreen_ = false;
     ::SetWindowLongPtr(window_, GWL_STYLE, saved_style_);
-    const RECT& r = saved_rect_;
-    ::SetWindowPos(window_, nullptr, r.left, r.top, r.right - r.left,
-                   r.bottom - r.top,
+    ::SetWindowPos(window_, nullptr, 0, 0, 0, 0,
                    SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE |
-                       SWP_FRAMECHANGED);
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+    saved_placement_.length = sizeof(saved_placement_);
+    ::SetWindowPlacement(window_, &saved_placement_);
   }
 }
 

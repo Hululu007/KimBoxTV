@@ -210,6 +210,7 @@ class MpvPlayerService {
   double _lastRawPos = 0;
   DateTime _selfSeekUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool _playbackStarted = false;
+  bool _lastPaused = false;
   int _opSeq = 0;
   bool _muted = false;
   double _volumeBeforeMute = 100;
@@ -501,11 +502,13 @@ class MpvPlayerService {
         'dpr': dpr,
         'minWidth': minWidth,
       });
-      if (res == false) {
+      if (res == false && identical(_nativeMenuCompleter, comp)) {
         _completeNativeMenu(null);
       }
     } catch (_) {
-      _completeNativeMenu(null);
+      if (identical(_nativeMenuCompleter, comp)) {
+        _completeNativeMenu(null);
+      }
     }
     return comp.future;
   }
@@ -574,6 +577,7 @@ class MpvPlayerService {
     _selfSeekUntil =
         DateTime.now().add(Duration(seconds: startPos > 0 ? 6 : 3));
     _playbackStarted = true;
+    _lastPaused = false;
     _nativeEndSignaled = false;
     _nativeEndReason = null;
     _lastControlsLayoutSig = null;
@@ -638,12 +642,14 @@ class MpvPlayerService {
   }
 
   Future<void> pause() async {
+    _lastPaused = true;
     try {
       await _nativeChannel.invokeMethod('pause');
     } catch (_) {}
   }
 
   Future<void> play() async {
+    _lastPaused = false;
     try {
       await _nativeChannel.invokeMethod('play');
     } catch (_) {}
@@ -658,6 +664,7 @@ class MpvPlayerService {
   Future<void> stop() async {
     final op = ++_opSeq;
     _playbackStarted = false;
+    _lastPaused = false;
     _nativeEndSignaled = false;
     _nativeEndReason = null;
     _lastControlsLayoutSig = null;
@@ -800,14 +807,24 @@ class MpvPlayerService {
 
   Future<MpvStateSnapshot> pollState() async {
     if (!_playbackStarted) return const MpvStateSnapshot();
+    MpvStateSnapshot preservedSnapshot() => MpvStateSnapshot(
+          running: _playbackStarted,
+          position: _lastKnownPosition,
+          duration: _lastKnownDuration,
+          paused: _lastPaused,
+          volume: _muted ? 0 : _nativeVolume,
+          muted: _muted || _nativeVolume == 0,
+          speed: _nativeRate,
+        );
     try {
       final raw =
           await _nativeChannel.invokeMapMethod<String, dynamic>('pollState');
-      if (raw == null) return const MpvStateSnapshot();
+      if (raw == null) return preservedSnapshot();
       final hasPos = raw['hasPosition'] == true;
       final rawPos = hasPos ? (raw['position'] as num?)?.toDouble() : null;
       final durProp = (raw['duration'] as num?)?.toDouble() ?? 0.0;
       final paused = raw['paused'] == true;
+      _lastPaused = paused;
       final vol = (raw['volume'] as num?)?.toDouble() ?? _nativeVolume;
       final mutedProp = raw['muted'] == true;
       final idle = raw['idle'] == true;
@@ -837,7 +854,7 @@ class MpvPlayerService {
         errorMessage: _nativeEndReason == 4 ? 'libmpv 加载失败' : '',
       );
     } catch (_) {
-      return const MpvStateSnapshot();
+      return preservedSnapshot();
     }
   }
 

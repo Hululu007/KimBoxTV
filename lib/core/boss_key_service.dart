@@ -171,8 +171,13 @@ class BossKeyService {
       if (onPauseForBossKey != null) {
         await onPauseForBossKey!();
       }
-      _wasFullscreenBeforeHide =
-          await _fullscreenChannel.invokeMethod<bool>('isFullScreen') ?? false;
+      try {
+        _wasFullscreenBeforeHide =
+            await _fullscreenChannel.invokeMethod<bool>('isFullScreen') ??
+                false;
+      } catch (_) {
+        _wasFullscreenBeforeHide = false;
+      }
       isHidden = true;
       await windowManager.hide();
     } else {
@@ -183,7 +188,10 @@ class BossKeyService {
       await windowManager.focus();
       await windowManager.setAlwaysOnTop(false);
       if (_wasFullscreenBeforeHide) {
-        await _fullscreenChannel.invokeMethod('setFullScreen', {'isFullScreen': true});
+        try {
+          await _fullscreenChannel
+              .invokeMethod('setFullScreen', {'isFullScreen': true});
+        } catch (_) {}
       }
       if (onWakeFromBossKey != null) {
         await onWakeFromBossKey!();
@@ -246,6 +254,10 @@ class WindowStateService {
 
   static Future<void> saveNow() async {
     try {
+      if (BossKeyService.isHidden) return;
+      try {
+        if (await windowManager.isMinimized()) return;
+      } catch (_) {}
       bool isFullscreen = false;
       try {
         isFullscreen =

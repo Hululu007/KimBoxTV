@@ -61,6 +61,7 @@ class UpdateAvailableCard extends ConsumerWidget {
       primaryLabel = upd.mode == 'installer' ? '立即安装' : '打开更新目录';
       primaryAction = () async {
         final ok = await ctrl.applyUpdate();
+        if (!context.mounted) return;
         if (ok && upd.mode != 'installer') {
           closeModal();
         }

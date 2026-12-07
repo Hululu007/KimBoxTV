@@ -24,7 +24,7 @@ class WindowFullscreen {
   HWND window_ = nullptr;
   bool fullscreen_ = false;
   LONG_PTR saved_style_ = 0;
-  RECT saved_rect_{};
+  WINDOWPLACEMENT saved_placement_{sizeof(WINDOWPLACEMENT)};
 };
 
 std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>

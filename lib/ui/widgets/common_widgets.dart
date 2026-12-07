@@ -611,14 +611,26 @@ class _PosterImageState extends State<PosterImage> {
       gaplessPlayback: true,
       filterQuality: FilterQuality.low,
       errorBuilder: (_, _, _) {
+        final failedUrl = widget.rawUrl;
+        final failedWidth = widget.cacheWidth;
         if (canFallbackWithReferer) {
           PaintingBinding.instance.imageCache.evict(provider);
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) setState(() => _useRefererFallback = true);
+            if (!mounted ||
+                widget.rawUrl != failedUrl ||
+                widget.cacheWidth != failedWidth) {
+              return;
+            }
+            setState(() => _useRefererFallback = true);
           });
         } else if (!_failed) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) setState(() => _failed = true);
+            if (!mounted ||
+                widget.rawUrl != failedUrl ||
+                widget.cacheWidth != failedWidth) {
+              return;
+            }
+            setState(() => _failed = true);
           });
         }
         return const ColoredBox(color: Color(0xFF222222));

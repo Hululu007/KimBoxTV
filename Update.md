@@ -21,10 +21,15 @@
     - `AppController.closePlayer` 递增 `_allSourcesSeq`，`loadAllSources` 先校验 `isStale()` 再写入 `_sourceCache`，防止退播续扫及半截缓存污染；为 `_warmJvmIfNeeded`、`_preloadSpiderSites` 与 `playEpisode` 补全 `mounted` 守卫，并在 `loadHome`/`loadCategory`/`showFavorites`/`showHistory`/`_runSearch` 间双向隔离序列号；
     - `VodDetailCard` 修复 `displayDetail` 左右分支同为 `_detail` 的旧详情残留 Bug，未缓存站点加载/失败时不再误用或误收藏上一站数据；
     - `LocalHttpServer._handleSeg` 检测到上游含 `Content-Encoding` 时跳过复制压缩后失真的 `content-length`，`_getPlaylistTextGuarded` 与 `probePlaylist` 拒绝缓存 HTTP 4xx/5xx 异常响应；
-    - `NativeModalBridge.openModal` 引入打开序列防竞态与重入悬空；Win32 `NativeMpvHost` 气泡/菜单弹窗避免压过模态遮罩，`NativeModalHost::HideModal` 在 `SW_HIDE` 前记录前台句柄以正确归还主窗体焦点，`FlutterWindow` 过滤最小化期间的 `WM_MOVE` 防误弹模态。
-  - **版本与测试**：版本号同步升级至 `3.18.64`，补充控制条换源布局重同步、自动切线路保留集数进度、退播中止不污染同源缓存与详情弹窗站点切换隔离 4 项回归测试。
+    - `NativeModalBridge.openModal` 引入打开序列防竞态与重入悬空；Win32 `NativeMpvHost` 气泡/菜单弹窗避免压过模态遮罩，`NativeModalHost::HideModal` 在 `SW_HIDE` 前记录前台句柄以正确归还主窗体焦点，`FlutterWindow` 在 `WM_ACTIVATE` 将主窗体焦点回引至可见模态窗并过滤最小化期间 `WM_MOVE`，`NativeModalHost::HandleOverlayCall(modalReady)` 修正兜底定时器先行触发后的重绘隐藏问题。
+  - **全量体检低频边缘项一并收敛（`mpv_player_service.dart`、`config_parser.dart`、`boss_key_service.dart`、`jvm_bridge.dart`、`modals.dart`、`common_widgets.dart`、`update_dialog.dart`、`overlay_main.dart`、`player_settings_dialog.dart`、`window_fullscreen.h/.cpp`）**：
+    - `MpvPlayerService.pollState` 在底层瞬时返回 `null`/异常时保留上一帧已知进度与暂停状态，修复 `showNativeMenu` 连续重入误关新菜单；
+    - `ConfigParser.resolveResourceSpec` 支持以 `/` 开头的 HTTP(S) 站点根相对路径基于 `baseUrl` 拼接；
+    - `BossKeyService.toggle` 为原生全屏通道调用补充异常兜底，`WindowStateService.saveNow` 跳过最小化与老板键隐藏状态防止写入 `-32000` 失效坐标；`JvmBridge` 禁止旧进程晚到 `exitCode` 覆盖重启后新进程状态；
+    - `_BossKeyDialogState` 改用 `Focus(onKeyEvent)` 消费组合键，按 `Esc` / `Tab` 正常录入不误关对话框；`PosterImage` 异步回写前校验 `rawUrl`/`cacheWidth` 防列表复用图错位；`UpdateAvailableCard` 异步 `applyUpdate` 后补充 `context.mounted` 保护；`overlay_main` 与 `PlayerSettingsCard` 使用 `OverflowBox(maxHeight: 720)` 允许设置浮窗内容超出 380px 时自动撑高；`WindowFullscreen` 改用 `WINDOWPLACEMENT` 还原最大化全屏前状态。
+  - **版本与测试**：版本号同步升级至 `3.18.64`，补充控制条换源布局重同步、自动切线路保留集数进度、退播中止不污染同源缓存、详情弹窗站源切换隔离、HTTP 根相对路径与 `pollState`/并发菜单回归测试。
 - **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test` 与 Windows Release 构建验证。
-- **已知边界 / 回滚方式**：独立弹窗模式（`NativeModalHost`）主窗口标题栏点击激活保护仍保持现有行为，如需回退可恢复上一提交。
+- **已知边界 / 回滚方式**：播放断层流手动 `seekAbsolute` 跳过 `#EXT-X-DISCONTINUITY` 后的 PTS 偏移重标因依赖外部实流特性未作激进猜测；如需回退可恢复上一提交。
 
 ---
 

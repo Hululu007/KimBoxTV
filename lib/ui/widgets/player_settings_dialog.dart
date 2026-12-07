@@ -70,7 +70,7 @@ class _PlayerSettingsCardState extends ConsumerState<PlayerSettingsCard> {
     final width =
         widget.embeddedInWindow ? mq.width : math.min(mq.width - 48, 700.0);
     final maxHeight =
-        widget.embeddedInWindow ? mq.height : math.max(240.0, mq.height - 48);
+        widget.embeddedInWindow ? 720.0 : math.max(240.0, mq.height - 48);
 
     final playerItems = st.externalPlayers.isEmpty
         ? const [KimSelectItem<String>(value: '', label: '未装播放器')]

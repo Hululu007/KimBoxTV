@@ -101,6 +101,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_ACTIVATE:
+      if (LOWORD(wparam) != WA_INACTIVE && native_modal_host_ &&
+          native_modal_host_->IsVisible()) {
+        HWND modal = native_modal_host_->ModalHwnd();
+        if (modal && ::IsWindowVisible(modal)) {
+          ::SetForegroundWindow(modal);
+          return 0;
+        }
+      }
+      break;
     case WM_NCACTIVATE:
       if (!wparam && native_modal_host_ && native_modal_host_->IsVisible()) {
         HWND other = reinterpret_cast<HWND>(lparam);

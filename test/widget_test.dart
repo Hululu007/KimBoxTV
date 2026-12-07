@@ -5693,6 +5693,81 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('站点二新简介内容'), findsOneWidget);
     });
+
+    test(
+        'ConfigParser.resolveResourceSpec resolves HTTP root-relative paths and MpvPlayerService preserves transient pollState',
+        () async {
+      expect(
+        ConfigParser.resolveResourceSpec(
+          '/jar/spider.jar;md5;abc',
+          'https://cdn.example.com/sub/cfg.json',
+        ),
+        'https://cdn.example.com/jar/spider.jar;md5;abc',
+      );
+
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      var pollReturnNull = false;
+      var menuCallCount = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async {
+        if (call.method == 'open') return true;
+        if (call.method == 'pollState') {
+          if (pollReturnNull) return null;
+          return <String, dynamic>{
+            'hasPosition': true,
+            'position': 4.0,
+            'duration': 120.0,
+            'paused': false,
+            'volume': 80.0,
+            'muted': false,
+            'speed': 1.25,
+          };
+        }
+        if (call.method == 'showMenu') {
+          menuCallCount++;
+          if (menuCallCount == 1) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            return false;
+          }
+          return true;
+        }
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final mpv = MpvPlayerService();
+      await mpv.open(url: 'https://cdn.example/1.mp4', title: 'T');
+      final okSnap = await mpv.pollState();
+      expect(okSnap.position, closeTo(4.0, 0.1));
+      expect(okSnap.paused, isFalse);
+
+      pollReturnNull = true;
+      final transientSnap = await mpv.pollState();
+      expect(transientSnap.running, isTrue);
+      expect(transientSnap.position, closeTo(4.0, 0.1));
+      expect(transientSnap.paused, isFalse);
+
+      // Overlapping showNativeMenu: failing first call must not dismiss the active second menu.
+      final f1 = mpv.showNativeMenu(
+        items: const [(label: '1x', enabled: true, selected: true)],
+        physicalRect: const Rect.fromLTWH(0, 0, 60, 24),
+        dpr: 1.0,
+      );
+      final f2 = mpv.showNativeMenu(
+        items: const [(label: '2x', enabled: true, selected: false)],
+        physicalRect: const Rect.fromLTWH(0, 0, 60, 24),
+        dpr: 1.0,
+      );
+      expect(await f1, isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(mpv.isNativeMenuVisible, isTrue);
+      await mpv.hideNativeMenu();
+      expect(await f2, isNull);
+    });
   });
 }
 

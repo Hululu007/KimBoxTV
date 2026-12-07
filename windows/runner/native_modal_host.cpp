@@ -598,8 +598,10 @@ void NativeModalHost::HandleOverlayCall(
     if (has_h) modal_logical_h_ = std::max(200.0, h);
 
     if (modal_visible_ && !parent_hidden_ && !disposed_) {
+      const bool was_awaiting = awaiting_modal_frame_;
       awaiting_modal_frame_ = false;
-      if (size_changed && overlay_controller_ && overlay_controller_->engine()) {
+      if (was_awaiting && size_changed && overlay_controller_ &&
+          overlay_controller_->engine()) {
         ApplyModalBounds(false);
         if (modal_hwnd_) {
           ::SetTimer(modal_hwnd_, kShowFallbackTimerId, 120, nullptr);
@@ -797,10 +799,16 @@ LRESULT NativeModalHost::HandleModalMessage(HWND hwnd,
       }
       break;
     }
-    case WM_SETFOCUS:
-    case WM_ACTIVATE: {
-      if (modal_visible_ && wp != WA_INACTIVE && overlay_controller_ &&
+    case WM_SETFOCUS: {
+      if (modal_visible_ && overlay_controller_ &&
           overlay_controller_->view()) {
+        ::SetFocus(overlay_controller_->view()->GetNativeWindow());
+      }
+      return 0;
+    }
+    case WM_ACTIVATE: {
+      if (modal_visible_ && LOWORD(wp) != WA_INACTIVE &&
+          overlay_controller_ && overlay_controller_->view()) {
         ::SetFocus(overlay_controller_->view()->GetNativeWindow());
       }
       return 0;
