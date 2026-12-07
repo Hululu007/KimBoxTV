@@ -489,6 +489,15 @@ void NativeControlsOverlay::Hide() {
   }
 }
 
+void NativeControlsOverlay::UpdatePosition() {
+  if (disposed_ || !visible_ || !hwnd_ || !layout_.visible) return;
+  POINT tl{layout_.x, layout_.y - top_pad_px_};
+  HWND ref = coord_hwnd_ ? coord_hwnd_ : parent_hwnd_;
+  ::ClientToScreen(ref, &tl);
+  ::SetWindowPos(hwnd_, nullptr, tl.x, tl.y, win_w_, win_h_,
+                 SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 void NativeControlsOverlay::SyncZOrder(HWND modal_scrim_hwnd) {
   if (!hwnd_ || !visible_) return;
   HWND insert_after =
@@ -1218,17 +1227,26 @@ LRESULT NativeControlsOverlay::HandleMessage(HWND hwnd,
     }
     case WM_LBUTTONUP: {
       ::KillTimer(hwnd, kLongPressTimerId);
-      if (::GetCapture() == hwnd) {
-        ::ReleaseCapture();
-      }
       const int x = GET_X_LPARAM(lp);
       const int y = GET_Y_LPARAM(lp);
 
-      if (dragging_id_ != ControlId::kNone) {
-        const ControlId d_id = dragging_id_;
+      // Snapshot and clear drag/press state BEFORE ReleaseCapture, because
+      // Win32 ReleaseCapture synchronously sends WM_CAPTURECHANGED.
+      const ControlId d_id = dragging_id_;
+      const ControlId was_pressed = pressed_id_;
+      const bool lp_fired = long_press_fired_;
+      dragging_id_ = ControlId::kNone;
+      pressed_id_ = ControlId::kNone;
+      long_press_fired_ = false;
+
+      if (::GetCapture() == hwnd) {
+        releasing_capture_ = true;
+        ::ReleaseCapture();
+        releasing_capture_ = false;
+      }
+
+      if (d_id != ControlId::kNone) {
         const double pct = SliderPctFromX(d_id, x);
-        dragging_id_ = ControlId::kNone;
-        pressed_id_ = ControlId::kNone;
         if (d_id == ControlId::kSeekSlider) {
           if (state_.duration > 0) {
             if (callbacks_.on_seek) callbacks_.on_seek(pct * state_.duration);
@@ -1246,15 +1264,12 @@ LRESULT NativeControlsOverlay::HandleMessage(HWND hwnd,
       const int idx = HitTest(x, y);
       const ControlId id =
           idx >= 0 ? items_[static_cast<size_t>(idx)].id : ControlId::kNone;
-      const ControlId was_pressed = pressed_id_;
-      pressed_id_ = ControlId::kNone;
 
       if (was_pressed != ControlId::kNone && id == was_pressed &&
           idx >= 0 && items_[static_cast<size_t>(idx)].enabled &&
-          !long_press_fired_) {
+          !lp_fired) {
         ExecuteControlClick(id);
       }
-      long_press_fired_ = false;
       Render();
       return 0;
     }
@@ -1273,6 +1288,7 @@ LRESULT NativeControlsOverlay::HandleMessage(HWND hwnd,
       return 0;
     }
     case WM_CAPTURECHANGED: {
+      if (releasing_capture_) return 0;
       ::KillTimer(hwnd, kLongPressTimerId);
       dragging_id_ = ControlId::kNone;
       pressed_id_ = ControlId::kNone;

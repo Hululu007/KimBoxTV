@@ -15,6 +15,9 @@ constexpr wchar_t kModalClassName[] = L"KIMBOX_NATIVE_MODAL_CARD";
 #ifndef DWMWA_WINDOW_CORNER_PREFERENCE
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
 #endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
 constexpr DWORD kDwmwcpRound = 2;
 
 bool GetStringArgModal(const flutter::EncodableMap* args,
@@ -189,6 +192,7 @@ bool NativeModalHost::EnsureOverlayCreated(int init_w, int init_h) {
     HWND view_hwnd = overlay_controller_->view()->GetNativeWindow();
     ::SetParent(view_hwnd, modal_hwnd_);
     ::MoveWindow(view_hwnd, 0, 0, w, h, TRUE);
+    ::ShowWindow(view_hwnd, SW_SHOW);
 
     overlay_channel_ =
         std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -211,13 +215,9 @@ void NativeModalHost::ApplyRoundedCorners(int w, int h) {
   const DWORD corner = kDwmwcpRound;
   ::DwmSetWindowAttribute(modal_hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corner,
                           sizeof(corner));
-  const int diam = static_cast<int>(std::lround(24.0 * std::max(1.0, dpr_)));
-  HRGN rgn = ::CreateRoundRectRgn(0, 0, w + 1, h + 1, diam, diam);
-  if (rgn) {
-    if (!::SetWindowRgn(modal_hwnd_, rgn, TRUE)) {
-      ::DeleteObject(rgn);
-    }
-  }
+  const COLORREF border_color = RGB(48, 54, 61);  // KimTheme.border (#30363D)
+  ::DwmSetWindowAttribute(modal_hwnd_, DWMWA_BORDER_COLOR, &border_color,
+                          sizeof(border_color));
 }
 
 void NativeModalHost::ApplyModalBounds() {
@@ -254,6 +254,8 @@ void NativeModalHost::ApplyModalBounds() {
     if (overlay_controller_ && overlay_controller_->view()) {
       HWND view_hwnd = overlay_controller_->view()->GetNativeWindow();
       ::MoveWindow(view_hwnd, 0, 0, mw, mh, TRUE);
+      ::ShowWindow(view_hwnd, SW_SHOW);
+      overlay_controller_->ForceRedraw();
     }
     ApplyRoundedCorners(mw, mh);
     ::SetForegroundWindow(modal_hwnd_);
@@ -298,6 +300,9 @@ void NativeModalHost::HideModal(bool notify_main) {
   }
   if (overlay_channel_ && overlay_ready_) {
     overlay_channel_->InvokeMethod("closeModal", nullptr);
+  }
+  if (modal_hwnd_ && ::GetForegroundWindow() == modal_hwnd_ && parent_hwnd_) {
+    ::SetForegroundWindow(parent_hwnd_);
   }
   if (coord_hwnd_ && !parent_hidden_) {
     ::SetFocus(coord_hwnd_);
@@ -539,6 +544,9 @@ LRESULT NativeModalHost::HandleScrimMessage(HWND hwnd,
       }
       return 1;
     }
+    case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN:
+      return 0;
     case WM_LBUTTONUP:
     case WM_RBUTTONUP:
       HideModal(true);

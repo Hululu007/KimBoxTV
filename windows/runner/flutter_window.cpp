@@ -150,6 +150,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if (native_mpv_host_) {
         native_mpv_host_->HideTooltip();
         native_mpv_host_->HideMenu(true);
+        native_mpv_host_->UpdateControlsPosition();
       }
       if (native_modal_host_) {
         native_modal_host_->UpdateBounds(false);

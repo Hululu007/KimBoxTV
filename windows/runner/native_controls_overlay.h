@@ -81,6 +81,7 @@ class NativeControlsOverlay {
   void SetLayout(const NativeControlsLayout& layout);
   void SetState(const NativeControlsState& state);
   void Hide();
+  void UpdatePosition();
   void SyncZOrder(HWND modal_scrim_hwnd);
   bool IsVisible() const { return visible_ && hwnd_ != nullptr && ::IsWindowVisible(hwnd_); }
   bool IsDragging() const { return dragging_id_ != ControlId::kNone; }
@@ -140,6 +141,7 @@ class NativeControlsOverlay {
   int last_mouse_y_ = 0;
   double drag_pct_ = 0.0;
   bool long_press_fired_ = false;
+  bool releasing_capture_ = false;
   bool dirty_ = false;
 };
 

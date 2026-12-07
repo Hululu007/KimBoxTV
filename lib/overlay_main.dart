@@ -16,8 +16,7 @@ final overlayProxyProvider =
   (_) => OverlayAppControllerProxy(),
 );
 
-@pragma('vm:entry-point')
-void overlayMain() {
+void runOverlayApp() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
     ProviderScope(

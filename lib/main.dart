@@ -11,12 +11,14 @@ import 'core/db/tvbox_db.dart';
 import 'core/jvm_bridge.dart';
 import 'core/local_http_server.dart';
 import 'core/paths.dart';
+import 'overlay_main.dart' show runOverlayApp;
 import 'ui/home_view.dart';
 import 'ui/player_view.dart';
 import 'ui/theme.dart';
 import 'ui/widgets/common_widgets.dart';
 
-export 'overlay_main.dart' show overlayMain;
+@pragma('vm:entry-point')
+void overlayMain() => runOverlayApp();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

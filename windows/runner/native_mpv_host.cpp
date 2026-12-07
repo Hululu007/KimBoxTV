@@ -811,6 +811,12 @@ void NativeMpvHost::HideControls() {
   }
 }
 
+void NativeMpvHost::UpdateControlsPosition() {
+  if (controls_overlay_) {
+    controls_overlay_->UpdatePosition();
+  }
+}
+
 void NativeMpvHost::SetModalScrimHwnd(HWND scrim_hwnd) {
   modal_scrim_hwnd_ = scrim_hwnd;
 }
