@@ -981,14 +981,11 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
             color: st.osdVisible ? KimTheme.cyanText : null,
             onTap: ctrl.toggleOsd,
           ),
-          const SizedBox(width: 4),
-          _CtrlLabelButton(
-            label: '功能',
+          _CtrlIconButton(
+            icon: Icons.tune_rounded,
             tooltip: '播放设置与功能 (S)',
-            hoverBorderColor: Colors.white,
             onTap: _openSettingsModal,
           ),
-          const SizedBox(width: 2),
           _CtrlIconButton(
             icon: st.isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
             tooltip: st.isFullscreen ? '退出全屏 (F)' : '全屏 (F)',

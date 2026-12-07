@@ -1518,7 +1518,7 @@ void main() {
     });
 
     testWidgets(
-        'PlayerView removes bottom bar and renders 主页, 选集, and 功能 buttons with white hover border',
+        'PlayerView removes bottom bar and renders 主页, 选集 buttons with white hover border and tune icon',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
@@ -1553,13 +1553,13 @@ void main() {
       expect(find.text('收起 ▴'), findsNothing);
       expect(find.text('主页'), findsOneWidget);
       expect(find.text('选集'), findsOneWidget);
-      expect(find.text('功能'), findsOneWidget);
+      expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
 
-      for (final label in ['主页', '选集', '功能']) {
+      for (final label in ['主页', '选集']) {
         final targetFinder = find.text(label);
         await mouse.moveTo(tester.getCenter(targetFinder));
         await tester.pumpAndSettle();
@@ -1578,6 +1578,16 @@ void main() {
         final fgDec = animated.foregroundDecoration! as BoxDecoration;
         expect(fgDec.border?.top.color, Colors.white);
       }
+
+      // 功能按钮与右侧图标按钮保持同一图标风格（悬停高亮）
+      final tuneFinder = find.byIcon(Icons.tune_rounded);
+      await mouse.moveTo(tester.getCenter(tuneFinder));
+      await tester.pumpAndSettle();
+      final tuneBox = tester.widget<Container>(
+        find.ancestor(of: tuneFinder, matching: find.byType(Container)).first,
+      );
+      final tuneDec = tuneBox.decoration! as BoxDecoration;
+      expect(tuneDec.color, Colors.white.withValues(alpha: 0.14));
     });
 
     testWidgets(
@@ -1683,7 +1693,7 @@ void main() {
       expect(find.text('选集播放'), findsNothing);
 
       // 打开功能弹窗并检查外部播放按钮悬浮白框
-      await tester.tap(find.text('功能'));
+      await tester.tap(find.byIcon(Icons.tune_rounded));
       await tester.pumpAndSettle();
       expect(find.text('播放设置与功能'), findsOneWidget);
 
