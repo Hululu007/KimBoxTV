@@ -4896,6 +4896,76 @@ void main() {
       expect(find.text('第133集'), findsOneWidget);
       expect(find.text('第1集'), findsNothing);
     });
+
+    testWidgets(
+        'PlayerView delegates controls tooltips to native channel in native mode and keeps Flutter Tooltip in texture mode',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final nativeCalls = <({String method, Object? args})>[];
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async {
+        nativeCalls.add((method: call.method, args: call.arguments));
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final spy = _UpdateSpyController();
+      spy.mpvService.debugSetPlaybackStarted(true);
+      spy.state = spy.state.copyWith(
+        playerOpen: true,
+        renderEngine: 'native',
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: PlayerView())),
+        ),
+      );
+      await tester.pump();
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      final tuneFinder = find.byIcon(Icons.tune_rounded);
+      await mouse.moveTo(tester.getCenter(tuneFinder));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final showCalls =
+          nativeCalls.where((c) => c.method == 'showTooltip').toList();
+      expect(showCalls.length, 1);
+      final showArgs = showCalls.first.args! as Map;
+      expect(showArgs['text'], '播放设置与功能 (S)');
+      expect(find.text('播放设置与功能 (S)'), findsNothing);
+
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      expect(nativeCalls.any((c) => c.method == 'hideTooltip'), isTrue);
+
+      // 弹窗遮罩或未开始原生播放期间回退为标准 Flutter Tooltip（不调用 showTooltip）
+      nativeCalls.clear();
+      spy.mpvService.debugSetPlaybackStarted(false);
+      spy.state = spy.state.copyWith(videoObscureCount: 1);
+      await tester.pump();
+
+      await mouse.moveTo(tester.getCenter(tuneFinder));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(nativeCalls.any((c) => c.method == 'showTooltip'), isFalse);
+      expect(find.text('播放设置与功能 (S)'), findsOneWidget);
+    });
   });
 }
 

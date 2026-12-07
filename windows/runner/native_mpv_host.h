@@ -24,6 +24,7 @@ class NativeMpvHost {
   void AttachChannel(
       std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel);
   void DetachAndDispose();
+  void HideTooltip();
 
   void HandleMethodCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -60,6 +61,13 @@ class NativeMpvHost {
   void SetAudioTrack(const std::string& id);
   void AddExternalSubtitle(const std::string& path);
   void SetOsdOverlay(int id, const std::string& ass_data, int res_x, int res_y);
+  void ShowTooltip(const std::string& text,
+                   int anchor_x,
+                   int anchor_y,
+                   int anchor_w,
+                   int anchor_h,
+                   double dpr);
+  bool EnsureTooltipWindow();
 
   flutter::EncodableMap PollState();
   flutter::EncodableMap ReadProps();
@@ -77,12 +85,17 @@ class NativeMpvHost {
                                          UINT msg,
                                          WPARAM wp,
                                          LPARAM lp);
+  static LRESULT CALLBACK TooltipWndProc(HWND hwnd,
+                                         UINT msg,
+                                         WPARAM wp,
+                                         LPARAM lp);
   LRESULT HandleHostMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
   HWND parent_hwnd_ = nullptr;
   HWND flutter_hwnd_ = nullptr;
   HWND host_hwnd_ = nullptr;
   HWND mpv_hwnd_ = nullptr;
+  HWND tooltip_hwnd_ = nullptr;
   HBRUSH black_brush_ = nullptr;
 
   HMODULE libmpv_ = nullptr;

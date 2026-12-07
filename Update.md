@@ -5,6 +5,22 @@
 
 ---
 
+## v3.18.59
+- **版本**：`3.18.59`
+- **日期**：`2026-12-07`
+- **标题**：修复原生直出模式下播放控制条悬停提示被视频窗口遮挡的问题
+- **背景**：在移除播放页底部折叠状态栏后，控制条紧贴窗口底边，Flutter 原生 `Tooltip` 向上弹出进入视频舞台区域；在「原生直出（`vo=gpu` + Win32 `HWND`）」模式下，Flutter 浮层位于原生视频子窗口 Z 轴之下，导致悬停提示仅露出一截底边、主体被视频遮挡。
+- **改动**：
+  - **原生直出独立分层悬停提示窗口（`windows/runner/native_mpv_host.h` / `.cpp`、`windows/runner/flutter_window.cpp`、`windows/runner/CMakeLists.txt`）**：
+    - 在 `NativeMpvHost` 中新增 `showTooltip` / `hideTooltip` 通道命令，基于 GDI+ + `UpdateLayeredWindow` 绘制与 `KimTheme.tooltipTheme` 一致的半透明深色圆角提示窗（`WS_POPUP | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT`），既可越过原生视频 `HWND` 在最前显示，又不抢夺焦点或拦截鼠标点击，并在窗口失焦、最小化、移动或隐藏视口时自动收起。
+  - **自适应提示组件（`lib/ui/widgets/common_widgets.dart`、`lib/ui/player_view.dart`、`lib/core/mpv_player_service.dart`）**：
+    - 新增 `NativeTooltipScope` 与 `KimTooltip`，统一接入控制条按钮（`_CtrlIconButton` / `_CtrlTextButton` / `_CtrlLabelButton` / `_MarkButton` / `KimDropdown`）与 `KimButton`；
+    - 仅在原生直出实际播放且未被弹窗遮罩时（450ms 悬停后）经原生层显示提示并随点击/移出/弹窗/隐藏控制栏即时销毁，其余场景（纹理兼容、主页、弹窗内、加载态）保持标准 Flutter `Tooltip`。
+- **验证**：在 `test/widget_test.dart` 新增原生模式转调 `showTooltip`/`hideTooltip` 与纹理模式恢复 Flutter `Tooltip` 的 Widget 测试；运行 `dart analyze`、`flutter test` 全通过，并在 Windows Release 实机验证原生与纹理双模式。
+- **已知边界 / 回滚方式**：原生直出悬停提示仅在 Windows 原生宿主层触发，回滚本提交即可恢复纯 Flutter `Tooltip`。
+
+---
+
 ## v3.18.58
 - **版本**：`3.18.58`
 - **日期**：`2026-12-07`

@@ -83,6 +83,32 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   bool _waitingObscureFrame = false;
   int _obscureSeq = 0;
   Timer? _obscureTimer;
+  Object? _activeNativeTooltipOwner;
+
+  void _showNativeTooltip(
+    Object owner,
+    String message,
+    Rect physicalRect,
+    double dpr,
+  ) {
+    _activeNativeTooltipOwner = owner;
+    unawaited(_mpv.showNativeTooltip(
+      text: message,
+      physicalRect: physicalRect,
+      dpr: dpr,
+    ));
+  }
+
+  void _hideNativeTooltip(Object owner) {
+    if (!identical(_activeNativeTooltipOwner, owner)) return;
+    _activeNativeTooltipOwner = null;
+    unawaited(_mpv.hideNativeTooltip());
+  }
+
+  void _clearNativeTooltip() {
+    _activeNativeTooltipOwner = null;
+    unawaited(_mpv.hideNativeTooltip());
+  }
 
   @override
   void initState() {
@@ -140,6 +166,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   }
 
   void _handleVideoObscureBegin() {
+    _clearNativeTooltip();
     final seq = ++_obscureSeq;
     _obscureTimer?.cancel();
     if (!mounted || !context.mounted) return;
@@ -198,6 +225,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     _mpv.onNativeTap = null;
     _mpv.onNativeDoubleTap = null;
     _mpv.onNativeMouseMove = null;
+    _activeNativeTooltipOwner = null;
     unawaited(_mpv.clearNativeOverlays());
     unawaited(_mpv.setNativeViewport(visible: false));
     _playerFocus.dispose();
@@ -224,6 +252,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
           _barsVisible = false;
           _hideCursor = true;
         });
+        _clearNativeTooltip();
       });
     }
   }
@@ -248,6 +277,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     }
     _modalOpen = true;
     _barHideTimer?.cancel();
+    _clearNativeTooltip();
     try {
       final item = VideoItem(
         vodId: detail.vodId,
@@ -276,6 +306,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     if (_modalOpen || !mounted || !context.mounted) return;
     _modalOpen = true;
     _barHideTimer?.cancel();
+    _clearNativeTooltip();
     try {
       await showPlayerSettingsModal(context);
     } finally {
@@ -558,6 +589,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         box.size.height > 1;
 
     if (!showNative) {
+      _clearNativeTooltip();
       unawaited(mpv.setNativeViewport(visible: false));
       return;
     }
@@ -797,7 +829,16 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         ? ((pos + st.mpv.cacheDuration) / dur).clamp(0.0, 1.0)
         : 0.0;
 
-    return Container(
+    final nativeTooltipActive = st.renderEngine == 'native' &&
+        st.playerOpen &&
+        ctrl.mpvService.isPlaybackStarted &&
+        !st.videoObscured;
+
+    return NativeTooltipScope(
+      enabled: nativeTooltipActive,
+      onShow: _showNativeTooltip,
+      onHide: _hideNativeTooltip,
+      child: Container(
       height: 54,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
@@ -992,6 +1033,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
             onTap: ctrl.toggleFullscreen,
           ),
         ],
+      ),
       ),
     );
   }
@@ -1320,7 +1362,7 @@ class _CtrlIconButtonState extends State<_CtrlIconButton> {
   @override
   Widget build(BuildContext context) {
     final fg = widget.color ?? Colors.white;
-    return Tooltip(
+    return KimTooltip(
       message: widget.tooltip,
       child: MouseRegion(
         cursor: widget.enabled
@@ -1374,7 +1416,7 @@ class _CtrlTextButtonState extends State<_CtrlTextButton> {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return KimTooltip(
       message: widget.tooltip,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -1436,7 +1478,7 @@ class _CtrlLabelButtonState extends State<_CtrlLabelButton> {
         : (widget.backgroundColor ?? Colors.white.withValues(alpha: 0.08));
     final border = widget.borderColor ?? Colors.white.withValues(alpha: 0.14);
 
-    return Tooltip(
+    return KimTooltip(
       message: widget.tooltip,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -1494,7 +1536,7 @@ class _MarkButtonState extends State<_MarkButton> {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return KimTooltip(
       message: widget.tooltip,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,

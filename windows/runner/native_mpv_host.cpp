@@ -1,16 +1,40 @@
 #include "native_mpv_host.h"
 
 #include <flutter/standard_method_codec.h>
+#include <objidl.h>
+#include <gdiplus.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 namespace {
 
 constexpr const wchar_t kHostClassName[] = L"KIMBOX_NATIVE_MPV_HOST";
 constexpr const wchar_t kSurfaceClassName[] = L"KIMBOX_NATIVE_MPV_SURFACE";
+constexpr const wchar_t kTooltipClassName[] = L"KIMBOX_NATIVE_TOOLTIP";
+
+void EnsureGdiplusInitialized() {
+  static std::once_flag once;
+  std::call_once(once, []() {
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token = 0;
+    Gdiplus::GdiplusStartup(&token, &input, nullptr);
+  });
+}
+
+std::wstring Utf8ToWide(const std::string& utf8) {
+  if (utf8.empty()) return L"";
+  const int needed = ::MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+  if (needed <= 0) return L"";
+  std::wstring out(static_cast<size_t>(needed), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                        out.data(), needed);
+  return out;
+}
 constexpr int kMpvFormatNone = 0;
 constexpr int kMpvFormatString = 1;
 constexpr int kMpvFormatFlag = 3;
@@ -220,6 +244,11 @@ void NativeMpvHost::AttachChannel(
 
 void NativeMpvHost::DetachAndDispose() {
   channel_.reset();
+  HideTooltip();
+  if (tooltip_hwnd_) {
+    ::DestroyWindow(tooltip_hwnd_);
+    tooltip_hwnd_ = nullptr;
+  }
   DestroyMpvInstance();
   if (mpv_hwnd_) {
     ::DestroyWindow(mpv_hwnd_);
@@ -605,6 +634,7 @@ void NativeMpvHost::SetViewport(int x,
       }
     }
   } else {
+    HideTooltip();
     if (host_hwnd_) {
       ::KillTimer(host_hwnd_, kTapTimerId);
       ::ShowWindow(host_hwnd_, SW_HIDE);
@@ -697,6 +727,7 @@ void NativeMpvHost::ApplyHwdec(const std::string& mode) {
 }
 
 void NativeMpvHost::StopPlayback() {
+  HideTooltip();
   {
     std::lock_guard<std::mutex> lock(mpv_mu_);
     media_gen_.fetch_add(1);
@@ -801,6 +832,204 @@ void NativeMpvHost::SetOsdOverlay(int id,
                        rx_buf,          ry_buf,  "0",          "no",
                        "no",            nullptr};
   g_procs.command(ctx_, cmd);
+}
+
+LRESULT CALLBACK NativeMpvHost::TooltipWndProc(HWND hwnd,
+                                               UINT msg,
+                                               WPARAM wp,
+                                               LPARAM lp) {
+  switch (msg) {
+    case WM_NCHITTEST:
+      return HTTRANSPARENT;
+    case WM_MOUSEACTIVATE:
+      return MA_NOACTIVATE;
+    case WM_ERASEBKGND:
+      return 1;
+  }
+  return ::DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool NativeMpvHost::EnsureTooltipWindow() {
+  if (tooltip_hwnd_) return true;
+  if (!parent_hwnd_) return false;
+  EnsureGdiplusInitialized();
+
+  static bool tooltip_registered = false;
+  if (!tooltip_registered) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = NativeMpvHost::TooltipWndProc;
+    wc.hInstance = ::GetModuleHandleW(nullptr);
+    wc.lpszClassName = kTooltipClassName;
+    ::RegisterClassW(&wc);
+    tooltip_registered = true;
+  }
+
+  tooltip_hwnd_ = ::CreateWindowExW(
+      WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+      kTooltipClassName, L"", WS_POPUP, 0, 0, 1, 1, parent_hwnd_, nullptr,
+      ::GetModuleHandleW(nullptr), nullptr);
+  return tooltip_hwnd_ != nullptr;
+}
+
+void NativeMpvHost::HideTooltip() {
+  if (tooltip_hwnd_ && ::IsWindowVisible(tooltip_hwnd_)) {
+    ::ShowWindow(tooltip_hwnd_, SW_HIDE);
+  }
+}
+
+void NativeMpvHost::ShowTooltip(const std::string& text,
+                                int anchor_x,
+                                int anchor_y,
+                                int anchor_w,
+                                int anchor_h,
+                                double dpr) {
+  if (text.empty() || !visible_ || !EnsureTooltipWindow()) {
+    HideTooltip();
+    return;
+  }
+
+  const std::wstring wtext = Utf8ToWide(text);
+  if (wtext.empty()) {
+    HideTooltip();
+    return;
+  }
+
+  HWND coord_hwnd = flutter_hwnd_ ? flutter_hwnd_ : parent_hwnd_;
+  RECT client_rc{};
+  if (!::GetClientRect(coord_hwnd, &client_rc)) {
+    HideTooltip();
+    return;
+  }
+  POINT client_tl{client_rc.left, client_rc.top};
+  POINT client_br{client_rc.right, client_rc.bottom};
+  ::ClientToScreen(coord_hwnd, &client_tl);
+  ::ClientToScreen(coord_hwnd, &client_br);
+
+  POINT anchor_tl{anchor_x, anchor_y};
+  POINT anchor_br{anchor_x + std::max(1, anchor_w),
+                  anchor_y + std::max(1, anchor_h)};
+  ::ClientToScreen(coord_hwnd, &anchor_tl);
+  ::ClientToScreen(coord_hwnd, &anchor_br);
+
+  const float scale = static_cast<float>(std::max(1.0, dpr));
+  const float font_px = 12.0f * scale;
+  const float pad_x = 10.0f * scale;
+  const float pad_y = 5.0f * scale;
+  const float radius = 6.0f * scale;
+  const int gap = static_cast<int>(std::lround(6.0f * scale));
+  const int margin = static_cast<int>(std::lround(8.0f * scale));
+  const float client_w =
+      static_cast<float>(std::max(120L, client_br.x - client_tl.x));
+  const float max_text_w =
+      std::max(80.0f, client_w - 2.0f * (pad_x + static_cast<float>(margin)));
+
+  std::unique_ptr<Gdiplus::FontFamily> family =
+      std::make_unique<Gdiplus::FontFamily>(L"Microsoft YaHei UI");
+  if (!family->IsAvailable()) {
+    family = std::make_unique<Gdiplus::FontFamily>(L"Microsoft YaHei");
+  }
+  const Gdiplus::FontFamily* use_family =
+      family->IsAvailable() ? family.get()
+                            : Gdiplus::FontFamily::GenericSansSerif();
+  Gdiplus::Font font(use_family, font_px, Gdiplus::FontStyleRegular,
+                     Gdiplus::UnitPixel);
+
+  Gdiplus::StringFormat fmt;
+  fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+  fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+  fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+
+  Gdiplus::RectF measured;
+  {
+    Gdiplus::Bitmap probe(1, 1, PixelFormat32bppPARGB);
+    Gdiplus::Graphics mg(&probe);
+    mg.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+    mg.MeasureString(wtext.c_str(), static_cast<INT>(wtext.size()), &font,
+                     Gdiplus::RectF(0, 0, max_text_w, 1000.0f), &fmt,
+                     &measured);
+  }
+
+  const int tip_w =
+      std::max(24, static_cast<int>(std::ceil(measured.Width + 2.0f * pad_x)) + 2);
+  const int tip_h =
+      std::max(20, static_cast<int>(std::ceil(measured.Height + 2.0f * pad_y)) + 2);
+
+  HDC screen_dc = ::GetDC(nullptr);
+  HDC mem_dc = ::CreateCompatibleDC(screen_dc);
+  BITMAPINFO bi{};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = tip_w;
+  bi.bmiHeader.biHeight = -tip_h;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+  void* bits = nullptr;
+  HBITMAP dib =
+      ::CreateDIBSection(mem_dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!dib || !bits) {
+    if (dib) ::DeleteObject(dib);
+    ::DeleteDC(mem_dc);
+    ::ReleaseDC(nullptr, screen_dc);
+    return;
+  }
+  std::memset(bits, 0, static_cast<size_t>(tip_w) * static_cast<size_t>(tip_h) * 4);
+  HGDIOBJ old_bmp = ::SelectObject(mem_dc, dib);
+
+  {
+    Gdiplus::Bitmap bmp(tip_w, tip_h, tip_w * 4, PixelFormat32bppPARGB,
+                        static_cast<BYTE*>(bits));
+    Gdiplus::Graphics g(&bmp);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+
+    const float rx = 0.5f;
+    const float ry = 0.5f;
+    const float rw = static_cast<float>(tip_w) - 1.0f;
+    const float rh = static_cast<float>(tip_h) - 1.0f;
+    const float d = std::min(radius * 2.0f, std::min(rw, rh));
+    Gdiplus::GraphicsPath path;
+    path.AddArc(rx, ry, d, d, 180.0f, 90.0f);
+    path.AddArc(rx + rw - d, ry, d, d, 270.0f, 90.0f);
+    path.AddArc(rx + rw - d, ry + rh - d, d, d, 0.0f, 90.0f);
+    path.AddArc(rx, ry + rh - d, d, d, 90.0f, 90.0f);
+    path.CloseFigure();
+
+    Gdiplus::SolidBrush bg(Gdiplus::Color(238, 24, 28, 34));
+    Gdiplus::Pen border(Gdiplus::Color(255, 48, 54, 61), 1.0f);
+    Gdiplus::SolidBrush fg(Gdiplus::Color(255, 230, 237, 243));
+
+    g.FillPath(&bg, &path);
+    g.DrawPath(&border, &path);
+    Gdiplus::RectF text_rc(1.0f, 1.0f, static_cast<float>(tip_w) - 2.0f,
+                           static_cast<float>(tip_h) - 2.0f);
+    g.DrawString(wtext.c_str(), static_cast<INT>(wtext.size()), &font, text_rc,
+                 &fmt, &fg);
+    g.Flush();
+  }
+
+  const int anchor_cx = (anchor_tl.x + anchor_br.x) / 2;
+  const int min_x = client_tl.x + margin;
+  const int max_x = std::max(min_x, static_cast<int>(client_br.x) - tip_w - margin);
+  const int dst_x = std::clamp(anchor_cx - tip_w / 2, min_x, max_x);
+  int dst_y = anchor_tl.y - tip_h - gap;
+  if (dst_y < client_tl.y + margin) {
+    dst_y = std::min(static_cast<int>(client_br.y) - tip_h - margin,
+                     static_cast<int>(anchor_br.y) + gap);
+  }
+
+  POINT dst_pt{dst_x, dst_y};
+  SIZE sz{tip_w, tip_h};
+  POINT src_pt{0, 0};
+  BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+  ::UpdateLayeredWindow(tooltip_hwnd_, screen_dc, &dst_pt, &sz, mem_dc, &src_pt,
+                        0, &blend, ULW_ALPHA);
+  ::SetWindowPos(tooltip_hwnd_, HWND_TOP, dst_pt.x, dst_pt.y, sz.cx, sz.cy,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+  ::SelectObject(mem_dc, old_bmp);
+  ::DeleteObject(dib);
+  ::DeleteDC(mem_dc);
+  ::ReleaseDC(nullptr, screen_dc);
 }
 
 std::string NativeMpvHost::GetPropString(const char* name) {
@@ -1186,6 +1415,25 @@ void NativeMpvHost::HandleMethodCall(
     GetIntArg(args, "resX", &rx);
     GetIntArg(args, "resY", &ry);
     SetOsdOverlay(id, data, rx, ry);
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+  if (method == "showTooltip") {
+    std::string text;
+    int x = 0, y = 0, w = 1, h = 1;
+    double dpr = 1.0;
+    GetStringArg(args, "text", &text);
+    GetIntArg(args, "x", &x);
+    GetIntArg(args, "y", &y);
+    GetIntArg(args, "w", &w);
+    GetIntArg(args, "h", &h);
+    GetDoubleArg(args, "dpr", &dpr);
+    ShowTooltip(text, x, y, w, h, dpr);
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+  if (method == "hideTooltip") {
+    HideTooltip();
     result->Success(flutter::EncodableValue(true));
     return;
   }

@@ -1,6 +1,151 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../theme.dart';
 import 'poster_image_provider.dart';
+
+class NativeTooltipScope extends InheritedWidget {
+  final bool enabled;
+  final void Function(
+    Object owner,
+    String message,
+    Rect physicalRect,
+    double dpr,
+  ) onShow;
+  final void Function(Object owner) onHide;
+
+  const NativeTooltipScope({
+    super.key,
+    required this.enabled,
+    required this.onShow,
+    required this.onHide,
+    required super.child,
+  });
+
+  static NativeTooltipScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NativeTooltipScope>();
+
+  @override
+  bool updateShouldNotify(NativeTooltipScope oldWidget) =>
+      enabled != oldWidget.enabled ||
+      onShow != oldWidget.onShow ||
+      onHide != oldWidget.onHide;
+}
+
+class KimTooltip extends StatefulWidget {
+  final String message;
+  final Widget child;
+  final Duration waitDuration;
+
+  const KimTooltip({
+    super.key,
+    required this.message,
+    required this.child,
+    this.waitDuration = const Duration(milliseconds: 450),
+  });
+
+  @override
+  State<KimTooltip> createState() => _KimTooltipState();
+}
+
+class _KimTooltipState extends State<KimTooltip> {
+  final Object _ownerToken = Object();
+  Timer? _hoverTimer;
+  bool _hovered = false;
+  bool _showing = false;
+  NativeTooltipScope? _scope;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = NativeTooltipScope.maybeOf(context);
+    final prevEnabled = _scope?.enabled ?? false;
+    final nextEnabled = next?.enabled ?? false;
+    if (prevEnabled && !nextEnabled) {
+      _cancelAndHide();
+    }
+    _scope = next;
+  }
+
+  @override
+  void didUpdateWidget(covariant KimTooltip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.message.isEmpty) {
+      _cancelAndHide();
+      return;
+    }
+    if (widget.message != oldWidget.message && _showing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _hovered && (_scope?.enabled ?? false)) {
+          _showNow();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _hoverTimer?.cancel();
+    _hoverTimer = null;
+    if (_showing) {
+      _showing = false;
+      _scope?.onHide(_ownerToken);
+    }
+    super.dispose();
+  }
+
+  void _cancelAndHide() {
+    _hoverTimer?.cancel();
+    _hoverTimer = null;
+    if (_showing) {
+      _showing = false;
+      _scope?.onHide(_ownerToken);
+    }
+  }
+
+  void _showNow() {
+    if (!mounted || !_hovered || widget.message.isEmpty) return;
+    final scope = _scope;
+    if (scope == null || !scope.enabled) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final origin = box.localToGlobal(Offset.zero);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final rect = Rect.fromLTWH(
+      origin.dx * dpr,
+      origin.dy * dpr,
+      box.size.width * dpr,
+      box.size.height * dpr,
+    );
+    _showing = true;
+    scope.onShow(_ownerToken, widget.message, rect, dpr);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = _scope;
+    if (scope == null || !scope.enabled || widget.message.isEmpty) {
+      return Tooltip(message: widget.message, child: widget.child);
+    }
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _cancelAndHide(),
+      child: MouseRegion(
+        opaque: false,
+        onEnter: (_) {
+          _hovered = true;
+          _hoverTimer?.cancel();
+          _hoverTimer = Timer(widget.waitDuration, _showNow);
+        },
+        onExit: (_) {
+          _hovered = false;
+          _cancelAndHide();
+        },
+        child: widget.child,
+      ),
+    );
+  }
+}
 
 List<BoxShadow>? kimHoverBorderShadow(Color? borderColor, bool active) {
   if (!active || borderColor == null) return null;
@@ -138,7 +283,7 @@ class _KimButtonState extends State<KimButton> {
         : btn;
 
     if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {
-      return Tooltip(message: widget.tooltip!, child: withDot);
+      return KimTooltip(message: widget.tooltip!, child: withDot);
     }
     return withDot;
   }
@@ -270,7 +415,7 @@ class _KimDropdownState<T> extends State<KimDropdown<T>> {
     );
 
     if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {
-      return Tooltip(message: widget.tooltip!, child: box);
+      return KimTooltip(message: widget.tooltip!, child: box);
     }
     return box;
   }

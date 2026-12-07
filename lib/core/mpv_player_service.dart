@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -171,6 +172,7 @@ class MpvPlayerService {
   bool? _lastViewportVisible;
   bool? _lastViewportHideCursor;
   final Map<int, String> _lastOsdData = {};
+  String? _lastNativeTooltipText;
 
   VoidCallback? onNativeTap;
   VoidCallback? onNativeDoubleTap;
@@ -178,6 +180,9 @@ class MpvPlayerService {
 
   bool get isNativeEngine => _renderEngine == 'native';
   bool get isPlaybackStarted => _playbackStarted;
+
+  @visibleForTesting
+  void debugSetPlaybackStarted(bool started) => _playbackStarted = started;
 
   /// Escapes user/stream text for mpv `ass-events` overlay strings.
   static String escapeAssText(String text) {
@@ -413,6 +418,9 @@ class MpvPlayerService {
     _lastViewportRect = norm;
     _lastViewportVisible = visible;
     _lastViewportHideCursor = hideCursor;
+    if (!visible) {
+      _lastNativeTooltipText = null;
+    }
     try {
       await _nativeChannel.invokeMethod('setViewport', {
         'x': x,
@@ -446,10 +454,42 @@ class MpvPlayerService {
   }
 
   Future<void> clearNativeOverlays() async {
+    _lastNativeTooltipText = null;
     if (!isNativeEngine) return;
     for (final id in const [1, 2, 3]) {
       await setNativeOsdOverlay(id, '');
     }
+    try {
+      await _nativeChannel.invokeMethod('hideTooltip');
+    } catch (_) {}
+  }
+
+  Future<void> showNativeTooltip({
+    required String text,
+    required Rect physicalRect,
+    required double dpr,
+  }) async {
+    if (!isNativeEngine || text.isEmpty) return;
+    _lastNativeTooltipText = text;
+    try {
+      await _nativeChannel.invokeMethod('showTooltip', {
+        'text': text,
+        'x': physicalRect.left.round(),
+        'y': physicalRect.top.round(),
+        'w': math.max(1, physicalRect.width.round()),
+        'h': math.max(1, physicalRect.height.round()),
+        'dpr': dpr,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> hideNativeTooltip() async {
+    if (_lastNativeTooltipText == null) return;
+    _lastNativeTooltipText = null;
+    if (!isNativeEngine) return;
+    try {
+      await _nativeChannel.invokeMethod('hideTooltip');
+    } catch (_) {}
   }
 
   Future<ui.Image?> captureNativeFrame() async {
