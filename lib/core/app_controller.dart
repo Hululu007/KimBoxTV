@@ -4105,6 +4105,30 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     }
   }
 
+  List<SameSourceResult> _toSameSourceResults(
+    Iterable<AggregatedSiteSource> sources, {
+    required String fallbackName,
+  }) {
+    final list = <SameSourceResult>[];
+    for (final s in sources) {
+      if (s.siteKey.isEmpty || s.vodId.isEmpty) continue;
+      final ping = state.sitePings[s.siteKey];
+      final ms = s.searchMs ?? ((ping != null && ping.ok) ? ping.ms : 0);
+      list.add(SameSourceResult(
+        siteKey: s.siteKey,
+        siteName: s.siteName.isNotEmpty ? s.siteName : siteNameOf(s.siteKey),
+        vodId: s.vodId,
+        vodName: s.vodName.isNotEmpty ? s.vodName : fallbackName,
+        pic: s.vodPic,
+        lines: const [],
+        episodes: 0,
+        ms: ms,
+      ));
+    }
+    list.sort((a, b) => a.ms.compareTo(b.ms));
+    return list;
+  }
+
   /// 详情弹窗轻量同片源发现：先合并内存缓存，再高并发仅搜片名（不提前拉重型详情），流式回填新命中站点。
   Future<List<AggregatedSiteSource>> discoverSiteSourcesForPreview(
     String vodName, {
@@ -4123,7 +4147,11 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     };
     final seedKeys = bySite.keys.toSet();
 
-    if (!forceNetwork) {
+    if (forceNetwork) {
+      // 手动刷新时清除该片名的热缓存，确保全站重扫结果与延迟覆盖旧记录。
+      _knownSourcesByTitle.remove('$cfgId|$normTarget');
+      _sourceCache.remove('v2|$cfgId|$normTarget');
+    } else {
       _mergeCachedSourcesInto(bySite, vodName, cfgId);
       if (bySite.length > seedSources.length) {
         final mergedInitial = sortAggregatedSources(bySite.values);
@@ -4143,9 +4171,29 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
               : !bySite.containsKey(s.key))
           .toList(),
     );
+
+    void persistForceNetworkResult(List<AggregatedSiteSource> finalSorted) {
+      if (!forceNetwork) return;
+      final freshSame = _toSameSourceResults(finalSorted, fallbackName: vodName);
+      _sourceCache['v2|$cfgId|$normTarget'] = (
+        at: DateTime.now(),
+        list: freshSame,
+      );
+      if (_sourceCache.length > 200) _sourceCache.remove(_sourceCache.keys.first);
+      if (state.currentDetail != null &&
+          normName(state.currentDetail!.vodName) == normTarget) {
+        state = state.copyWith(
+          sameSources: freshSame,
+          sameSourcesLoading: false,
+          clearSameSourcesError: true,
+        );
+      }
+    }
+
     if (pending.isEmpty) {
       final sorted = sortAggregatedSources(bySite.values);
       primeKnownSameSources(vodName, sorted);
+      persistForceNetworkResult(sorted);
       return sorted;
     }
 
@@ -4217,6 +4265,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final finalSorted = sortAggregatedSources(bySite.values);
     if (!mounted || isCanceled?.call() == true) return finalSorted;
     primeKnownSameSources(vodName, finalSorted);
+    persistForceNetworkResult(finalSorted);
     if (dirty || finalSorted.length != seedSources.length) {
       onProgress?.call(finalSorted);
     }
@@ -4273,23 +4322,13 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final cachedAggregated = <String, AggregatedSiteSource>{};
     _mergeCachedSourcesInto(cachedAggregated, name, cfgAtStart);
 
-    final bySite = <String, SameSourceResult>{};
-    for (final ks in cachedAggregated.values) {
-      if (ks.siteKey.isEmpty || ks.vodId.isEmpty) continue;
-      final ping = state.sitePings[ks.siteKey];
-      final fallbackMs = ks.searchMs ?? ((ping != null && ping.ok) ? ping.ms : 0);
-      bySite[ks.siteKey] = SameSourceResult(
-        siteKey: ks.siteKey,
-        siteName:
-            ks.siteName.isNotEmpty ? ks.siteName : siteNameOf(ks.siteKey),
-        vodId: ks.vodId,
-        vodName: ks.vodName.isNotEmpty ? ks.vodName : name,
-        pic: ks.vodPic,
-        lines: const [],
-        episodes: 0,
-        ms: fallbackMs,
-      );
-    }
+    final bySite = <String, SameSourceResult>{
+      for (final s in _toSameSourceResults(
+        cachedAggregated.values,
+        fallbackName: name,
+      ))
+        s.siteKey: s,
+    };
 
     List<SameSourceResult> buildSortedResults() {
       final list = bySite.values.toList();

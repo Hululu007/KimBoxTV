@@ -239,11 +239,24 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
     required String targetTitle,
   }) async {
     if (_discoveringSites || targetTitle.trim().isEmpty) return;
-    setState(() => _discoveringSites = true);
+    final seeds = forceNetwork
+        ? _siteSources
+            .where((s) => s.siteKey == _activeSiteKey && s.vodId == _activeVodId)
+            .toList()
+        : _siteSources;
+    setState(() {
+      _discoveringSites = true;
+      if (forceNetwork) {
+        final activeCacheKey = _cacheKeyFor(_activeSiteKey, _activeVodId);
+        _detailCache.removeWhere((k, _) => k != activeCacheKey);
+        _siteErrors.clear();
+        _siteSources = seeds;
+      }
+    });
     final ctrl = ref.read(modalActionsProvider);
     final updated = await ctrl.discoverSiteSourcesForPreview(
       targetTitle,
-      seedSources: _siteSources,
+      seedSources: seeds,
       forceNetwork: forceNetwork,
       isCanceled: () => _disposed || !mounted,
       onProgress: (partial) {

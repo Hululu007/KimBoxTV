@@ -3985,6 +3985,105 @@ void main() {
     );
 
     testWidgets(
+      'VodDetailDialog refresh button triggers true full-site network rescan excluding only active site',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var round = 1;
+        final searchCounts = <String, int>{};
+        final ctrl = _MultiSitePreviewController(
+          sites: const [
+            SiteInfo(key: 's1', name: 'TV-鲸鱼', type: 1, api: 'https://s1.com'),
+            SiteInfo(key: 's2', name: 'TV-量子', type: 1, api: 'https://s2.com'),
+            SiteInfo(key: 's3', name: '瓜子|秒播', type: 1, api: 'https://s3.com'),
+          ],
+          onSearchSite: (site, wd) async {
+            searchCounts[site.key] = (searchCounts[site.key] ?? 0) + 1;
+            if (round == 1) {
+              if (site.key == 's2') {
+                return [VideoItem(vodId: 'v2', vodName: '谷雨')];
+              }
+              return const [];
+            }
+            if (site.key == 's3') {
+              return [VideoItem(vodId: 'v3', vodName: '谷雨(2026)')];
+            }
+            return const [];
+          },
+          onFetchDetail: (id, siteKey) async => (
+            detail: VideoDetail(
+              vodId: id,
+              vodName: '谷雨',
+              siteKey: siteKey,
+              playSources: [
+                PlaySource(
+                  sourceName: '${siteKey}_line',
+                  episodes: [Episode(title: '${siteKey}_ep1', url: 'https://x')],
+                ),
+              ],
+            ),
+            error: null,
+          ),
+        );
+
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => showVodDetailModal(
+                      ctx,
+                      item: VideoItem(
+                        vodId: 'v1',
+                        vodName: '谷雨',
+                        siteKey: 's1',
+                        siteName: 'TV-鲸鱼',
+                      ),
+                    ),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('共 2 个'), findsOneWidget);
+        expect(find.text('TV-鲸鱼'), findsOneWidget);
+        expect(find.text('TV-量子'), findsOneWidget);
+        expect(find.text('瓜子|秒播'), findsNothing);
+        expect(searchCounts['s2'], 1);
+        expect(searchCounts['s3'], 1);
+
+        // 切到第 2 轮网络状态并点击刷新：应保留当前站点 s1，其余已列站 s2 与未命中站 s3 均真重扫
+        round = 2;
+        await tester.tap(find.byTooltip('重新检索全站可用源'));
+        await tester.pumpAndSettle();
+
+        expect(searchCounts['s1'], isNull);
+        expect(searchCounts['s2'], 2);
+        expect(searchCounts['s3'], 2);
+        expect(find.text('共 2 个'), findsOneWidget);
+        expect(find.text('TV-鲸鱼'), findsOneWidget);
+        expect(find.text('瓜子|秒播'), findsOneWidget);
+        expect(find.text('TV-量子'), findsNothing);
+      },
+    );
+
+    testWidgets(
       'VodDetailDialog expands proportionally on 1080p desktop viewport with 5 episode columns',
       (tester) async {
         tester.view.physicalSize = const Size(1920, 1080);
