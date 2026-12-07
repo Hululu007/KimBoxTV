@@ -123,7 +123,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.63',
+    this.version = '3.18.64',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -191,7 +191,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.63',
+      current: '3.18.64',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -708,11 +708,12 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     Future.microtask(() async {
       try {
         await JvmBridge.ensureStarted();
+        if (!mounted) return;
         _refreshJvmStatusOnly();
         await _preloadSpiderSites();
       } catch (e) {
         JvmBridge.log('[warm] $e');
-        _refreshJvmStatusOnly();
+        if (mounted) _refreshJvmStatusOnly();
       }
     });
     _scheduleJvmPoll();
@@ -766,6 +767,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final queue = List<SiteInfo>.from(list);
     Future<void> worker() async {
       while (queue.isNotEmpty) {
+        if (!mounted) return;
         final s = queue.removeAt(0);
         try {
           final ok = await SpiderEngine.ensureLoaded(
@@ -773,6 +775,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
             s.effectiveJar(state.spiderJar),
             timeoutMs: 240000,
           );
+          if (!mounted) return;
           if (ok) {
             _preloadOk++;
           } else {
@@ -783,13 +786,13 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
           JvmBridge.log('[preload] ${s.key} 失败: $e');
         }
         _preloadDone++;
-        _refreshJvmStatusOnly();
+        if (mounted) _refreshJvmStatusOnly();
       }
     }
 
     await Future.wait([worker(), worker()]);
     _preloadRunning = false;
-    _refreshJvmStatusOnly();
+    if (mounted) _refreshJvmStatusOnly();
   }
 
   Future<void> _applyConfig(ConfigRecord row) async {
@@ -1310,6 +1313,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
   }
 
   Future<void> loadHome({bool forceRefresh = false}) async {
+    ++_searchSeq;
     final myHomeSeq = ++_homeSeq;
     if (state.isDoubanActive) {
       _catScanWatcher?.cancel();
@@ -1488,6 +1492,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final site = state.activeSite;
     if (site == null) return;
     final siteAtStart = site.key;
+    ++_searchSeq;
     final myCatSeq = ++_catSeq;
 
     state = state.copyWith(
@@ -1839,6 +1844,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       return;
     }
     ++_catSeq;
+    ++_homeSeq;
     final mySeq = ++_searchSeq;
 
     if (state.searchScope == 'all' || state.isDoubanActive) {
@@ -2247,6 +2253,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
 
   void showFavorites() {
     ++_catSeq;
+    ++_searchSeq;
+    ++_homeSeq;
     final favs = TvboxDb.listFavorites();
     final list = favs
         .map((f) => VideoItem(
@@ -2273,6 +2281,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
 
   void showHistory() {
     ++_catSeq;
+    ++_searchSeq;
+    ++_homeSeq;
     final hist = TvboxDb.listHistory(limit: 100);
     final favKeys = _favoriteKeySet();
     final list = hist
@@ -3043,6 +3053,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
           final lineName = detail.playSources[nextLine].sourceName;
           showToast('$reason，自动切换「$lineName」线路…', 3000);
           _failoverInFlight = false;
+          _pendingEpIdx = _failoverTargetEpIdx;
+          _pendingPos = _failoverTargetPos > 1 ? _failoverTargetPos : null;
           _selectSourceAndPlay(
             nextLine,
             isManualSwitch: false,
@@ -3260,7 +3272,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
         ).hasMatch(finalUrl)) {
       final kind =
           await LocalHttpServer.sniffMedia(finalUrl, headers: _mediaHeaders);
-      if (myToken != _playToken) return;
+      if (!mounted || myToken != _playToken) return;
       if (kind == 'hls') isHls = true;
     }
 
@@ -3277,7 +3289,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
           useCut: wantCut,
           headers: _mediaHeaders,
         );
-        if (myToken != _playToken) return;
+        if (!mounted || myToken != _playToken) return;
         if (hlsResult != null) {
           playUrl = hlsResult.absoluteUrl;
           adTotalDur = hlsResult.duration;
@@ -3701,6 +3713,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     saveHistory(force: true);
     _detailSeq++;
     _playToken++;
+    _allSourcesSeq++;
     _tailSkipTimer?.cancel();
     _tailSkipTimer = null;
     _stopMpvPolling();
@@ -4430,6 +4443,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       flushTimer = null;
     }
 
+    if (isStale()) return;
+
     final finalResults = buildSortedResults();
     _sourceCache[cacheKey] = (at: DateTime.now(), list: finalResults);
     if (_sourceCache.length > 200) _sourceCache.remove(_sourceCache.keys.first);
@@ -4445,7 +4460,6 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
           )),
     );
 
-    if (isStale()) return;
     state = state.copyWith(
       sameSources: finalResults,
       sameSourcesLoading: false,

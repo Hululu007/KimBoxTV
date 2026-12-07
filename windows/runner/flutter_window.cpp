@@ -135,6 +135,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         if (native_modal_host_) {
           native_modal_host_->SetParentHidden(false);
         }
+        if (native_mpv_host_) {
+          native_mpv_host_->RestoreControlsIfVisible();
+        }
       }
       break;
     case WM_SIZE:
@@ -147,10 +150,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         if (native_modal_host_) {
           native_modal_host_->SetParentHidden(true);
         }
-      } else {
+      } else if (!::IsIconic(hwnd) && ::IsWindowVisible(hwnd)) {
         if (native_modal_host_) {
           native_modal_host_->SetParentHidden(false);
           native_modal_host_->UpdateBounds(false);
+        }
+        if (native_mpv_host_) {
+          native_mpv_host_->RestoreControlsIfVisible();
         }
       }
       break;
@@ -166,7 +172,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         native_mpv_host_->HideMenu(true);
         native_mpv_host_->UpdateControlsPosition();
       }
-      if (native_modal_host_) {
+      if (native_modal_host_ && !::IsIconic(hwnd) && ::IsWindowVisible(hwnd)) {
         native_modal_host_->UpdateBounds(false);
       }
       break;

@@ -404,6 +404,7 @@ void NativeModalHost::HideModal(bool notify_main) {
   if (modal_hwnd_) {
     ::KillTimer(modal_hwnd_, kShowFallbackTimerId);
   }
+  const bool was_fg = modal_hwnd_ && ::GetForegroundWindow() == modal_hwnd_;
   if (modal_hwnd_ && ::IsWindowVisible(modal_hwnd_)) {
     ::ShowWindow(modal_hwnd_, SW_HIDE);
   }
@@ -413,7 +414,7 @@ void NativeModalHost::HideModal(bool notify_main) {
   if (overlay_channel_ && overlay_ready_) {
     overlay_channel_->InvokeMethod("closeModal", nullptr);
   }
-  if (modal_hwnd_ && ::GetForegroundWindow() == modal_hwnd_ && parent_hwnd_) {
+  if (was_fg && parent_hwnd_) {
     ::SetForegroundWindow(parent_hwnd_);
   }
   if (coord_hwnd_ && !parent_hidden_) {

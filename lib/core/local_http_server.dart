@@ -319,6 +319,8 @@ class LocalHttpServer {
         return;
       }
       req.response.statusCode = status == 206 ? 206 : 200;
+      final hasEncoding =
+          (resp.headers.value('content-encoding') ?? '').trim().isNotEmpty;
       for (final k in const [
         'content-type',
         'content-length',
@@ -326,6 +328,7 @@ class LocalHttpServer {
         'accept-ranges',
         'cache-control',
       ]) {
+        if (hasEncoding && k == 'content-length') continue;
         final v = resp.headers.value(k);
         if (v != null) req.response.headers.set(k, v);
       }
@@ -638,6 +641,9 @@ class LocalHttpServer {
         currentUrl = nextUri.toString();
         continue;
       }
+      if (status < 200 || status >= 400) {
+        throw HttpException('Playlist fetch failed: HTTP $status', uri: curUri);
+      }
       return (text: resp.data ?? '', finalUrl: currentUrl);
     }
     throw const HttpException('Redirect loop');
@@ -809,6 +815,11 @@ class LocalHttpServer {
           headers: sanitizeHeaders(headers),
         ),
       );
+      final status = resp.statusCode ?? 0;
+      if (status < 200 || status >= 400) {
+        throw HttpException('Probe playlist failed: HTTP $status',
+            uri: Uri.tryParse(url));
+      }
       final t = resp.data ?? '';
 
       if (depth < 3 &&

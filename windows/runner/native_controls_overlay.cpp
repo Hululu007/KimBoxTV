@@ -442,7 +442,7 @@ void NativeControlsOverlay::SetLayout(const NativeControlsLayout& layout) {
 
   const bool was_visible = visible_;
   visible_ = true;
-  if (geom_changed || !was_visible) {
+  if (geom_changed || !was_visible || !::IsWindowVisible(hwnd_)) {
     RecomputeLayout();
     ::SetWindowPos(hwnd_, nullptr, tl.x, tl.y, win_w_, win_h_,
                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -461,6 +461,10 @@ void NativeControlsOverlay::SetState(const NativeControlsState& state) {
           static_cast<int>(std::lround(state_.outro_sec)) ||
       NearestRateLabel(state.speed) != NearestRateLabel(state_.speed) ||
       state.is_fullscreen != state_.is_fullscreen ||
+      state.can_prev != state_.can_prev ||
+      state.can_next != state_.can_next ||
+      state.favorited != state_.favorited ||
+      (FormatTime(state.position).size() != FormatTime(state_.position).size()) ||
       (FormatTime(state.duration).size() != FormatTime(state_.duration).size());
   state_ = state;
   if (!visible_ || !hwnd_) return;

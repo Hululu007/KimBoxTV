@@ -5355,6 +5355,345 @@ void main() {
       expect(find.text('渲染'), findsNothing);
     });
   });
+
+  group('Stability & control-bar sync audit fixes', () {
+    test(
+        'MpvPlayerService.stop and open clear controls cache so windowed and fullscreen layouts re-sync',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      var layoutCalls = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async {
+        if (call.method == 'setControlsLayout') layoutCalls++;
+        if (call.method == 'open') return true;
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final mpv = MpvPlayerService();
+      const barRect = Rect.fromLTWH(0, 666, 1280, 54);
+      await mpv.open(url: 'https://cdn.example/1.mp4', title: 'S1');
+      await mpv.setControlsLayout(
+        physicalRect: barRect,
+        dpr: 1.0,
+        visible: true,
+        fullscreenFloating: false,
+      );
+      expect(layoutCalls, 1);
+
+      // Same layout signature is normally deduplicated while playing.
+      await mpv.setControlsLayout(
+        physicalRect: barRect,
+        dpr: 1.0,
+        visible: true,
+        fullscreenFloating: false,
+      );
+      expect(layoutCalls, 1);
+
+      // Source switch stops and re-opens; windowed controls layout must re-sync.
+      await mpv.stop();
+      await mpv.open(url: 'https://cdn.example/2.mp4', title: 'S2');
+      await mpv.setControlsLayout(
+        physicalRect: barRect,
+        dpr: 1.0,
+        visible: true,
+        fullscreenFloating: false,
+      );
+      expect(layoutCalls, 2);
+
+      // Fullscreen floating mode must also re-sync after stop/open with identical geometry.
+      await mpv.setControlsLayout(
+        physicalRect: barRect,
+        dpr: 1.0,
+        visible: true,
+        fullscreenFloating: true,
+      );
+      expect(layoutCalls, 3);
+      await mpv.stop();
+      await mpv.open(url: 'https://cdn.example/3.mp4', title: 'S3');
+      await mpv.setControlsLayout(
+        physicalRect: barRect,
+        dpr: 1.0,
+        visible: true,
+        fullscreenFloating: true,
+      );
+      expect(layoutCalls, 4);
+    });
+
+    test('Auto line failover preserves episode index and playback timestamp',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+
+      final opened = <({String url, double start})>[];
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async {
+        if (call.method == 'open') {
+          final args = Map<String, dynamic>.from(call.arguments as Map);
+          final url = args['url']?.toString() ?? '';
+          final start = (args['start'] as num?)?.toDouble() ?? 0.0;
+          opened.add((url: url, start: start));
+          return url.contains('good.com');
+        }
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final tmp = await Directory.systemTemp.createTemp('kimbox_line_keep_');
+      addTearDown(() async {
+        TvboxDb.close();
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+
+      final ctrl = _AutoFailoverTestController(
+        detailsBySite: {
+          'guazi': VideoDetail(
+            vodId: 'g1',
+            vodName: '保留集数测试',
+            siteKey: 'guazi',
+            playSources: const [
+              PlaySource(
+                sourceName: '主线',
+                episodes: [
+                  Episode(title: '01', url: 'https://bad.com/ep1.m3u8'),
+                  Episode(title: '02', url: 'https://bad.com/ep2.m3u8'),
+                ],
+              ),
+              PlaySource(
+                sourceName: '备线',
+                episodes: [
+                  Episode(title: '01', url: 'https://good.com/ep1.m3u8'),
+                  Episode(title: '02', url: 'https://good.com/ep2.m3u8'),
+                ],
+              ),
+            ],
+          ),
+        },
+        sameSources: const [],
+      );
+
+      await ctrl.openDetail(
+        'g1',
+        siteKey: 'guazi',
+        targetEpIdx: 1,
+        targetPos: 45.0,
+        vodName: '保留集数测试',
+      );
+      for (var i = 0; i < 40 && opened.length < 2; i++) {
+        await Future.delayed(const Duration(milliseconds: 25));
+      }
+
+      expect(opened.length, 2);
+      expect(opened[0].url, 'https://bad.com/ep2.m3u8');
+      expect(opened[1].url, 'https://good.com/ep2.m3u8');
+      expect(opened[1].start, closeTo(45.0, 0.5));
+      expect(ctrl.state.currentSourceIdx, 1);
+      expect(ctrl.state.currentEpIdx, 1);
+
+      await ctrl.closePlayer();
+    });
+
+    test('loadAllSources aborts cleanly on closePlayer without poisoning cache',
+        () async {
+      final prevHttpOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = prevHttpOverrides);
+      CmsEngine.clearSearchHints();
+
+      final tmp = await Directory.systemTemp.createTemp('kimbox_stale_src_');
+      addTearDown(() async {
+        TvboxDb.close();
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+
+      var hitCount = 0;
+      final gate = Completer<void>();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final pth = req.uri.path;
+        if (pth == '/slow' && !gate.isCompleted) {
+          await gate.future;
+        }
+        hitCount++;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({
+          'list': [
+            {
+              'vod_id': 'v_$pth',
+              'vod_name': '防污染片源',
+              'vod_pic': '',
+            }
+          ]
+        }));
+        await req.response.close();
+      });
+
+      final ctrl = AppController();
+      final base = 'http://127.0.0.1:${server.port}';
+      ctrl.state = ctrl.state.copyWith(
+        sites: [
+          SiteInfo(key: 'cur', name: '当前站', type: 1, api: '$base/cur'),
+          SiteInfo(key: 'fast', name: '快站', type: 1, api: '$base/fast'),
+          SiteInfo(key: 'slow', name: '慢站', type: 1, api: '$base/slow'),
+        ],
+        activeSiteKey: 'cur',
+        playerOpen: true,
+        currentDetail: VideoDetail(
+          vodId: 'c1',
+          vodName: '防污染片源',
+          siteKey: 'cur',
+          playSources: const [
+            PlaySource(
+              sourceName: '线路',
+              episodes: [Episode(title: '01', url: 'https://x.com/1.mp4')],
+            ),
+          ],
+        ),
+      );
+
+      final scanFuture = ctrl.loadAllSources('防污染片源', 'cur');
+      await Future.delayed(const Duration(milliseconds: 60));
+      await ctrl.closePlayer();
+      gate.complete();
+      await scanFuture;
+
+      expect(ctrl.state.playerOpen, isFalse);
+      final hitsAfterClose = hitCount;
+
+      // Second run must perform a clean scan instead of reading poisoned cache.
+      ctrl.state = ctrl.state.copyWith(
+        playerOpen: true,
+        currentDetail: VideoDetail(
+          vodId: 'c1',
+          vodName: '防污染片源',
+          siteKey: 'cur',
+          playSources: const [
+            PlaySource(
+              sourceName: '线路',
+              episodes: [Episode(title: '01', url: 'https://x.com/1.mp4')],
+            ),
+          ],
+        ),
+      );
+      await ctrl.loadAllSources('防污染片源', 'cur');
+      expect(hitCount, greaterThan(hitsAfterClose));
+      expect(ctrl.state.sameSources.map((e) => e.siteKey).toSet(),
+          containsAll(['fast', 'slow']));
+      await ctrl.closePlayer();
+    });
+
+    testWidgets(
+        'VodDetailCard hides stale previous site metadata while switching to an uncached site',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final secondGate = Completer<VideoDetail>();
+      final ctrl = _MultiSitePreviewController(
+        sites: const [
+          SiteInfo(key: 's1', name: '站1', type: 1, api: 'https://s1.example/vod'),
+          SiteInfo(key: 's2', name: '站2', type: 1, api: 'https://s2.example/vod'),
+        ],
+        onFetchDetail: (id, siteKey) async {
+          if (siteKey == 's1') {
+            return (
+              detail: VideoDetail(
+                vodId: 'id1',
+                vodName: '老片名',
+                siteKey: 's1',
+                content: '站点一旧简介内容',
+                playSources: const [
+                  PlaySource(
+                    sourceName: '线路1',
+                    episodes: [Episode(title: '第1集', url: 'https://s1/1.mp4')],
+                  ),
+                ],
+              ),
+              error: null,
+            );
+          }
+          final d = await secondGate.future;
+          return (detail: d, error: null);
+        },
+      );
+
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: VodDetailCard(
+                item: VideoItem(
+                  vodId: 'id1',
+                  vodName: '老片名',
+                  siteKey: 's1',
+                  siteName: '站1',
+                  matchedSources: const [
+                    AggregatedSiteSource(
+                      siteKey: 's1',
+                      siteName: '站1',
+                      vodId: 'id1',
+                      vodName: '老片名',
+                      vodPic: '',
+                      searchMs: 100,
+                    ),
+                    AggregatedSiteSource(
+                      siteKey: 's2',
+                      siteName: '站2',
+                      vodId: 'id2',
+                      vodName: '老片名',
+                      vodPic: '',
+                      searchMs: 150,
+                    ),
+                  ],
+                ),
+                onClose: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('站点一旧简介内容'), findsOneWidget);
+
+      await tester.tap(find.text('站2'));
+      await tester.pump();
+      expect(find.text('站点一旧简介内容'), findsNothing);
+      expect(find.text('正在加载简介...'), findsOneWidget);
+
+      secondGate.complete(VideoDetail(
+        vodId: 'id2',
+        vodName: '老片名',
+        siteKey: 's2',
+        content: '站点二新简介内容',
+        playSources: const [
+          PlaySource(
+            sourceName: '线路2',
+            episodes: [Episode(title: '第1集', url: 'https://s2/1.mp4')],
+          ),
+        ],
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('站点二新简介内容'), findsOneWidget);
+    });
+  });
 }
 
 class _UpdateSpyController extends AppController {

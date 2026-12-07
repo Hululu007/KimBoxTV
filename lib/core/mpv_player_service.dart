@@ -430,10 +430,15 @@ class MpvPlayerService {
   }
 
   Future<void> hideControls() async {
-    _lastControlsLayoutSig = null;
+    invalidateControlsCache();
     try {
       await _nativeChannel.invokeMethod('hideControls');
     } catch (_) {}
+  }
+
+  void invalidateControlsCache() {
+    _lastControlsLayoutSig = null;
+    _lastControlsStateSig = null;
   }
 
   Future<void> setNativeOsdOverlay(
@@ -571,6 +576,8 @@ class MpvPlayerService {
     _playbackStarted = true;
     _nativeEndSignaled = false;
     _nativeEndReason = null;
+    _lastControlsLayoutSig = null;
+    _lastControlsStateSig = null;
 
     final effectiveHeaders = PlaybackNetwork.withBrowserHeaderFallbacks(
       headers,
@@ -653,9 +660,13 @@ class MpvPlayerService {
     _playbackStarted = false;
     _nativeEndSignaled = false;
     _nativeEndReason = null;
+    _lastControlsLayoutSig = null;
+    _lastControlsStateSig = null;
     try {
       await _nativeChannel.invokeMethod('stop');
     } catch (_) {}
+    _lastControlsLayoutSig = null;
+    _lastControlsStateSig = null;
     if (op != _opSeq) return;
     await setNativeViewport(visible: false);
     if (op != _opSeq) return;

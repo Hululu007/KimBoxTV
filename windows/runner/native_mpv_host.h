@@ -29,6 +29,7 @@ class NativeMpvHost {
   void HideTooltip();
   void HideMenu(bool notify_dismiss = true);
   void HideControls();
+  void RestoreControlsIfVisible();
   void UpdateControlsPosition();
   void SetModalScrimHwnd(HWND scrim_hwnd);
   void SyncZOrder(HWND modal_scrim_hwnd);

@@ -736,6 +736,7 @@ class NativeModalBridge {
   bool _bound = false;
   bool _disposed = false;
   bool _modalOpen = false;
+  int _openSeq = 0;
   String? _lastPushedJson;
   Timer? _syncTimer;
   Completer<void>? _closeCompleter;
@@ -763,6 +764,7 @@ class NativeModalBridge {
   }
 
   void _completeClose() {
+    _openSeq++;
     _modalOpen = false;
     _syncTimer?.cancel();
     _syncTimer = null;
@@ -808,11 +810,17 @@ class NativeModalBridge {
     required double dpr,
   }) async {
     ensureBound();
+    _completeClose();
+    final mySeq = ++_openSeq;
     _modalOpen = true;
     _lastPushedJson = null;
-    await pushStateNow(controller.currentState);
     final comp = Completer<void>();
     _closeCompleter = comp;
+    await pushStateNow(controller.currentState);
+    if (_disposed || mySeq != _openSeq || !_modalOpen) {
+      if (!comp.isCompleted) comp.complete();
+      return;
+    }
     try {
       final shown = await _channel.invokeMethod<bool>('openModal', {
             'kind': kind,
@@ -823,11 +831,14 @@ class NativeModalBridge {
           }) ??
           false;
       if (!shown) {
-        _completeClose();
+        if (mySeq == _openSeq) _completeClose();
+        return;
+      }
+      if (mySeq != _openSeq) {
         return;
       }
     } catch (_) {
-      _completeClose();
+      if (mySeq == _openSeq) _completeClose();
       return;
     }
     await comp.future;

@@ -455,9 +455,10 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
         (_activeSiteKey.isNotEmpty ? _resolveSiteName(ctrl, _activeSiteKey) : '');
 
     final detail = _detail;
-    final detailMatchesActive =
-        detail != null && detail.siteKey == _activeSiteKey;
-    final displayDetail = detailMatchesActive ? detail : _detail;
+    final detailMatchesActive = detail != null &&
+        detail.siteKey == _activeSiteKey &&
+        detail.vodId == _activeVodId;
+    final displayDetail = detailMatchesActive ? detail : null;
     final title = displayDetail?.vodName.isNotEmpty == true
         ? displayDetail!.vodName
         : widget.item.vodName;
@@ -608,18 +609,22 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
                         ),
                       ),
                     ],
-                    if (detail != null &&
-                        (detail.director.trim().isNotEmpty ||
-                            detail.actor.trim().isNotEmpty))
+                    if (displayDetail != null &&
+                        (displayDetail.director.trim().isNotEmpty ||
+                            displayDetail.actor.trim().isNotEmpty))
                       const SizedBox(height: 12)
                     else
                       const SizedBox(height: 14),
-                    if (detail != null && detail.director.trim().isNotEmpty) ...[
-                      _CreditRow(label: '导演', value: detail.director.trim()),
+                    if (displayDetail != null &&
+                        displayDetail.director.trim().isNotEmpty) ...[
+                      _CreditRow(
+                          label: '导演', value: displayDetail.director.trim()),
                       const SizedBox(height: 4),
                     ],
-                    if (detail != null && detail.actor.trim().isNotEmpty) ...[
-                      _CreditRow(label: '主演', value: detail.actor.trim()),
+                    if (displayDetail != null &&
+                        displayDetail.actor.trim().isNotEmpty) ...[
+                      _CreditRow(
+                          label: '主演', value: displayDetail.actor.trim()),
                       const SizedBox(height: 10),
                     ],
                     const Text(
@@ -634,10 +639,10 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
                     Expanded(
                       child: SingleChildScrollView(
                         child: Text(
-                          detail == null
+                          displayDetail == null
                               ? (_loading ? '正在加载简介...' : '')
-                              : (detail.content.trim().isNotEmpty
-                                  ? detail.content.trim()
+                              : (displayDetail.content.trim().isNotEmpty
+                                  ? displayDetail.content.trim()
                                   : '暂无详细简介。'),
                           style: const TextStyle(
                             fontSize: 13,
@@ -680,22 +685,22 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
                           ),
                         ],
                         const Spacer(),
-                        if (detail != null) ...[
+                        if (displayDetail != null) ...[
                           KimButton(
                             variant: KimButtonVariant.ghost,
-                            tooltip: detail.favorited ? '取消收藏' : '加入收藏',
+                            tooltip: displayDetail.favorited ? '取消收藏' : '加入收藏',
                             padding: const EdgeInsets.all(6),
                             onPressed: () {
                               setState(() {
-                                ctrl.toggleDetailFavorite(detail);
+                                ctrl.toggleDetailFavorite(displayDetail);
                               });
                             },
                             child: Icon(
-                              detail.favorited
+                              displayDetail.favorited
                                   ? Icons.star_rounded
                                   : Icons.star_outline_rounded,
                               size: 20,
-                              color: detail.favorited
+                              color: displayDetail.favorited
                                   ? const Color(0xFFF5C451)
                                   : KimTheme.textMuted,
                             ),

@@ -63,7 +63,7 @@ Future<void> main() async {
     await windowManager.focus();
   });
 
-  var appVersion = '3.18.63';
+  var appVersion = '3.18.64';
   try {
     final pkg = await PackageInfo.fromPlatform();
     if (pkg.version.isNotEmpty) appVersion = pkg.version;
@@ -158,7 +158,10 @@ class _RootShell extends ConsumerWidget {
       backgroundColor: KimTheme.bg,
       body: Stack(
         children: [
-          const HomeView(),
+          ExcludeFocus(
+            excluding: st.playerOpen,
+            child: const HomeView(),
+          ),
           if (st.playerOpen)
             const Positioned.fill(
               child: PlayerView(),

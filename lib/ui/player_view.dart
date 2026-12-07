@@ -67,6 +67,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   bool _barsVisible = true;
   bool _hideCursor = false;
   bool _modalOpen = false;
+  bool _wasFullscreen = false;
   String? _lastModalHostBoundsSig;
   Timer? _barHideTimer;
 
@@ -270,9 +271,15 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     } finally {
       _modalOpen = false;
       _lastModalHostBoundsSig = null;
+      _mpv.invalidateControlsCache();
       if (mounted && context.mounted) {
         _playerFocus.requestFocus();
         _showBars();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && context.mounted) {
+            _syncNativeStage(ref.read(appControllerProvider), _ctrl);
+          }
+        });
       }
     }
   }
@@ -297,9 +304,15 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     } finally {
       _modalOpen = false;
       _lastModalHostBoundsSig = null;
+      _mpv.invalidateControlsCache();
       if (mounted && context.mounted) {
         _playerFocus.requestFocus();
         _showBars();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && context.mounted) {
+            _syncNativeStage(ref.read(appControllerProvider), _ctrl);
+          }
+        });
       }
     }
   }
@@ -423,9 +436,21 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     final st = ref.watch(appControllerProvider);
     final ctrl = ref.read(appControllerProvider.notifier);
 
+    final enteredFullscreen = !_wasFullscreen && st.isFullscreen;
+    _wasFullscreen = st.isFullscreen;
+
     if (!st.isFullscreen && (!_barsVisible || _hideCursor)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _resetBarsVisible();
+      });
+    } else if (enteredFullscreen ||
+        (st.isFullscreen &&
+            !st.mpv.paused &&
+            _barsVisible &&
+            !_modalOpen &&
+            (_barHideTimer == null || !_barHideTimer!.isActive))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && context.mounted) _showBars();
       });
     }
 

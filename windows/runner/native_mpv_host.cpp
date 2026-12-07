@@ -348,7 +348,11 @@ bool NativeMpvHost::EnsureMpvLoaded() {
     libmpv_ = ::LoadLibraryW(L"libmpv-2.dll");
   }
   if (!libmpv_) return false;
-  return g_procs.Load(libmpv_);
+  if (!g_procs.Load(libmpv_)) {
+    libmpv_ = nullptr;
+    return false;
+  }
+  return true;
 }
 
 bool NativeMpvHost::EnsureMpvCreated() {
@@ -712,9 +716,8 @@ bool NativeMpvHost::OpenMedia(const std::string& url,
   if (!ctx_) return false;
 
   g_procs.set_property_string(ctx_, "hwdec", HwdecValueForMode(hwdec_mode_));
-  if (!title.empty()) {
-    g_procs.set_property_string(ctx_, "force-media-title", title.c_str());
-  }
+  g_procs.set_option_string(ctx_, "force-media-title",
+                            title.empty() ? "" : title.c_str());
 
   const int secs = std::clamp(cache_secs, 5, 600);
   char secs_buf[32];
@@ -731,9 +734,8 @@ bool NativeMpvHost::OpenMedia(const std::string& url,
   std::snprintf(bytes_buf, sizeof(bytes_buf), "%lld",
                 static_cast<long long>(max_bytes / 2));
   g_procs.set_property_string(ctx_, "demuxer-max-back-bytes", bytes_buf);
-  if (has_http_proxy) {
-    g_procs.set_property_string(ctx_, "http-proxy", http_proxy.c_str());
-  }
+  g_procs.set_option_string(ctx_, "http-proxy",
+                            has_http_proxy ? http_proxy.c_str() : "");
 
   // Set custom HTTP headers using MPV_FORMAT_NODE_ARRAY to safely preserve commas/colons.
   if (headers.empty()) {
@@ -762,15 +764,23 @@ bool NativeMpvHost::OpenMedia(const std::string& url,
   eof_reached_.store(false);
   playback_started_.store(true);
 
+  int cmd_rc = -1;
   if (start_sec > 0.5) {
     char opt_buf[64];
     std::snprintf(opt_buf, sizeof(opt_buf), "start=+%.3f",
                   std::clamp(start_sec, 0.0, 864000.0));
     const char* cmd[] = {"loadfile", url.c_str(), "replace", opt_buf, nullptr};
-    return g_procs.command(ctx_, cmd) >= 0;
+    cmd_rc = g_procs.command(ctx_, cmd);
+  } else {
+    const char* cmd[] = {"loadfile", url.c_str(), "replace", nullptr};
+    cmd_rc = g_procs.command(ctx_, cmd);
   }
-  const char* cmd[] = {"loadfile", url.c_str(), "replace", nullptr};
-  return g_procs.command(ctx_, cmd) >= 0;
+  if (cmd_rc < 0) {
+    expecting_start_file_.store(false);
+    playback_started_.store(false);
+    return false;
+  }
+  return true;
 }
 
 void NativeMpvHost::ApplyHwdec(const std::string& mode) {
@@ -795,9 +805,6 @@ void NativeMpvHost::StopPlayback() {
       g_procs.command(ctx_, cmd);
     }
   }
-  if (controls_overlay_) {
-    controls_overlay_->Hide();
-  }
   visible_ = false;
   if (host_hwnd_) {
     ::KillTimer(host_hwnd_, kTapTimerId);
@@ -808,6 +815,18 @@ void NativeMpvHost::StopPlayback() {
 void NativeMpvHost::HideControls() {
   if (controls_overlay_) {
     controls_overlay_->Hide();
+  }
+}
+
+void NativeMpvHost::RestoreControlsIfVisible() {
+  if (!controls_layout_.visible || controls_layout_.width <= 2 ||
+      controls_layout_.height <= 2) {
+    return;
+  }
+  if (EnsureControlsOverlay()) {
+    controls_overlay_->SetLayout(controls_layout_);
+    controls_overlay_->SetState(controls_state_);
+    SyncZOrder(modal_scrim_hwnd_);
   }
 }
 
@@ -826,12 +845,16 @@ void NativeMpvHost::SyncZOrder(HWND modal_scrim_hwnd) {
   if (controls_overlay_) {
     controls_overlay_->SyncZOrder(modal_scrim_hwnd_);
   }
+  HWND insert_after =
+      (modal_scrim_hwnd_ && ::IsWindowVisible(modal_scrim_hwnd_))
+          ? modal_scrim_hwnd_
+          : HWND_TOP;
   if (menu_visible_ && menu_hwnd_) {
-    ::SetWindowPos(menu_hwnd_, HWND_TOP, 0, 0, 0, 0,
+    ::SetWindowPos(menu_hwnd_, insert_after, 0, 0, 0, 0,
                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
   if (tooltip_hwnd_ && ::IsWindowVisible(tooltip_hwnd_)) {
-    ::SetWindowPos(tooltip_hwnd_, HWND_TOP, 0, 0, 0, 0,
+    ::SetWindowPos(tooltip_hwnd_, insert_after, 0, 0, 0, 0,
                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
 }
@@ -1199,7 +1222,11 @@ void NativeMpvHost::ShowTooltip(const std::string& text,
   BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
   ::UpdateLayeredWindow(tooltip_hwnd_, screen_dc, &dst_pt, &sz, mem_dc, &src_pt,
                         0, &blend, ULW_ALPHA);
-  ::SetWindowPos(tooltip_hwnd_, HWND_TOP, dst_pt.x, dst_pt.y, sz.cx, sz.cy,
+  HWND insert_after =
+      (modal_scrim_hwnd_ && ::IsWindowVisible(modal_scrim_hwnd_))
+          ? modal_scrim_hwnd_
+          : HWND_TOP;
+  ::SetWindowPos(tooltip_hwnd_, insert_after, dst_pt.x, dst_pt.y, sz.cx, sz.cy,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
 
   ::SelectObject(mem_dc, old_bmp);
@@ -1525,7 +1552,11 @@ bool NativeMpvHost::ShowMenu(std::vector<NativeMenuItem> items,
   }
 
   RenderMenu();
-  ::SetWindowPos(menu_hwnd_, HWND_TOP, dst_x, dst_y, menu_w, menu_h,
+  HWND insert_after =
+      (modal_scrim_hwnd_ && ::IsWindowVisible(modal_scrim_hwnd_))
+          ? modal_scrim_hwnd_
+          : HWND_TOP;
+  ::SetWindowPos(menu_hwnd_, insert_after, dst_x, dst_y, menu_w, menu_h,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
   return true;
 }

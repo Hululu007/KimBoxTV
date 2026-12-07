@@ -5,6 +5,29 @@
 
 ---
 
+## v3.18.64
+- **版本**：`3.18.64`
+- **日期**：`2026-12-07`
+- **标题**：修复播放页窗口与全屏模式下换源/最小化丢失底部控制条，并修复全量体检检出的高优并发与状态缺陷
+- **背景**：全量体检及实机复现显示：在播放页窗口或全屏模式下从选集弹窗切换片源时，`playFromPreloadedDetail`/`openDetail` 调用的 `mpvService.stop()` 会触发 C++ `NativeMpvHost::StopPlayback()` 隐藏底部控制条，而 Dart 侧 `MpvPlayerService._lastControlsLayoutSig` 未同步清空，导致窗口几何未变或全屏未重刷时永久跳过 `setControlsLayout`；同时全屏换源切流期间若处于初始暂停态或弹窗关闭竞态，自动隐藏计时器也不会重启。同步发现并收敛了同源切线丢集数、弹窗切未缓存站点旧详情残留、全站扫描退播污染热缓存、代理分片转发压缩 `Content-Length`、Win32 最小化/提示框 Z 序与模态焦点恢复等多处隐患。
+- **改动**：
+  - **窗口/全屏换源及最小化后控制条丢失彻底修复（`lib/core/mpv_player_service.dart`、`lib/ui/player_view.dart`、`windows/runner/native_mpv_host.h`、`native_mpv_host.cpp`、`native_controls_overlay.cpp`、`flutter_window.cpp`）**：
+    - 移除 `NativeMpvHost::StopPlayback()` 中对 `controls_overlay_->Hide()` 的误隐藏（控制条隐藏收口至 `HideControls()` 与 `disposeEngine`）；并在 `MpvPlayerService.stop()`、`open()` 及 `hideControls()` 中强制清空 `_lastControlsLayoutSig` / `_lastControlsStateSig`；
+    - 新增 `NativeMpvHost::RestoreControlsIfVisible()`，在窗口从最小化/隐藏恢复时自动重建控制条显示与 Z 序，同时增强 `NativeControlsOverlay::SetLayout` 对 `!IsWindowVisible(hwnd_)` 的兜底自愈；
+    - `NativeControlsOverlay::SetState` 的 `label_changed` 补齐 `can_prev`、`can_next`、`favorited` 与当前时长文本宽度变更检测，换源后实时刷新上/下一集可用态与收藏提示；
+    - `PlayerView` 关闭弹窗 `finally` 后刷新控制条布局签名缓存并调度帧末同步，同时修复进入全屏或起播后 2.5s 自动隐藏计时器未触发问题；并在 `lib/main.dart` 为隐藏态 `HomeView` 增加 `ExcludeFocus`，防止播放中按 `Tab` 焦点逃逸到主页搜索框。
+  - **播放器内核、缓存并发、本地代理与 Win32 弹窗健壮性修复（`lib/core/app_controller.dart`、`local_http_server.dart`、`overlay_bridge.dart`、`vod_detail_dialog.dart`、`native_modal_host.cpp`）**：
+    - `AppController._handlePlaybackFailure` 自动切线路前写入 `_pendingEpIdx` 与 `_pendingPos`，保留当前集数与续播进度；
+    - `AppController.closePlayer` 递增 `_allSourcesSeq`，`loadAllSources` 先校验 `isStale()` 再写入 `_sourceCache`，防止退播续扫及半截缓存污染；为 `_warmJvmIfNeeded`、`_preloadSpiderSites` 与 `playEpisode` 补全 `mounted` 守卫，并在 `loadHome`/`loadCategory`/`showFavorites`/`showHistory`/`_runSearch` 间双向隔离序列号；
+    - `VodDetailCard` 修复 `displayDetail` 左右分支同为 `_detail` 的旧详情残留 Bug，未缓存站点加载/失败时不再误用或误收藏上一站数据；
+    - `LocalHttpServer._handleSeg` 检测到上游含 `Content-Encoding` 时跳过复制压缩后失真的 `content-length`，`_getPlaylistTextGuarded` 与 `probePlaylist` 拒绝缓存 HTTP 4xx/5xx 异常响应；
+    - `NativeModalBridge.openModal` 引入打开序列防竞态与重入悬空；Win32 `NativeMpvHost` 气泡/菜单弹窗避免压过模态遮罩，`NativeModalHost::HideModal` 在 `SW_HIDE` 前记录前台句柄以正确归还主窗体焦点，`FlutterWindow` 过滤最小化期间的 `WM_MOVE` 防误弹模态。
+  - **版本与测试**：版本号同步升级至 `3.18.64`，补充控制条换源布局重同步、自动切线路保留集数进度、退播中止不污染同源缓存与详情弹窗站点切换隔离 4 项回归测试。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test` 与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：独立弹窗模式（`NativeModalHost`）主窗口标题栏点击激活保护仍保持现有行为，如需回退可恢复上一提交。
+
+---
+
 ## v3.18.63
 - **版本**：`3.18.63`
 - **日期**：`2026-12-07`
