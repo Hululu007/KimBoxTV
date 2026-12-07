@@ -63,6 +63,43 @@ class MpvMetaSnapshot {
         'native_d3d' => '原生直出 (Direct3D)',
         _ => '原生直出',
       };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MpvMetaSnapshot &&
+          running == other.running &&
+          hwdecCurrent == other.hwdecCurrent &&
+          width == other.width &&
+          height == other.height &&
+          renderWidth == other.renderWidth &&
+          renderHeight == other.renderHeight &&
+          renderBackend == other.renderBackend &&
+          angleFailure == other.angleFailure &&
+          format == other.format &&
+          dropped == other.dropped &&
+          cacheSecs == other.cacheSecs &&
+          speed == other.speed &&
+          cacheSpeed == other.cacheSpeed &&
+          cacheDuration == other.cacheDuration;
+
+  @override
+  int get hashCode => Object.hash(
+        running,
+        hwdecCurrent,
+        width,
+        height,
+        renderWidth,
+        renderHeight,
+        renderBackend,
+        angleFailure,
+        format,
+        dropped,
+        cacheSecs,
+        speed,
+        cacheSpeed,
+        cacheDuration,
+      );
 }
 
 class MpvStateSnapshot {
@@ -103,6 +140,49 @@ class MpvStateSnapshot {
     this.endReason,
     this.errorMessage = '',
   });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MpvStateSnapshot &&
+          running == other.running &&
+          position == other.position &&
+          rawPosition == other.rawPosition &&
+          duration == other.duration &&
+          paused == other.paused &&
+          volume == other.volume &&
+          muted == other.muted &&
+          ended == other.ended &&
+          idle == other.idle &&
+          eof == other.eof &&
+          width == other.width &&
+          height == other.height &&
+          cacheSpeed == other.cacheSpeed &&
+          cacheDuration == other.cacheDuration &&
+          speed == other.speed &&
+          endReason == other.endReason &&
+          errorMessage == other.errorMessage;
+
+  @override
+  int get hashCode => Object.hash(
+        running,
+        position,
+        rawPosition,
+        duration,
+        paused,
+        volume,
+        muted,
+        ended,
+        idle,
+        eof,
+        width,
+        height,
+        cacheSpeed,
+        cacheDuration,
+        speed,
+        endReason,
+        errorMessage,
+      );
 }
 
 class MpvPlayerService {

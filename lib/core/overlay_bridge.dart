@@ -764,6 +764,8 @@ class NativeModalBridge {
 
   void _completeClose() {
     _modalOpen = false;
+    _syncTimer?.cancel();
+    _syncTimer = null;
     final comp = _closeCompleter;
     _closeCompleter = null;
     if (comp != null && !comp.isCompleted) {

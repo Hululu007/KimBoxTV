@@ -67,6 +67,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   bool _barsVisible = true;
   bool _hideCursor = false;
   bool _modalOpen = false;
+  String? _lastModalHostBoundsSig;
   Timer? _barHideTimer;
 
   double? _optimisticSeekPos;
@@ -268,6 +269,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       );
     } finally {
       _modalOpen = false;
+      _lastModalHostBoundsSig = null;
       if (mounted && context.mounted) {
         _playerFocus.requestFocus();
         _showBars();
@@ -294,6 +296,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       );
     } finally {
       _modalOpen = false;
+      _lastModalHostBoundsSig = null;
       if (mounted && context.mounted) {
         _playerFocus.requestFocus();
         _showBars();
@@ -553,8 +556,16 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       unawaited(mpv.hideControls());
     }
 
-    if (_modalOpen) {
-      unawaited(ctrl.modalBridge.updateHostBounds(dpr));
+    if (_modalOpen && rootBox != null && rootBox.hasSize) {
+      final rootOrigin = rootBox.localToGlobal(Offset.zero);
+      final modalSig =
+          '${rootOrigin.dx.round()},${rootOrigin.dy.round()},${rootBox.size.width.round()},${rootBox.size.height.round()},${dpr.toStringAsFixed(2)}';
+      if (_lastModalHostBoundsSig != modalSig) {
+        _lastModalHostBoundsSig = modalSig;
+        unawaited(ctrl.modalBridge.updateHostBounds(dpr));
+      }
+    } else if (!_modalOpen) {
+      _lastModalHostBoundsSig = null;
     }
 
     final stageBox = _stageKey.currentContext?.findRenderObject() as RenderBox?;

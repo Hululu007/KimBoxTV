@@ -212,6 +212,9 @@ bool NativeModalHost::EnsureOverlayCreated(int init_w, int init_h) {
 
 void NativeModalHost::ApplyRoundedCorners(int w, int h) {
   if (!modal_hwnd_ || w <= 0 || h <= 0) return;
+  if (w == last_corner_w_ && h == last_corner_h_) return;
+  last_corner_w_ = w;
+  last_corner_h_ = h;
   const DWORD corner = kDwmwcpRound;
   ::DwmSetWindowAttribute(modal_hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corner,
                           sizeof(corner));
@@ -245,39 +248,118 @@ void NativeModalHost::ApplyModalBounds(bool show_now) {
   const int mx = tl.x + (host_w - mw) / 2;
   const int my = tl.y + (host_h - mh) / 2;
 
-  if (show_now && EnsureScrimWindow()) {
-    ::SetWindowPos(scrim_hwnd_, HWND_TOP, tl.x, tl.y, host_w, host_h,
-                   SWP_NOACTIVATE | SWP_SHOWWINDOW);
-  }
-  if (modal_hwnd_) {
-    const UINT flags = show_now
-        ? (SWP_SHOWWINDOW | SWP_NOCOPYBITS)
-        : (SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOCOPYBITS);
-    ::SetWindowPos(modal_hwnd_, show_now ? HWND_TOP : nullptr, mx, my, mw, mh,
-                   flags);
-    if (overlay_controller_ && overlay_controller_->view()) {
-      HWND view_hwnd = overlay_controller_->view()->GetNativeWindow();
-      ::SetWindowPos(view_hwnd, nullptr, 0, 0, mw, mh,
-                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
-      ::ShowWindow(view_hwnd, SW_SHOW);
-      overlay_controller_->ForceRedraw();
+  const RECT scrim_rect{tl.x, tl.y, tl.x + host_w, tl.y + host_h};
+  const RECT modal_rect{mx, my, mx + mw, my + mh};
+
+  const bool scrim_vis =
+      scrim_hwnd_ != nullptr && ::IsWindowVisible(scrim_hwnd_) != FALSE;
+  const bool modal_vis =
+      modal_hwnd_ != nullptr && ::IsWindowVisible(modal_hwnd_) != FALSE;
+
+  if (show_now) {
+    if (has_applied_bounds_ && applied_shown_ && scrim_vis && modal_vis &&
+        ::EqualRect(&last_scrim_rect_, &scrim_rect) &&
+        ::EqualRect(&last_modal_rect_, &modal_rect)) {
+      return;
     }
-    ApplyRoundedCorners(mw, mh);
-    if (show_now) {
-      ::SetForegroundWindow(modal_hwnd_);
+
+    const bool revealing = !modal_vis;
+    const bool modal_rect_changed =
+        !has_applied_bounds_ || !::EqualRect(&last_modal_rect_, &modal_rect);
+    const bool modal_size_changed =
+        !has_applied_bounds_ ||
+        (last_modal_rect_.right - last_modal_rect_.left) != mw ||
+        (last_modal_rect_.bottom - last_modal_rect_.top) != mh;
+    const bool scrim_rect_changed =
+        !has_applied_bounds_ || !::EqualRect(&last_scrim_rect_, &scrim_rect);
+
+    EnsureScrimWindow();
+
+    if (modal_hwnd_) {
+      if (revealing) {
+        ::SetWindowPos(modal_hwnd_, HWND_TOP, mx, my, mw, mh, SWP_SHOWWINDOW);
+      } else if (modal_rect_changed) {
+        ::SetWindowPos(
+            modal_hwnd_, nullptr, mx, my, mw, mh,
+            SWP_NOZORDER | SWP_NOACTIVATE |
+                (modal_size_changed ? 0 : SWP_NOSIZE));
+      }
+
       if (overlay_controller_ && overlay_controller_->view()) {
-        ::SetFocus(overlay_controller_->view()->GetNativeWindow());
+        HWND view_hwnd = overlay_controller_->view()->GetNativeWindow();
+        if (modal_size_changed) {
+          ::SetWindowPos(view_hwnd, nullptr, 0, 0, mw, mh,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (!::IsWindowVisible(view_hwnd)) {
+          ::ShowWindow(view_hwnd, SW_SHOW);
+        }
+        if (revealing || modal_size_changed) {
+          overlay_controller_->ForceRedraw();
+        }
+      }
+      ApplyRoundedCorners(mw, mh);
+      if (revealing) {
+        ::SetForegroundWindow(modal_hwnd_);
+        if (overlay_controller_ && overlay_controller_->view()) {
+          ::SetFocus(overlay_controller_->view()->GetNativeWindow());
+        }
       }
     }
+
+    if (scrim_hwnd_ && (!scrim_vis || scrim_rect_changed || revealing)) {
+      HWND insert_after = modal_hwnd_ ? modal_hwnd_ : HWND_TOP;
+      UINT flags = SWP_NOACTIVATE;
+      if (!scrim_vis) flags |= SWP_SHOWWINDOW;
+      ::SetWindowPos(scrim_hwnd_, insert_after, tl.x, tl.y, host_w, host_h,
+                     flags);
+    }
+
+    if ((revealing || !scrim_vis) && on_zorder_changed_) {
+      on_zorder_changed_();
+    }
+  } else {
+    const bool modal_rect_changed =
+        !has_applied_bounds_ || !::EqualRect(&last_modal_rect_, &modal_rect);
+    const bool modal_size_changed =
+        !has_applied_bounds_ ||
+        (last_modal_rect_.right - last_modal_rect_.left) != mw ||
+        (last_modal_rect_.bottom - last_modal_rect_.top) != mh;
+    if (has_applied_bounds_ && !applied_shown_ && !scrim_vis && !modal_vis &&
+        !modal_rect_changed) {
+      return;
+    }
+
+    if (modal_hwnd_) {
+      ::SetWindowPos(modal_hwnd_, nullptr, mx, my, mw, mh,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+      if (overlay_controller_ && overlay_controller_->view()) {
+        HWND view_hwnd = overlay_controller_->view()->GetNativeWindow();
+        if (modal_size_changed) {
+          ::SetWindowPos(view_hwnd, nullptr, 0, 0, mw, mh,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (!::IsWindowVisible(view_hwnd)) {
+          ::ShowWindow(view_hwnd, SW_SHOW);
+        }
+        if (modal_size_changed) {
+          overlay_controller_->ForceRedraw();
+        }
+      }
+      ApplyRoundedCorners(mw, mh);
+    }
   }
-  if (show_now && on_zorder_changed_) {
-    on_zorder_changed_();
-  }
+
+  last_scrim_rect_ = scrim_rect;
+  last_modal_rect_ = modal_rect;
+  applied_shown_ = show_now;
+  has_applied_bounds_ = true;
 }
 
 void NativeModalHost::UpdateBounds(bool parent_hidden) {
   parent_hidden_ = parent_hidden;
   if (parent_hidden_) {
+    applied_shown_ = false;
     if (modal_hwnd_ && ::IsWindowVisible(modal_hwnd_)) {
       ::ShowWindow(modal_hwnd_, SW_HIDE);
     }
@@ -300,6 +382,8 @@ void NativeModalHost::HideModal(bool notify_main) {
   modal_visible_ = false;
   awaiting_modal_frame_ = false;
   has_pending_open_ = false;
+  has_applied_bounds_ = false;
+  applied_shown_ = false;
   if (modal_hwnd_) {
     ::KillTimer(modal_hwnd_, kShowFallbackTimerId);
   }

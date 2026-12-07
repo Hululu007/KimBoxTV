@@ -123,7 +123,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.61',
+    this.version = '3.18.62',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -191,7 +191,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.61',
+      current: '3.18.62',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -3457,7 +3457,9 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
         }
         if (snap.width > 0 && snap.height > 0) _sawVideoFrame = true;
         if (snap.position > 5) _sawProgress = true;
-        state = state.copyWith(mpv: snap);
+        if (snap != state.mpv) {
+          state = state.copyWith(mpv: snap);
+        }
 
         if (!_eofHandled && !_sawVideoFrame && _playOpenAt != null) {
           final verdict = evaluateStartupHealth(
@@ -4378,7 +4380,9 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
   Future<void> _refreshMpvMetaOnce() async {
     final meta = await mpvService.readProps();
     if (!mounted) return;
-    state = state.copyWith(mpvMeta: meta);
+    if (meta != state.mpvMeta) {
+      state = state.copyWith(mpvMeta: meta);
+    }
   }
 
   void _startMpvMetaTimer() {

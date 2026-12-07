@@ -4958,6 +4958,27 @@ void main() {
         isFalse,
       );
 
+      // 弹窗打开期间，播放进度连续变化而宿主尺寸未变时，不应重复发送 updateHostBounds
+      bridgeCalls.clear();
+      for (final pos in [13.0, 14.0, 15.0]) {
+        spy.state = spy.state.copyWith(
+          mpv: MpvStateSnapshot(position: pos, duration: 120, speed: 1.0),
+        );
+        await tester.pump();
+      }
+      final tickBoundsCalls =
+          bridgeCalls.where((c) => c.method == 'updateHostBounds').toList();
+      expect(tickBoundsCalls.length, lessThanOrEqualTo(1));
+
+      // 宿主尺寸真正变化时，应同步一次新的 updateHostBounds
+      bridgeCalls.clear();
+      tester.view.physicalSize = const Size(1440, 810);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(
+        bridgeCalls.where((c) => c.method == 'updateHostBounds').length,
+        1,
+      );
+
       // 模拟原生层关闭弹窗，释放 PlayerView 焦点
       final codec = const StandardMethodCodec();
       final closedMsg =

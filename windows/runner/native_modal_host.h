@@ -77,6 +77,12 @@ class NativeModalHost {
   bool overlay_ready_ = false;
   bool modal_visible_ = false;
   bool awaiting_modal_frame_ = false;
+  bool has_applied_bounds_ = false;
+  bool applied_shown_ = false;
+  RECT last_scrim_rect_{};
+  RECT last_modal_rect_{};
+  int last_corner_w_ = 0;
+  int last_corner_h_ = 0;
   double modal_logical_w_ = 700.0;
   double modal_logical_h_ = 460.0;
   double dpr_ = 1.0;

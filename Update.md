@@ -5,6 +5,25 @@
 
 ---
 
+## v3.18.62
+- **版本**：`3.18.62`
+- **日期**：`2026-12-07`
+- **标题**：彻底消除播放与暂停期间选集/功能弹窗持续闪烁问题
+- **背景**：升级独立分层弹窗后，无论视频处于播放还是暂停状态，打开选集（`episodes`）或功能（`settings`）弹窗均会持续闪烁。排查发现：① 即使暂停期间，`_mpvPollTimer`（1 秒）与 `_mpvMetaTimer`（2 秒）仍无条件创建新 `AppState`，触发 `PlayerView` 重建并经 `_syncNativeStage` 无去重地调用 `updateHostBounds`；② C++ 侧 `NativeModalHost::ApplyModalBounds(true)` 在矩形未变时仍重复执行将遮罩 `scrim_hwnd_` 提到 `HWND_TOP`（瞬间压过弹窗）、带 `SWP_NOCOPYBITS` 丢弃 `modal_hwnd_` 与 `overlayMain` 视图位图缓存、强制 `ForceRedraw()` 与重复焦点切换；③ `Win32Window::MessageHandler` 的 `WM_ACTIVATE` 未过滤 `WA_INACTIVE`，导致弹窗激活时主窗口失活路径反过来调 `SetFocus` 争夺焦点。
+- **改动**：
+  - **C++ 原生弹窗矩形/可见状态去重与 Z 序修正（`windows/runner/native_modal_host.h` / `.cpp`、`windows/runner/win32_window.cpp`）**：
+    - `NativeModalHost::ApplyModalBounds` 缓存已应用的 `scrim_hwnd_` / `modal_hwnd_` 屏幕矩形、圆角尺寸与可见状态；矩形与可见性未变时直接返回，不再重复 `SetWindowPos`、`ForceRedraw()`、`ApplyRoundedCorners` 或焦点操作；
+    - 移除无谓的 `SWP_NOCOPYBITS`，并调整为先定位 `modal_hwnd_`、再将 `scrim_hwnd_` 插入 `modal_hwnd_` 正下方（`insert_after = modal_hwnd_`），彻底杜绝遮罩瞬时盖顶与位图擦除闪烁；仅在首次由隐藏变为可见时触发 `SetForegroundWindow`/`SetFocus` 与 `on_zorder_changed_()`；
+    - 修复 `Win32Window::MessageHandler` 中 `WM_ACTIVATE` 仅在 `LOWORD(wparam) != WA_INACTIVE` 时才将焦点设回 `child_content_`，避免主窗口失活时与原生弹窗抢焦点。
+  - **Dart 侧边界去重与轮询快照判等（`lib/ui/player_view.dart`、`lib/core/mpv_player_service.dart`、`lib/core/app_controller.dart`）**：
+    - `PlayerView._syncNativeStage` 按宿主原点、尺寸与 DPR 签名去重 `updateHostBounds`，宿主几何未变时不再空转通道；
+    - 为 `MpvStateSnapshot` 与 `MpvMetaSnapshot` 实现值语义 `operator ==` / `hashCode`，`_mpvPollTimer` 与 `_refreshMpvMetaOnce` 在快照未变化时不更新 `AppState`，消除暂停态每秒无意义的 UI 重建；
+    - 同步递增版本号至 `3.18.62`。
+- **验证**：新增 `PlayerView` 弹窗开启期间进度变化不重复触发 `updateHostBounds` 且宿主尺寸变化才同步的 Widget 回归测试；执行 `flutter analyze --no-fatal-infos`、`flutter test` 全量测试及 Windows Release 编译验证。
+- **已知边界 / 回滚方式**：仅在原生弹窗宿主矩形/可见状态真正变化时同步 Win32 窗口位置；如需回退可恢复上一提交。
+
+---
+
 ## v3.18.61
 - **版本**：`3.18.61`
 - **日期**：`2026-12-07`
