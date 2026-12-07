@@ -5894,6 +5894,63 @@ void main() {
         expect(opacityAfter.opacity, 0.0);
       },
     );
+
+    testWidgets(
+      'PlayerView keeps Flutter loading toast on black stage until native onVideoReady fires',
+      (tester) async {
+        const nativeChannel = MethodChannel('kimbox/native_mpv');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, (call) async => true);
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(nativeChannel, null);
+        });
+
+        final spy = _UpdateSpyController();
+        spy.state = spy.state.copyWith(
+          playerOpen: true,
+          toastText: '正在加载视频...',
+          toastSeq: 1,
+        );
+        final container = ProviderContainer(
+          overrides: [appControllerProvider.overrideWith((_) => spy)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MaterialApp(home: Scaffold(body: PlayerView())),
+          ),
+        );
+        await tester.pump();
+
+        // open() 开始后尚未收到首帧 onVideoReady：isPlaybackStarted=true，isVideoReady=false
+        await spy.mpvService.open(
+          url: 'https://example.com/1.m3u8',
+          title: '测试影片',
+        );
+        await tester.pump();
+        expect(spy.mpvService.isPlaybackStarted, isTrue);
+        expect(spy.mpvService.isVideoReady, isFalse);
+        expect(find.text('正在加载视频...'), findsOneWidget);
+
+        // 原生首帧就绪回调触发：isVideoReady=true，切为原生 ASS toast
+        const codec = StandardMethodCodec();
+        final readyMsg =
+            codec.encodeMethodCall(const MethodCall('onVideoReady'));
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage('kimbox/native_mpv', readyMsg, (_) {});
+        await tester.pump();
+        expect(spy.mpvService.isVideoReady, isTrue);
+        expect(find.text('正在加载视频...'), findsNothing);
+
+        // stop() 后同时重置 isPlaybackStarted 与 isVideoReady
+        await spy.mpvService.stop();
+        expect(spy.mpvService.isPlaybackStarted, isFalse);
+        expect(spy.mpvService.isVideoReady, isFalse);
+      },
+    );
   });
 }
 

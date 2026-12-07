@@ -210,6 +210,7 @@ class MpvPlayerService {
   double _lastRawPos = 0;
   DateTime _selfSeekUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool _playbackStarted = false;
+  bool _videoReady = false;
   bool _lastPaused = false;
   int _opSeq = 0;
   bool _muted = false;
@@ -221,13 +222,18 @@ class MpvPlayerService {
   VoidCallback? onNativeTap;
   VoidCallback? onNativeDoubleTap;
   VoidCallback? onNativeMouseMove;
+  VoidCallback? onVideoReady;
   void Function(String action, double value)? onControlAction;
 
   bool get isPlaybackStarted => _playbackStarted;
+  bool get isVideoReady => _videoReady;
   bool get isNativeMenuVisible => _nativeMenuVisible;
 
   @visibleForTesting
-  void debugSetPlaybackStarted(bool started) => _playbackStarted = started;
+  void debugSetPlaybackStarted(bool started) {
+    _playbackStarted = started;
+    _videoReady = started;
+  }
 
   void _completeNativeMenu(int? pickedIndex) {
     _nativeMenuVisible = false;
@@ -291,6 +297,9 @@ class MpvPlayerService {
           onNativeDoubleTap?.call();
         case 'onMouseMove':
           onNativeMouseMove?.call();
+        case 'onVideoReady':
+          _videoReady = true;
+          onVideoReady?.call();
         case 'onControlAction':
           if (call.arguments is Map) {
             final args = Map<String, dynamic>.from(call.arguments as Map);
@@ -577,6 +586,7 @@ class MpvPlayerService {
     _selfSeekUntil =
         DateTime.now().add(Duration(seconds: startPos > 0 ? 6 : 3));
     _playbackStarted = true;
+    _videoReady = false;
     _lastPaused = false;
     _nativeEndSignaled = false;
     _nativeEndReason = null;
@@ -609,7 +619,10 @@ class MpvPlayerService {
     final ok =
         await _nativeChannel.invokeMethod<bool>('open', payload) ?? false;
     if (!ok) {
-      if (op == _opSeq) _playbackStarted = false;
+      if (op == _opSeq) {
+        _playbackStarted = false;
+        _videoReady = false;
+      }
       throw Exception('原生 libmpv 初始化或打开流失败');
     }
     if (op != _opSeq) {
@@ -664,6 +677,7 @@ class MpvPlayerService {
   Future<void> stop() async {
     final op = ++_opSeq;
     _playbackStarted = false;
+    _videoReady = false;
     _lastPaused = false;
     _nativeEndSignaled = false;
     _nativeEndReason = null;

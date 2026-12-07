@@ -42,12 +42,17 @@ class NativeMpvHost {
  private:
   static constexpr UINT kWmMpvBackend = WM_APP + 0x41;
   static constexpr UINT kWmMpvEnded = WM_APP + 0x42;
+  static constexpr UINT kWmVideoReady = WM_APP + 0x43;
+  static constexpr UINT kWmPlaybackRestart = WM_APP + 0x44;
   static constexpr UINT_PTR kTapTimerId = 0x5101;
+  static constexpr UINT_PTR kVideoReadyFallbackTimerId = 0x5102;
 
   bool EnsureWindowCreated();
   bool EnsureMpvLoaded();
   bool EnsureMpvCreated();
   void DestroyMpvInstance();
+  bool HasVideoOutput();
+  void RevealHostViewportIfReady();
 
   void SetViewport(int x, int y, int w, int h, bool visible, bool hide_cursor);
   bool OpenMedia(const std::string& url,
@@ -152,6 +157,7 @@ class NativeMpvHost {
   std::thread event_thread_;
   std::atomic<bool> stop_events_{false};
   std::atomic<bool> playback_started_{false};
+  std::atomic<bool> video_ready_{false};
   std::atomic<bool> eof_reached_{false};
   std::atomic<bool> expecting_start_file_{false};
   std::atomic<uint64_t> media_gen_{0};
@@ -159,6 +165,8 @@ class NativeMpvHost {
   std::mutex meta_mu_;
   std::string render_backend_ = "native_gpu";
   std::string hwdec_mode_ = "auto";
+  int viewport_x_ = 0;
+  int viewport_y_ = 0;
   int viewport_w_ = 0;
   int viewport_h_ = 0;
   bool visible_ = false;

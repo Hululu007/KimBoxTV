@@ -67,6 +67,7 @@ constexpr int kMpvEventNone = 0;
 constexpr int kMpvEventLogMessage = 2;
 constexpr int kMpvEventStartFile = 6;
 constexpr int kMpvEventEndFile = 7;
+constexpr int kMpvEventPlaybackRestart = 21;
 
 struct MpvNode;
 struct MpvByteArray {
@@ -381,6 +382,7 @@ bool NativeMpvHost::EnsureMpvCreated() {
     g_procs.set_option_string(c, "input-cursor", "no");
     g_procs.set_option_string(c, "osc", "no");
     g_procs.set_option_string(c, "osd-level", "0");
+    g_procs.set_option_string(c, "background", "#000000");
     g_procs.set_option_string(c, "audio-client-name", "KimBoxTV");
     g_procs.set_option_string(c, "audio-pitch-correction", "no");
     g_procs.set_option_string(c, "sub-auto", "fuzzy");
@@ -447,7 +449,39 @@ void NativeMpvHost::DestroyMpvInstance() {
     ctx_ = nullptr;
   }
   playback_started_.store(false);
+  video_ready_.store(false);
   eof_reached_.store(false);
+}
+
+bool NativeMpvHost::HasVideoOutput() {
+  std::lock_guard<std::mutex> lock(mpv_mu_);
+  if (!ctx_) return false;
+  int64_t w = 0;
+  int64_t h = 0;
+  GetPropInt64("width", &w);
+  GetPropInt64("height", &h);
+  return w > 0 && h > 0;
+}
+
+void NativeMpvHost::RevealHostViewportIfReady() {
+  if (!host_hwnd_ || !visible_ || !video_ready_.load()) return;
+  const int w = std::max(1, viewport_w_);
+  const int h = std::max(1, viewport_h_);
+  if (mpv_hwnd_) {
+    RECT crc{};
+    ::GetClientRect(mpv_hwnd_, &crc);
+    if ((crc.right - crc.left) != w || (crc.bottom - crc.top) != h) {
+      ::MoveWindow(mpv_hwnd_, 0, 0, w, h, FALSE);
+    }
+  }
+  ::SetWindowPos(host_hwnd_, HWND_TOP, viewport_x_, viewport_y_, w, h,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  if (hide_cursor_) {
+    POINT pt{};
+    if (::GetCursorPos(&pt) && ::WindowFromPoint(pt) == host_hwnd_) {
+      ::SetCursor(nullptr);
+    }
+  }
 }
 
 void NativeMpvHost::EventLoop() {
@@ -478,9 +512,30 @@ void NativeMpvHost::EventLoop() {
           render_backend_ = "native_gl";
         }
       }
+      if (!video_ready_.load() && playback_started_.load() && msg->prefix &&
+          std::strcmp(msg->prefix, "cplayer") == 0 && msg->text &&
+          std::strstr(msg->text, "first video frame after restart shown") !=
+              nullptr) {
+        const uint64_t gen = media_gen_.load();
+        if (!video_ready_.exchange(true)) {
+          if (g_procs.request_log_messages) {
+            g_procs.request_log_messages(c, "info");
+          }
+          if (host_hwnd_) {
+            ::PostMessageW(host_hwnd_, kWmVideoReady, 0,
+                           static_cast<LPARAM>(gen));
+          }
+        }
+      }
     } else if (ev->event_id == kMpvEventStartFile) {
       expecting_start_file_.store(false);
       eof_reached_.store(false);
+    } else if (ev->event_id == kMpvEventPlaybackRestart) {
+      if (!video_ready_.load() && playback_started_.load() && host_hwnd_) {
+        const uint64_t gen = media_gen_.load();
+        ::PostMessageW(host_hwnd_, kWmPlaybackRestart, 0,
+                       static_cast<LPARAM>(gen));
+      }
     } else if (ev->event_id == kMpvEventEndFile && ev->data) {
       const auto* ef = static_cast<const MpvEventEndFile*>(ev->data);
       if ((ef->reason == 0 /* EOF */ || ef->reason == 4 /* ERROR */) &&
@@ -556,6 +611,16 @@ LRESULT NativeMpvHost::HandleHostMessage(HWND hwnd,
         ::FillRect(hdc, &rc, static_cast<HBRUSH>(::GetStockObject(BLACK_BRUSH)));
       }
       return 1;
+    }
+    case WM_PAINT: {
+      PAINTSTRUCT ps{};
+      HDC hdc = ::BeginPaint(hwnd, &ps);
+      if (hdc) {
+        ::FillRect(hdc, &ps.rcPaint,
+                   static_cast<HBRUSH>(::GetStockObject(BLACK_BRUSH)));
+      }
+      ::EndPaint(hwnd, &ps);
+      return 0;
     }
     case WM_CTLCOLORSTATIC: {
       return reinterpret_cast<LRESULT>(::GetStockObject(BLACK_BRUSH));
@@ -634,7 +699,43 @@ LRESULT NativeMpvHost::HandleHostMessage(HWND hwnd,
         }
         return 0;
       }
+      if (wp == kVideoReadyFallbackTimerId) {
+        ::KillTimer(hwnd, kVideoReadyFallbackTimerId);
+        if (playback_started_.load() && !video_ready_.load() &&
+            HasVideoOutput()) {
+          video_ready_.store(true);
+          {
+            std::lock_guard<std::mutex> lock(mpv_mu_);
+            if (ctx_ && g_procs.request_log_messages) {
+              g_procs.request_log_messages(ctx_, "info");
+            }
+          }
+          RevealHostViewportIfReady();
+          if (channel_) {
+            channel_->InvokeMethod("onVideoReady", nullptr);
+          }
+        }
+        return 0;
+      }
       break;
+    }
+    case kWmPlaybackRestart: {
+      if (static_cast<uint64_t>(lp) == media_gen_.load() &&
+          playback_started_.load() && !video_ready_.load()) {
+        ::SetTimer(hwnd, kVideoReadyFallbackTimerId, 300, nullptr);
+      }
+      return 0;
+    }
+    case kWmVideoReady: {
+      ::KillTimer(hwnd, kVideoReadyFallbackTimerId);
+      if (static_cast<uint64_t>(lp) == media_gen_.load() &&
+          playback_started_.load()) {
+        RevealHostViewportIfReady();
+        if (channel_) {
+          channel_->InvokeMethod("onVideoReady", nullptr);
+        }
+      }
+      return 0;
     }
     case WM_MOUSEMOVE: {
       if (!visible_ || !playback_started_.load()) return 0;
@@ -675,21 +776,24 @@ void NativeMpvHost::SetViewport(int x,
   if (!visible) suppress_next_lbutton_up_ = false;
   if (w < 1) w = 1;
   if (h < 1) h = 1;
+  viewport_x_ = x;
+  viewport_y_ = y;
   viewport_w_ = w;
   viewport_h_ = h;
   visible_ = visible;
 
   if (visible) {
-    ::SetWindowPos(host_hwnd_, HWND_TOP, x, y, w, h,
-                   SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (mpv_hwnd_) {
-      ::MoveWindow(mpv_hwnd_, 0, 0, w, h, FALSE);
-    }
-    if (hide_cursor_) {
-      POINT pt{};
-      if (::GetCursorPos(&pt) && ::WindowFromPoint(pt) == host_hwnd_) {
-        ::SetCursor(nullptr);
+    if (video_ready_.load()) {
+      RevealHostViewportIfReady();
+    } else {
+      if (mpv_hwnd_) {
+        ::MoveWindow(mpv_hwnd_, 0, 0, w, h, TRUE);
       }
+      UINT flags = SWP_NOACTIVATE | SWP_NOZORDER;
+      if (::IsWindowVisible(host_hwnd_)) {
+        flags |= SWP_HIDEWINDOW;
+      }
+      ::SetWindowPos(host_hwnd_, nullptr, x, y, w, h, flags);
     }
   } else {
     HideTooltip();
@@ -762,7 +866,15 @@ bool NativeMpvHost::OpenMedia(const std::string& url,
   media_gen_.fetch_add(1);
   expecting_start_file_.store(true);
   eof_reached_.store(false);
+  video_ready_.store(false);
   playback_started_.store(true);
+  if (host_hwnd_) {
+    ::KillTimer(host_hwnd_, kVideoReadyFallbackTimerId);
+    ::ShowWindow(host_hwnd_, SW_HIDE);
+  }
+  if (g_procs.request_log_messages) {
+    g_procs.request_log_messages(ctx_, "v");
+  }
 
   int cmd_rc = -1;
   if (start_sec > 0.5) {
@@ -799,6 +911,7 @@ void NativeMpvHost::StopPlayback() {
     media_gen_.fetch_add(1);
     expecting_start_file_.store(false);
     playback_started_.store(false);
+    video_ready_.store(false);
     eof_reached_.store(false);
     if (ctx_) {
       const char* cmd[] = {"stop", nullptr};
@@ -808,6 +921,7 @@ void NativeMpvHost::StopPlayback() {
   visible_ = false;
   if (host_hwnd_) {
     ::KillTimer(host_hwnd_, kTapTimerId);
+    ::KillTimer(host_hwnd_, kVideoReadyFallbackTimerId);
     ::ShowWindow(host_hwnd_, SW_HIDE);
   }
 }

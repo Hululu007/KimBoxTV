@@ -445,8 +445,11 @@ void NativeControlsOverlay::SetLayout(const NativeControlsLayout& layout) {
   if (geom_changed || !was_visible || !::IsWindowVisible(hwnd_)) {
     RecomputeLayout();
     ::SetWindowPos(hwnd_, nullptr, tl.x, tl.y, win_w_, win_h_,
-                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                   SWP_NOZORDER | SWP_NOACTIVATE);
     Render();
+    if (!::IsWindowVisible(hwnd_)) {
+      ::ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    }
   }
 }
 
@@ -864,9 +867,9 @@ void NativeControlsOverlay::Render() {
       grad.SetBlend(factors, positions, 3);
       g.FillRectangle(&grad, 0, 0, win_w_, win_h_);
     } else {
-      Gdiplus::SolidBrush bar_bg(Gdiplus::Color(255, 15, 19, 23));
+      Gdiplus::SolidBrush bar_bg(Gdiplus::Color(255, 0, 0, 0));
       g.FillRectangle(&bar_bg, 0, top_pad_px_, win_w_, win_h_ - top_pad_px_);
-      Gdiplus::Pen top_border(Gdiplus::Color(255, 36, 42, 50), 1.0f);
+      Gdiplus::Pen top_border(Gdiplus::Color(255, 24, 24, 24), 1.0f);
       g.DrawLine(&top_border, 0.0f, static_cast<float>(top_pad_px_) + 0.5f,
                  static_cast<float>(win_w_), static_cast<float>(top_pad_px_) + 0.5f);
     }

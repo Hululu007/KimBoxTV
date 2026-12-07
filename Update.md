@@ -5,6 +5,23 @@
 
 ---
 
+## v3.18.66
+- **版本**：`3.18.66`
+- **日期**：`2026-12-07`
+- **标题**：将播放器控制条底色改为纯黑，并消除起播进入视频前的灰屏闪烁
+- **背景**：① 窗口模式下底部原生控制条使用 `#0F1317` 深灰底色与 `#242A32` 灰蓝顶边线，与纯黑视频舞台对比显灰；② 调用 `mpvService.open` 起播时，`NativeMpvHost` 在 `libmpv` 完成 `vo=gpu (d3d11)` SwapChain 初始化、着色器编译及首帧渲染前即提前显示 `host_hwnd_` / `mpv_hwnd_`，导致进入视频画面前短暂闪烁未呈帧的灰色背景。
+- **改动**：
+  - **控制条纯黑化（`windows/runner/native_controls_overlay.cpp`）**：将窗口模式控制条填充色由 `Color(255, 15, 19, 23)` 改为纯黑 `Color(255, 0, 0, 0)`，顶边分隔线调整为极淡中性暗线 `Color(255, 24, 24, 24)`；并先执行 `Render()` 再显示窗口，避免显隐瞬间残留旧像素。
+  - **起播首帧门禁与纯黑兜底（`windows/runner/native_mpv_host.h`、`native_mpv_host.cpp`、`win32_window.cpp`、`lib/core/mpv_player_service.dart`、`lib/ui/player_view.dart`）**：
+    - `NativeMpvHost` 新增 `video_ready_` 状态门禁：起播 `OpenMedia` 与 `StopPlayback` 时隐藏 `host_hwnd_` 并保留 Flutter 纯黑底舞台，`SetViewport` 在 `!video_ready_` 期间保持目标尺寸同步但不提前 `SWP_SHOWWINDOW`；待 `libmpv` 输出首帧（`first video frame after restart shown` 或 `MPV_EVENT_PLAYBACK_RESTART` 后 300ms 含视频尺寸兜底）再显示 `host_hwnd_` 并通知 Dart `onVideoReady`；
+    - 为 `libmpv` 显式设置 `background=#000000`，为 `HostWndProc` 补全 `WM_PAINT` 纯黑填充并将 `Win32Window` 窗口类背景刷设为 `BLACK_BRUSH`；
+    - `MpvPlayerService` 新增 `isVideoReady` 与 `onVideoReady` 回调，`PlayerView` 在首帧显示前持续在黑底上展示居中加载提示，首帧就绪后无缝切换。
+  - **版本与测试**：版本号同步升级至 `3.18.66`，并在 `test/widget_test.dart` 新增 `onVideoReady` 与加载提示/状态复位回归测试。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test` 与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：音频无视频轨流保持纯黑舞台与控制条操作；如需回退可恢复上一提交。
+
+---
+
 ## v3.18.65
 - **版本**：`3.18.65`
 - **日期**：`2026-12-07`

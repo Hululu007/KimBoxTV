@@ -109,6 +109,10 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       if (!ref.read(appControllerProvider).playerOpen) return;
       _showBars();
     };
+    _mpv.onVideoReady = () {
+      if (!mounted || !context.mounted) return;
+      setState(() {});
+    };
     _mpv.onControlAction = _handleControlAction;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _playerFocus.requestFocus();
@@ -122,6 +126,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     _mpv.onNativeTap = null;
     _mpv.onNativeDoubleTap = null;
     _mpv.onNativeMouseMove = null;
+    _mpv.onVideoReady = null;
     _mpv.onControlAction = null;
     unawaited(_mpv.hideControls());
     unawaited(_mpv.clearNativeOverlays());
@@ -493,7 +498,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                     ),
                     if (st.toastText != null &&
                         st.toastText!.isNotEmpty &&
-                        !ctrl.mpvService.isPlaybackStarted)
+                        !ctrl.mpvService.isVideoReady)
                       IgnorePointer(
                         child: Center(
                           child: Container(
