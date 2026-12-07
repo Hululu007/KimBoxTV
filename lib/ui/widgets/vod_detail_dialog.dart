@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/app_controller.dart';
+import '../../core/modal_actions.dart';
 import '../../core/models.dart';
 import '../theme.dart';
 import 'common_widgets.dart';
@@ -18,7 +19,7 @@ Future<void> showVodDetailModal(
   return showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.74),
-    builder: (ctx) => _VodDetailDialog(
+    builder: (ctx) => VodDetailCard(
       item: item,
       preloadedDetail: preloadedDetail,
       playbackMode: playbackMode,
@@ -26,22 +27,27 @@ Future<void> showVodDetailModal(
   );
 }
 
-class _VodDetailDialog extends ConsumerStatefulWidget {
+class VodDetailCard extends ConsumerStatefulWidget {
   final VideoItem item;
   final VideoDetail? preloadedDetail;
   final bool playbackMode;
+  final bool embeddedInWindow;
+  final VoidCallback? onClose;
 
-  const _VodDetailDialog({
+  const VodDetailCard({
+    super.key,
     required this.item,
     this.preloadedDetail,
     this.playbackMode = false,
+    this.embeddedInWindow = false,
+    this.onClose,
   });
 
   @override
-  ConsumerState<_VodDetailDialog> createState() => _VodDetailDialogState();
+  ConsumerState<VodDetailCard> createState() => _VodDetailCardState();
 }
 
-class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
+class _VodDetailCardState extends ConsumerState<VodDetailCard> {
   final ScrollController _siteScrollCtrl = ScrollController();
   final ScrollController _sourceScrollCtrl = ScrollController();
   final ScrollController _episodeScrollCtrl = ScrollController();
@@ -70,7 +76,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
 
   String _cacheKeyFor(String siteKey, String vodId) => '$siteKey|$vodId';
 
-  String _resolveSiteName(AppController ctrl, String siteKey) {
+  String _resolveSiteName(ModalActions ctrl, String siteKey) {
     final s = widget.item.matchedSources
         .where((e) => e.siteKey == siteKey)
         .firstOrNull;
@@ -87,8 +93,8 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
   @override
   void initState() {
     super.initState();
-    final ctrl = ref.read(appControllerProvider.notifier);
-    final st = ref.read(appControllerProvider);
+    final ctrl = ref.read(modalActionsProvider);
+    final st = ref.read(modalStateProvider);
     final pre = widget.preloadedDetail;
 
     final initSiteKey = (pre != null && pre.siteKey.isNotEmpty)
@@ -112,7 +118,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
         }
       }
       ref.listenManual<List<SameSourceResult>>(
-        appControllerProvider.select((s) => s.sameSources),
+        modalStateProvider.select((s) => s.sameSources),
         (_, next) {
           if (!mounted || _disposed || next.isEmpty) return;
           final merged = <String, AggregatedSiteSource>{
@@ -204,6 +210,14 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
     }
   }
 
+  void _closeModal() {
+    if (widget.onClose != null) {
+      widget.onClose!.call();
+    } else if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   KeyEventResult _handleDialogKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (ModalRoute.of(context)?.isCurrent == false) {
@@ -214,7 +228,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
       return KeyEventResult.ignored;
     }
     if (widget.playbackMode && event.logicalKey == LogicalKeyboardKey.keyE) {
-      Navigator.of(context).pop();
+      _closeModal();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -226,7 +240,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
   }) async {
     if (_discoveringSites || targetTitle.trim().isEmpty) return;
     setState(() => _discoveringSites = true);
-    final ctrl = ref.read(appControllerProvider.notifier);
+    final ctrl = ref.read(modalActionsProvider);
     final updated = await ctrl.discoverSiteSourcesForPreview(
       targetTitle,
       seedSources: _siteSources,
@@ -254,7 +268,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
     final cached = _detailCache[key];
     if (cached != null) {
       ++_loadToken;
-      final st = ref.read(appControllerProvider);
+      final st = ref.read(modalStateProvider);
       setState(() {
         _activeSiteKey = target.siteKey;
         _activeVodId = target.vodId;
@@ -296,7 +310,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
       _loading = true;
       _error = null;
     });
-    final ctrl = ref.read(appControllerProvider.notifier);
+    final ctrl = ref.read(modalActionsProvider);
     final res = await ctrl.fetchDetailForPreview(
       targetVodId,
       siteKey: targetSiteKey,
@@ -395,17 +409,21 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final ctrl = ref.read(appControllerProvider.notifier);
-    final st = ref.watch(appControllerProvider);
+    final ctrl = ref.read(modalActionsProvider);
+    final st = ref.watch(modalStateProvider);
     final mq = MediaQuery.sizeOf(context);
-    final width = math.min(
-      mq.width - 48,
-      math.max(1020.0, math.min(1640.0, mq.width * 0.84)),
-    );
-    final height = math.min(
-      mq.height - 48,
-      math.max(660.0, math.min(980.0, mq.height * 0.86)),
-    );
+    final width = widget.embeddedInWindow
+        ? mq.width
+        : math.min(
+            mq.width - 48,
+            math.max(1020.0, math.min(1640.0, mq.width * 0.84)),
+          );
+    final height = widget.embeddedInWindow
+        ? mq.height
+        : math.min(
+            mq.height - 48,
+            math.max(660.0, math.min(980.0, mq.height * 0.86)),
+          );
     final leftPaneWidth =
         width >= 1360 ? 360.0 : (width >= 900 ? 320.0 : 250.0);
     final posterWidth = width >= 1360 ? 114.0 : 96.0;
@@ -464,21 +482,10 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
         (widget.playbackMode && st.sameSourcesLoading) ||
         st.sites.length > 1;
 
-    return Focus(
-      autofocus: true,
-      onKeyEvent: _handleDialogKey,
-      child: Dialog(
-      backgroundColor: KimTheme.toolbarBg,
-      surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(20),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: KimTheme.border),
-      ),
-      child: SizedBox(
-        width: width,
-        height: height,
-        child: Row(
+    final body = SizedBox(
+      width: width,
+      height: height,
+      child: Row(
           children: [
             // 左侧：海报 + 影片元信息 + 上次播放 + 导演主演 + 剧情简介
             SizedBox(
@@ -686,7 +693,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                           variant: KimButtonVariant.ghost,
                           tooltip: '关闭',
                           padding: const EdgeInsets.all(6),
-                          onPressed: () => Navigator.of(context).pop(),
+                          onPressed: _closeModal,
                           child: const Icon(
                             Icons.close_rounded,
                             size: 19,
@@ -1017,7 +1024,7 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                                           displayDetail!.vodName,
                                           _siteSources,
                                         );
-                                        Navigator.of(context).pop();
+                                        _closeModal();
                                         if (widget.playbackMode) {
                                           unawaited(ctrl.playSelectionFromModal(
                                             displayDetail,
@@ -1049,8 +1056,31 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
             ),
           ],
         ),
-      ),
-      ),
+      );
+
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _handleDialogKey,
+      child: widget.embeddedInWindow
+          ? Container(
+              decoration: BoxDecoration(
+                color: KimTheme.toolbarBg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: KimTheme.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: body,
+            )
+          : Dialog(
+              backgroundColor: KimTheme.toolbarBg,
+              surfaceTintColor: Colors.transparent,
+              insetPadding: const EdgeInsets.all(20),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: KimTheme.border),
+              ),
+              child: body,
+            ),
     );
   }
 }

@@ -265,6 +265,10 @@ void NativeMpvHost::DetachAndDispose() {
   channel_.reset();
   HideTooltip();
   HideMenu(false);
+  if (controls_overlay_) {
+    controls_overlay_->Dispose();
+    controls_overlay_.reset();
+  }
   if (menu_hwnd_) {
     ::DestroyWindow(menu_hwnd_);
     menu_hwnd_ = nullptr;
@@ -354,13 +358,13 @@ bool NativeMpvHost::EnsureMpvCreated() {
   std::lock_guard<std::mutex> lock(mpv_mu_);
   if (ctx_) return true;
 
-  auto tryInit = [&](const char* gpu_api) -> mpv_handle* {
+  auto tryInit = [&](const char* vo_name, const char* gpu_api) -> mpv_handle* {
     mpv_handle* c = g_procs.create();
     if (!c) return nullptr;
 
     int64_t wid = reinterpret_cast<intptr_t>(mpv_hwnd_);
     g_procs.set_option(c, "wid", kMpvFormatInt64, &wid);
-    g_procs.set_option_string(c, "vo", "gpu");
+    g_procs.set_option_string(c, "vo", vo_name);
     if (gpu_api != nullptr && gpu_api[0] != '\0') {
       g_procs.set_option_string(c, "gpu-api", gpu_api);
     }
@@ -396,16 +400,23 @@ bool NativeMpvHost::EnsureMpvCreated() {
     return c;
   };
 
-  ctx_ = tryInit("d3d11");
+  ctx_ = tryInit("gpu", "d3d11");
   {
     std::lock_guard<std::mutex> ml(meta_mu_);
     render_backend_ = ctx_ ? "native_d3d11" : "native_gpu";
   }
   if (!ctx_) {
-    ctx_ = tryInit("auto");
+    ctx_ = tryInit("gpu", "auto");
     if (ctx_) {
       std::lock_guard<std::mutex> ml(meta_mu_);
       render_backend_ = "native_gpu";
+    }
+  }
+  if (!ctx_) {
+    ctx_ = tryInit("direct3d", "");
+    if (ctx_) {
+      std::lock_guard<std::mutex> ml(meta_mu_);
+      render_backend_ = "native_d3d";
     }
   }
   if (!ctx_) return false;
@@ -784,11 +795,128 @@ void NativeMpvHost::StopPlayback() {
       g_procs.command(ctx_, cmd);
     }
   }
+  if (controls_overlay_) {
+    controls_overlay_->Hide();
+  }
   visible_ = false;
   if (host_hwnd_) {
     ::KillTimer(host_hwnd_, kTapTimerId);
     ::ShowWindow(host_hwnd_, SW_HIDE);
   }
+}
+
+void NativeMpvHost::HideControls() {
+  if (controls_overlay_) {
+    controls_overlay_->Hide();
+  }
+}
+
+void NativeMpvHost::SetModalScrimHwnd(HWND scrim_hwnd) {
+  modal_scrim_hwnd_ = scrim_hwnd;
+}
+
+void NativeMpvHost::SyncZOrder(HWND modal_scrim_hwnd) {
+  modal_scrim_hwnd_ = modal_scrim_hwnd;
+  if (controls_overlay_) {
+    controls_overlay_->SyncZOrder(modal_scrim_hwnd_);
+  }
+  if (menu_visible_ && menu_hwnd_) {
+    ::SetWindowPos(menu_hwnd_, HWND_TOP, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
+  if (tooltip_hwnd_ && ::IsWindowVisible(tooltip_hwnd_)) {
+    ::SetWindowPos(tooltip_hwnd_, HWND_TOP, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
+}
+
+void NativeMpvHost::NotifyControlAction(const std::string& action, double value) {
+  if (!channel_) return;
+  flutter::EncodableMap m;
+  m[flutter::EncodableValue("action")] = flutter::EncodableValue(action);
+  m[flutter::EncodableValue("value")] = flutter::EncodableValue(value);
+  channel_->InvokeMethod(
+      "onControlAction",
+      std::make_unique<flutter::EncodableValue>(std::move(m)));
+}
+
+bool NativeMpvHost::EnsureControlsOverlay() {
+  if (controls_overlay_) return true;
+  if (!parent_hwnd_) return false;
+  NativeControlsOverlay::Callbacks cb;
+  cb.on_action = [this](const std::string& action, double value) {
+    NotifyControlAction(action, value);
+  };
+  cb.on_seek = [this](double seconds) {
+    SeekAbsolute(seconds);
+    controls_state_.position = seconds;
+    if (controls_overlay_) controls_overlay_->SetState(controls_state_);
+    NotifyControlAction("seek", seconds);
+  };
+  cb.on_volume = [this](double volume) {
+    SetVolume(volume);
+    controls_state_.volume = volume;
+    if (volume > 0.1 && controls_state_.muted) {
+      SetMute(false);
+      controls_state_.muted = false;
+    }
+    if (controls_overlay_) controls_overlay_->SetState(controls_state_);
+    NotifyControlAction("volume", volume);
+  };
+  cb.on_toggle_pause = [this]() {
+    TogglePause();
+    controls_state_.paused = !controls_state_.paused;
+    if (controls_overlay_) controls_overlay_->SetState(controls_state_);
+    NotifyControlAction("togglePause", controls_state_.paused ? 1.0 : 0.0);
+  };
+  cb.on_open_speed_menu = [this](const RECT& anchor_rc, double dpr) {
+    static constexpr double kRates[] = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
+    static constexpr const char* kLabels[] = {"0.5x", "0.75x", "1.0x",
+                                              "1.25x", "1.5x", "2.0x"};
+    int best = 2;
+    double best_diff = 999.0;
+    for (int i = 0; i < 6; ++i) {
+      const double d = std::abs(kRates[i] - controls_state_.speed);
+      if (d < best_diff) {
+        best_diff = d;
+        best = i;
+      }
+    }
+    std::vector<NativeMenuItem> items;
+    items.reserve(6);
+    for (int i = 0; i < 6; ++i) {
+      NativeMenuItem mi;
+      mi.label = kLabels[i];
+      mi.enabled = true;
+      mi.selected = (i == best);
+      items.push_back(std::move(mi));
+    }
+    menu_controls_speed_ = true;
+    ShowMenu(std::move(items), anchor_rc.left, anchor_rc.top,
+             anchor_rc.right - anchor_rc.left, anchor_rc.bottom - anchor_rc.top,
+             dpr, 96.0);
+    if (controls_overlay_) controls_overlay_->SetState(controls_state_);
+  };
+  cb.on_show_tooltip = [this](const std::string& text, const RECT& anchor_rc,
+                              double dpr) {
+    ShowTooltip(text, anchor_rc.left, anchor_rc.top,
+                anchor_rc.right - anchor_rc.left,
+                anchor_rc.bottom - anchor_rc.top, dpr);
+  };
+  cb.on_hide_tooltip = [this]() { HideTooltip(); };
+  cb.on_hide_menu = [this]() { HideMenu(true); };
+  cb.is_menu_visible = [this]() { return menu_visible_; };
+  cb.on_mouse_activity = [this]() {
+    const ULONGLONG now = ::GetTickCount64();
+    if (now - last_move_tick_ >= 80 && channel_) {
+      last_move_tick_ = now;
+      channel_->InvokeMethod("onMouseMove", nullptr);
+    }
+  };
+  HWND coord = flutter_hwnd_ ? flutter_hwnd_ : parent_hwnd_;
+  controls_overlay_ = std::make_unique<NativeControlsOverlay>(
+      parent_hwnd_, coord, std::move(cb));
+  return true;
 }
 
 void NativeMpvHost::SetPaused(bool paused) {
@@ -928,7 +1056,9 @@ void NativeMpvHost::ShowTooltip(const std::string& text,
                                 int anchor_w,
                                 int anchor_h,
                                 double dpr) {
-  if (text.empty() || !visible_ || !EnsureTooltipWindow()) {
+  const bool any_visible =
+      visible_ || (controls_overlay_ && controls_overlay_->IsVisible());
+  if (text.empty() || !any_visible || !EnsureTooltipWindow()) {
     HideTooltip();
     return;
   }
@@ -1125,14 +1255,19 @@ int NativeMpvHost::HitTestMenu(int x, int y) const {
 
 void NativeMpvHost::HideMenu(bool notify_dismiss) {
   const bool was_visible = menu_visible_;
+  const bool from_controls = menu_controls_speed_;
   menu_visible_ = false;
+  menu_controls_speed_ = false;
   menu_hovered_idx_ = -1;
   menu_pressed_idx_ = -1;
   menu_tracking_leave_ = false;
   if (menu_hwnd_ && ::IsWindowVisible(menu_hwnd_)) {
     ::ShowWindow(menu_hwnd_, SW_HIDE);
   }
-  if (was_visible && notify_dismiss && channel_) {
+  if (from_controls && controls_overlay_) {
+    controls_overlay_->SetState(controls_state_);
+  }
+  if (was_visible && notify_dismiss && !from_controls && channel_) {
     channel_->InvokeMethod("onMenuDismissed", nullptr);
   }
 }
@@ -1271,7 +1406,9 @@ bool NativeMpvHost::ShowMenu(std::vector<NativeMenuItem> items,
                              int anchor_h,
                              double dpr,
                              double min_width) {
-  if (items.empty() || !visible_ || !EnsureMenuWindow()) {
+  const bool any_visible =
+      visible_ || (controls_overlay_ && controls_overlay_->IsVisible());
+  if (items.empty() || !any_visible || !EnsureMenuWindow()) {
     HideMenu(false);
     return false;
   }
@@ -1448,8 +1585,18 @@ LRESULT NativeMpvHost::HandleMenuMessage(HWND hwnd,
       if (idx >= 0 && idx == pressed &&
           idx < static_cast<int>(menu_items_.size()) &&
           menu_items_[idx].enabled) {
+        const bool from_controls = menu_controls_speed_;
         HideMenu(false);
-        if (channel_) {
+        if (from_controls) {
+          static constexpr double kRates[] = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
+          if (idx >= 0 && idx < 6) {
+            const double rate = kRates[idx];
+            SetRate(rate);
+            controls_state_.speed = rate;
+            if (controls_overlay_) controls_overlay_->SetState(controls_state_);
+            NotifyControlAction("speed", rate);
+          }
+        } else if (channel_) {
           flutter::EncodableMap payload;
           payload[flutter::EncodableValue("index")] =
               flutter::EncodableValue(idx);
@@ -1614,103 +1761,6 @@ flutter::EncodableMap NativeMpvHost::GetTracks() {
   m[flutter::EncodableValue("aid")] =
       flutter::EncodableValue(GetPropString("aid"));
   return m;
-}
-
-flutter::EncodableMap NativeMpvHost::CaptureFrame() {
-  std::lock_guard<std::mutex> lock(mpv_mu_);
-  flutter::EncodableMap out;
-  if (!ctx_ || !playback_started_.load() || !g_procs.command_node ||
-      !g_procs.free_node_contents) {
-    return out;
-  }
-
-  auto tryCapture = [&](const char* target) -> bool {
-    MpvNode items[2]{};
-    items[0].format = kMpvFormatString;
-    items[0].u.string = const_cast<char*>("screenshot-raw");
-    items[1].format = kMpvFormatString;
-    items[1].u.string = const_cast<char*>(target);
-    MpvNodeList list{};
-    list.num = 2;
-    list.values = items;
-    list.keys = nullptr;
-    MpvNode args{};
-    args.format = kMpvFormatNodeArray;
-    args.u.list = &list;
-
-    MpvNode res{};
-    if (g_procs.command_node(ctx_, &args, &res) < 0) {
-      return false;
-    }
-
-    bool captured = false;
-    if (res.format == kMpvFormatNodeMap && res.u.list != nullptr) {
-      int64_t w = 0, h = 0, stride = 0;
-      std::string fmt;
-      const MpvByteArray* ba = nullptr;
-      for (int i = 0; i < res.u.list->num; ++i) {
-        const char* k = res.u.list->keys ? res.u.list->keys[i] : nullptr;
-        if (!k) continue;
-        const MpvNode& v = res.u.list->values[i];
-        if (std::strcmp(k, "w") == 0 && v.format == kMpvFormatInt64) {
-          w = v.u.int64;
-        } else if (std::strcmp(k, "h") == 0 && v.format == kMpvFormatInt64) {
-          h = v.u.int64;
-        } else if (std::strcmp(k, "stride") == 0 && v.format == kMpvFormatInt64) {
-          stride = v.u.int64;
-        } else if (std::strcmp(k, "format") == 0 &&
-                   v.format == kMpvFormatString && v.u.string) {
-          fmt = v.u.string;
-        } else if (std::strcmp(k, "data") == 0 &&
-                   v.format == kMpvFormatByteArray) {
-          ba = v.u.ba;
-        }
-      }
-
-      if (w > 0 && h > 0 && w <= 7680 && h <= 4320 && stride >= w * 4 && ba &&
-          ba->data &&
-          ba->size >= static_cast<size_t>(stride) * static_cast<size_t>(h)) {
-        const size_t row_bytes = static_cast<size_t>(w) * 4;
-        std::vector<uint8_t> pixels(row_bytes * static_cast<size_t>(h));
-        const auto* src = static_cast<const uint8_t*>(ba->data);
-        const bool is_rgba = (fmt == "rgba" || fmt == "rgb0");
-        const bool opaque = (fmt == "bgr0" || fmt == "rgb0" || fmt.empty());
-        for (int64_t y = 0; y < h; ++y) {
-          const uint8_t* row =
-              src + static_cast<size_t>(y) * static_cast<size_t>(stride);
-          uint8_t* dst = pixels.data() + static_cast<size_t>(y) * row_bytes;
-          if (!is_rgba && !opaque) {
-            std::memcpy(dst, row, row_bytes);
-          } else if (!is_rgba) {
-            std::memcpy(dst, row, row_bytes);
-            for (size_t x = 3; x < row_bytes; x += 4) dst[x] = 0xFF;
-          } else {
-            for (size_t x = 0; x < row_bytes; x += 4) {
-              dst[x] = row[x + 2];
-              dst[x + 1] = row[x + 1];
-              dst[x + 2] = row[x];
-              dst[x + 3] = opaque ? 0xFF : row[x + 3];
-            }
-          }
-        }
-        out[flutter::EncodableValue("w")] =
-            flutter::EncodableValue(static_cast<int>(w));
-        out[flutter::EncodableValue("h")] =
-            flutter::EncodableValue(static_cast<int>(h));
-        out[flutter::EncodableValue("bytes")] =
-            flutter::EncodableValue(std::move(pixels));
-        captured = true;
-      }
-    }
-
-    g_procs.free_node_contents(&res);
-    return captured;
-  };
-
-  if (!tryCapture("window")) {
-    tryCapture("video");
-  }
-  return out;
 }
 
 void NativeMpvHost::HandleMethodCall(
@@ -1905,6 +1955,53 @@ void NativeMpvHost::HandleMethodCall(
     result->Success(flutter::EncodableValue(true));
     return;
   }
+  if (method == "setControlsLayout") {
+    if (EnsureControlsOverlay()) {
+      NativeControlsLayout layout = controls_layout_;
+      GetIntArg(args, "x", &layout.x);
+      GetIntArg(args, "y", &layout.y);
+      GetIntArg(args, "w", &layout.width);
+      GetIntArg(args, "h", &layout.height);
+      GetDoubleArg(args, "dpr", &layout.dpr);
+      GetBoolArg(args, "visible", &layout.visible);
+      GetBoolArg(args, "fullscreenFloating", &layout.fullscreen_floating);
+      controls_layout_ = layout;
+      controls_overlay_->SetLayout(layout);
+      SyncZOrder(modal_scrim_hwnd_);
+    }
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+  if (method == "setControlsState") {
+    if (EnsureControlsOverlay()) {
+      NativeControlsState st = controls_state_;
+      GetDoubleArg(args, "position", &st.position);
+      GetDoubleArg(args, "duration", &st.duration);
+      GetDoubleArg(args, "cacheDuration", &st.cache_duration);
+      GetBoolArg(args, "paused", &st.paused);
+      GetDoubleArg(args, "volume", &st.volume);
+      GetBoolArg(args, "muted", &st.muted);
+      GetDoubleArg(args, "speed", &st.speed);
+      GetBoolArg(args, "canPrev", &st.can_prev);
+      GetBoolArg(args, "canNext", &st.can_next);
+      GetDoubleArg(args, "introSec", &st.intro_sec);
+      GetDoubleArg(args, "outroSec", &st.outro_sec);
+      GetBoolArg(args, "favorited", &st.favorited);
+      GetBoolArg(args, "osdVisible", &st.osd_visible);
+      GetBoolArg(args, "adDebugVisible", &st.ad_debug_visible);
+      GetBoolArg(args, "isFullscreen", &st.is_fullscreen);
+      GetBoolArg(args, "playbackStarted", &st.playback_started);
+      controls_state_ = st;
+      controls_overlay_->SetState(st);
+    }
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+  if (method == "hideControls") {
+    HideControls();
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
   if (method == "pollState") {
     result->Success(flutter::EncodableValue(PollState()));
     return;
@@ -1917,11 +2014,8 @@ void NativeMpvHost::HandleMethodCall(
     result->Success(flutter::EncodableValue(GetTracks()));
     return;
   }
-  if (method == "captureFrame") {
-    result->Success(flutter::EncodableValue(CaptureFrame()));
-    return;
-  }
   if (method == "disposeEngine") {
+    HideControls();
     SetViewport(0, 0, 1, 1, false, false);
     DestroyMpvInstance();
     result->Success(flutter::EncodableValue(true));

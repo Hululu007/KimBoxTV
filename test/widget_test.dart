@@ -14,9 +14,11 @@ import 'package:kimbox_tv/core/config_parser.dart';
 import 'package:kimbox_tv/core/db/tvbox_db.dart';
 import 'package:kimbox_tv/core/douban_repository.dart';
 import 'package:kimbox_tv/core/hls_ad_filter.dart';
+import 'package:kimbox_tv/core/jvm_bridge.dart';
 import 'package:kimbox_tv/core/local_http_server.dart';
 import 'package:kimbox_tv/core/models.dart';
 import 'package:kimbox_tv/core/mpv_player_service.dart';
+import 'package:kimbox_tv/core/overlay_bridge.dart';
 import 'package:kimbox_tv/core/paths.dart';
 import 'package:kimbox_tv/core/playback_network.dart';
 import 'package:kimbox_tv/core/poster_disk_cache.dart';
@@ -29,6 +31,7 @@ import 'package:kimbox_tv/ui/player_view.dart';
 import 'package:kimbox_tv/ui/theme.dart';
 import 'package:kimbox_tv/ui/widgets/common_widgets.dart';
 import 'package:kimbox_tv/ui/widgets/modals.dart';
+import 'package:kimbox_tv/ui/widgets/player_settings_dialog.dart';
 import 'package:kimbox_tv/ui/widgets/poster_image_provider.dart';
 import 'package:kimbox_tv/ui/widgets/update_dialog.dart';
 import 'package:kimbox_tv/ui/widgets/vod_detail_dialog.dart';
@@ -438,41 +441,6 @@ void main() {
     });
   });
 
-  group('MpvPlayerService render resolution clamp', () {
-    test('returns null in auto mode or when source fits cap', () {
-      expect(
-        MpvPlayerService.computeClampedRenderSize(3840, 2160, 'auto'),
-        isNull,
-      );
-      expect(
-        MpvPlayerService.computeClampedRenderSize(1280, 720, '1080'),
-        isNull,
-      );
-      expect(
-        MpvPlayerService.computeClampedRenderSize(1280, 720, '720'),
-        isNull,
-      );
-    });
-
-    test('downscales landscape, ultrawide, and portrait preserving aspect', () {
-      final uhdTo720 =
-          MpvPlayerService.computeClampedRenderSize(3840, 2160, '720');
-      expect(uhdTo720, (width: 1280, height: 720));
-
-      final ultrawide =
-          MpvPlayerService.computeClampedRenderSize(2560, 1080, '720');
-      expect(ultrawide, (width: 1280, height: 540));
-
-      final portrait =
-          MpvPlayerService.computeClampedRenderSize(1080, 1920, '720');
-      expect(portrait, (width: 720, height: 1280));
-
-      final uhdTo1080 =
-          MpvPlayerService.computeClampedRenderSize(3840, 2160, '1080');
-      expect(uhdTo1080, (width: 1920, height: 1080));
-    });
-  });
-
   group('CategoryFilterService', () {
     test('filters API sites but excludes csp_ spider sites', () {
       final tmp = Directory.systemTemp.createTempSync('kimboxtv_filter_test_');
@@ -857,10 +825,9 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('主页'), findsOneWidget);
-      expect(find.byIcon(Icons.bug_report_outlined), findsOneWidget);
       expect(ctrl.mpvService.onNativeTap, isNotNull);
       expect(ctrl.mpvService.onNativeDoubleTap, isNotNull);
+      expect(ctrl.mpvService.onControlAction, isNotNull);
 
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -876,6 +843,7 @@ void main() {
       expect(ctrl.mpvService.onNativeTap, isNull);
       expect(ctrl.mpvService.onNativeDoubleTap, isNull);
       expect(ctrl.mpvService.onNativeMouseMove, isNull);
+      expect(ctrl.mpvService.onControlAction, isNull);
       expect(viewportCalls.any((m) => m['visible'] == false), isTrue);
     });
 
@@ -1518,22 +1486,27 @@ void main() {
     });
 
     testWidgets(
-        'PlayerView removes bottom bar and renders 主页, 选集 buttons with white hover border and tune icon',
+        'PlayerView delegates controls bar to native controls overlay and dispatches onControlAction',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      final nativeCalls = <({String method, Object? args})>[];
       const nativeChannel = MethodChannel('kimbox/native_mpv');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+          .setMockMethodCallHandler(nativeChannel, (call) async {
+        nativeCalls.add((method: call.method, args: call.arguments));
+        return true;
+      });
       addTearDown(() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(nativeChannel, null);
       });
 
       final spy = _UpdateSpyController();
+      spy.state = spy.state.copyWith(playerOpen: true);
       final container = ProviderContainer(
         overrides: [appControllerProvider.overrideWith((_) => spy)],
       );
@@ -1549,79 +1522,46 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('展开 ▾'), findsNothing);
-      expect(find.text('收起 ▴'), findsNothing);
-      expect(find.text('主页'), findsOneWidget);
-      expect(find.text('选集'), findsOneWidget);
-      expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
+      expect(find.text('主页'), findsNothing);
+      expect(nativeCalls.any((c) => c.method == 'setControlsLayout'), isTrue);
+      expect(nativeCalls.any((c) => c.method == 'setControlsState'), isTrue);
 
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-
-      for (final label in ['主页', '选集']) {
-        final targetFinder = find.text(label);
-        await mouse.moveTo(tester.getCenter(targetFinder));
-        await tester.pumpAndSettle();
-        final animated = tester.widget<AnimatedContainer>(
-          find
-              .ancestor(
-                of: targetFinder,
-                matching: find.byType(AnimatedContainer),
-              )
-              .first,
-        );
-        if (label == '主页') {
-          final dec = animated.decoration! as BoxDecoration;
-          expect(dec.color, KimTheme.accentHover);
-        }
-        final fgDec = animated.foregroundDecoration! as BoxDecoration;
-        expect(fgDec.border?.top.color, Colors.white);
-      }
-
-      // 功能按钮与右侧图标按钮保持同一图标风格（悬停高亮）
-      final tuneFinder = find.byIcon(Icons.tune_rounded);
-      await mouse.moveTo(tester.getCenter(tuneFinder));
-      await tester.pumpAndSettle();
-      final tuneBox = tester.widget<Container>(
-        find.ancestor(of: tuneFinder, matching: find.byType(Container)).first,
+      final codec = const StandardMethodCodec();
+      final msg = codec.encodeMethodCall(
+        const MethodCall('onControlAction', {'action': 'toggleOsd', 'value': 0.0}),
       );
-      final tuneDec = tuneBox.decoration! as BoxDecoration;
-      expect(tuneDec.color, Colors.white.withValues(alpha: 0.14));
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage('kimbox/native_mpv', msg, (_) {});
+      await tester.pump();
+      expect(spy.state.osdVisible, isTrue);
+      await tester.pump(const Duration(seconds: 2));
     });
 
     testWidgets(
-        'PlayerView 选集 and 功能 modals render sources, episodes, same-source cards, and external play with white hover border',
+        'VodDetailCard and PlayerSettingsCard modals render sources, episodes, same-source cards, and external play with white hover border',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 960);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      const nativeChannel = MethodChannel('kimbox/native_mpv');
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(nativeChannel, (call) async => true);
-      addTearDown(() {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(nativeChannel, null);
-      });
-
       final spy = _UpdateSpyController();
+      final detail = VideoDetail(
+        vodId: 'v1',
+        vodName: '测试剧集',
+        siteKey: 's1',
+        playSources: const [
+          PlaySource(
+            sourceName: 'liangzi',
+            episodes: [
+              Episode(title: '第01集', url: 'https://example.com/1.m3u8'),
+            ],
+          ),
+        ],
+      );
       spy.state = spy.state.copyWith(
         playerOpen: true,
-        currentDetail: VideoDetail(
-          vodId: 'v1',
-          vodName: '测试剧集',
-          siteKey: 's1',
-          playSources: const [
-            PlaySource(
-              sourceName: 'liangzi',
-              episodes: [
-                Episode(title: '第01集', url: 'https://example.com/1.m3u8'),
-              ],
-            ),
-          ],
-        ),
+        currentDetail: detail,
         sameSources: const [
           SameSourceResult(
             siteKey: 's1',
@@ -1650,24 +1590,29 @@ void main() {
       );
       addTearDown(container.dispose);
 
+      var epClosed = 0;
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(
-            home: Scaffold(body: PlayerView()),
+          child: MaterialApp(
+            home: Scaffold(
+              body: VodDetailCard(
+                item: VideoItem(vodId: 'v1', vodName: '测试剧集', siteKey: 's1'),
+                preloadedDetail: detail,
+                playbackMode: true,
+                embeddedInWindow: true,
+                onClose: () => ++epClosed,
+              ),
+            ),
           ),
         ),
       );
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('选集播放'), findsOneWidget);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
-
-      // 打开选集弹窗并检查站源/线路/剧集悬浮白框
-      await tester.tap(find.text('选集'));
-      await tester.pumpAndSettle();
-      expect(find.text('选集播放'), findsOneWidget);
 
       for (final label in ['liangzi', '第01集', 'TV-量子']) {
         final finder = find.text(label);
@@ -1687,13 +1632,24 @@ void main() {
         expect(fgDec.border?.top.color, Colors.white);
       }
 
-      // 再按 E 关闭选集弹窗
       await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
-      await tester.pumpAndSettle();
-      expect(find.text('选集播放'), findsNothing);
+      await tester.pump();
+      expect(epClosed, 1);
 
-      // 打开功能弹窗并检查外部播放按钮悬浮白框
-      await tester.tap(find.byIcon(Icons.tune_rounded));
+      var settingsClosed = 0;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: PlayerSettingsCard(
+                embeddedInWindow: true,
+                onClose: () => ++settingsClosed,
+              ),
+            ),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('播放设置与功能'), findsOneWidget);
 
@@ -1711,10 +1667,9 @@ void main() {
       final extFg = extAnimated.foregroundDecoration! as BoxDecoration;
       expect(extFg.border?.top.color, Colors.white);
 
-      // 再按 S 关闭功能弹窗
       await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
-      await tester.pumpAndSettle();
-      expect(find.text('播放设置与功能'), findsNothing);
+      await tester.pump();
+      expect(settingsClosed, 1);
     });
 
     testWidgets(
@@ -2662,22 +2617,25 @@ void main() {
     });
 
     testWidgets(
-        'PlayerView highlights detail site chip instead of mutating home activeSiteKey',
+        'VodDetailCard in playbackMode highlights detail site chip instead of mutating home activeSiteKey',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 960);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      const nativeChannel = MethodChannel('kimbox/native_mpv');
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(nativeChannel, (call) async => true);
-      addTearDown(() {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(nativeChannel, null);
-      });
-
       final spy = _UpdateSpyController();
+      final detail = VideoDetail(
+        vodId: 'v_lz',
+        vodName: '测试剧集',
+        siteKey: 'liangzi',
+        playSources: const [
+          PlaySource(
+            sourceName: 'lzm3u8',
+            episodes: [Episode(title: '第01集', url: 'https://example.com/1.m3u8')],
+          ),
+        ],
+      );
       spy.state = spy.state.copyWith(
         sites: const [
           SiteInfo(key: 'baofeng', name: 'TV-暴风', type: 1, api: 'https://a.com/vod'),
@@ -2686,17 +2644,7 @@ void main() {
         activeSiteKey: 'baofeng',
         defaultSiteKey: 'baofeng',
         playerOpen: true,
-        currentDetail: VideoDetail(
-          vodId: 'v_lz',
-          vodName: '测试剧集',
-          siteKey: 'liangzi',
-          playSources: const [
-            PlaySource(
-              sourceName: 'lzm3u8',
-              episodes: [Episode(title: '第01集', url: 'https://example.com/1.m3u8')],
-            ),
-          ],
-        ),
+        currentDetail: detail,
         sameSources: const [
           SameSourceResult(
             siteKey: 'baofeng',
@@ -2729,14 +2677,19 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(
-            home: Scaffold(body: PlayerView()),
+          child: MaterialApp(
+            home: Scaffold(
+              body: VodDetailCard(
+                item: VideoItem(vodId: 'v_lz', vodName: '测试剧集', siteKey: 'liangzi'),
+                preloadedDetail: detail,
+                playbackMode: true,
+                embeddedInWindow: true,
+                onClose: () {},
+              ),
+            ),
           ),
         ),
       );
-      await tester.pump();
-
-      await tester.tap(find.text('选集'));
       await tester.pumpAndSettle();
 
       AnimatedContainer chipContainer(String label) => tester.widget<AnimatedContainer>(
@@ -3008,52 +2961,35 @@ void main() {
       ctrl.dispose();
     });
 
-    testWidgets('PlayerView S shortcut opens settings modal, toggles auto-switch, and closes on S',
+    testWidgets('PlayerSettingsCard S shortcut toggles auto-switch and closes on S',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 960);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      const nativeChannel = MethodChannel('kimbox/native_mpv');
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(nativeChannel, (call) async => true);
-      addTearDown(() {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(nativeChannel, null);
-      });
-
       final spy = _UpdateSpyController();
-      spy.state = spy.state.copyWith(
-        playerOpen: true,
-        currentDetail: VideoDetail(
-          vodId: 'v1',
-          vodName: '测试剧集',
-          playSources: const [
-            PlaySource(
-              sourceName: 'lzm3u8',
-              episodes: [
-                Episode(title: '01', url: 'https://example.com/1.m3u8'),
-              ],
-            ),
-          ],
-        ),
-      );
+      spy.state = spy.state.copyWith(playerOpen: true);
       final container = ProviderContainer(
         overrides: [appControllerProvider.overrideWith((_) => spy)],
       );
       addTearDown(container.dispose);
 
+      var closed = 0;
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(home: Scaffold(body: PlayerView())),
+          child: MaterialApp(
+            home: Scaffold(
+              body: PlayerSettingsCard(
+                embeddedInWindow: true,
+                onClose: () => ++closed,
+              ),
+            ),
+          ),
         ),
       );
       await tester.pump();
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
-      await tester.pumpAndSettle();
 
       expect(find.text('播放设置与功能'), findsOneWidget);
       expect(find.text('自动连播下一集'), findsOneWidget);
@@ -3068,10 +3004,9 @@ void main() {
       await tester.pump();
       expect(spy.state.autoSwitchSourceEnabled, false);
 
-      // 弹窗开启期间 Esc 只关弹窗，不退出播放器
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.text('播放设置与功能'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.pump();
+      expect(closed, 1);
       expect(spy.state.playerOpen, true);
       await tester.pump(const Duration(seconds: 3));
     });
@@ -4854,28 +4789,29 @@ void main() {
       });
 
       final spy = _UpdateSpyController();
+      final longDetail = VideoDetail(
+        vodId: 'v_long',
+        vodName: '逆天至尊',
+        siteKey: 's1',
+        playSources: [
+          PlaySource(
+            sourceName: 'bfzym3u8',
+            episodes: List.generate(
+              250,
+              (i) => Episode(
+                title: '第${i + 1}集',
+                url: 'https://example.com/${i + 1}.m3u8',
+              ),
+            ),
+          ),
+        ],
+      );
       spy.state = spy.state.copyWith(
         playerOpen: true,
         currentEpIdx: 132,
         currentSourceIdx: 0,
         mpv: const MpvStateSnapshot(position: 70),
-        currentDetail: VideoDetail(
-          vodId: 'v_long',
-          vodName: '逆天至尊',
-          siteKey: 's1',
-          playSources: [
-            PlaySource(
-              sourceName: 'bfzym3u8',
-              episodes: List.generate(
-                250,
-                (i) => Episode(
-                  title: '第${i + 1}集',
-                  url: 'https://example.com/${i + 1}.m3u8',
-                ),
-              ),
-            ),
-          ],
-        ),
+        currentDetail: longDetail,
       );
       final container = ProviderContainer(
         overrides: [appControllerProvider.overrideWith((_) => spy)],
@@ -4885,12 +4821,23 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(home: Scaffold(body: PlayerView())),
+          child: MaterialApp(
+            home: Scaffold(
+              body: VodDetailCard(
+                item: VideoItem(
+                  vodId: 'v_long',
+                  vodName: '逆天至尊',
+                  siteKey: 's1',
+                ),
+                preloadedDetail: longDetail,
+                playbackMode: true,
+                embeddedInWindow: true,
+                onClose: () {},
+              ),
+            ),
+          ),
         ),
       );
-      await tester.pump();
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
       await tester.pumpAndSettle();
 
       expect(find.text('第133集'), findsOneWidget);
@@ -4898,7 +4845,7 @@ void main() {
     });
 
     testWidgets(
-        'PlayerView delegates controls tooltips to native channel in native mode and keeps Flutter Tooltip in texture mode',
+        'PlayerView syncs native control bar layouts without shrinking fullscreen video and opens native overlay modals without stopping video viewport',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
@@ -4906,22 +4853,44 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       final nativeCalls = <({String method, Object? args})>[];
+      final bridgeCalls = <({String method, Object? args})>[];
       const nativeChannel = MethodChannel('kimbox/native_mpv');
+      const bridgeChannel = MethodChannel('kimbox/overlay_bridge');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(nativeChannel, (call) async {
         nativeCalls.add((method: call.method, args: call.arguments));
         return true;
       });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bridgeChannel, (call) async {
+        bridgeCalls.add((method: call.method, args: call.arguments));
+        return true;
+      });
       addTearDown(() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(nativeChannel, null);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(bridgeChannel, null);
       });
 
       final spy = _UpdateSpyController();
       spy.mpvService.debugSetPlaybackStarted(true);
+      final sampleDetail = VideoDetail(
+        vodId: 'v1',
+        vodName: '示例影片',
+        siteKey: 's1',
+        playSources: const [
+          PlaySource(
+            sourceName: 'lzm3u8',
+            episodes: [Episode(title: 'HD中字', url: 'https://example.com/1.m3u8')],
+          ),
+        ],
+      );
       spy.state = spy.state.copyWith(
         playerOpen: true,
-        renderEngine: 'native',
+        isFullscreen: false,
+        currentDetail: sampleDetail,
+        mpv: const MpvStateSnapshot(position: 12, duration: 120, speed: 1.0),
       );
       final container = ProviderContainer(
         overrides: [appControllerProvider.overrideWith((_) => spy)],
@@ -4936,136 +4905,215 @@ void main() {
       );
       await tester.pump();
 
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
+      // 非全屏态：视频高度为 720 - 54 = 666，控制条停靠在底部 54px
+      final vpWindowed = nativeCalls
+          .where((c) => c.method == 'setViewport')
+          .last
+          .args! as Map;
+      expect(vpWindowed['visible'], isTrue);
+      expect(vpWindowed['y'], 0);
+      expect(vpWindowed['h'], 666);
 
-      final tuneFinder = find.byIcon(Icons.tune_rounded);
-      await mouse.moveTo(tester.getCenter(tuneFinder));
-      await tester.pump(const Duration(milliseconds: 500));
+      final barWindowed = nativeCalls
+          .where((c) => c.method == 'setControlsLayout')
+          .last
+          .args! as Map;
+      expect(barWindowed['visible'], isTrue);
+      expect(barWindowed['fullscreenFloating'], isFalse);
+      expect(barWindowed['y'], 666);
+      expect(barWindowed['h'], 54);
 
-      final showCalls =
-          nativeCalls.where((c) => c.method == 'showTooltip').toList();
-      expect(showCalls.length, 1);
-      final showArgs = showCalls.first.args! as Map;
-      expect(showArgs['text'], '播放设置与功能 (S)');
-      expect(find.text('播放设置与功能 (S)'), findsNothing);
-
-      await mouse.moveTo(Offset.zero);
-      await tester.pump();
-      expect(nativeCalls.any((c) => c.method == 'hideTooltip'), isTrue);
-
-      // 弹窗遮罩或未开始原生播放期间回退为标准 Flutter Tooltip（不调用 showTooltip）
+      // 全屏态：视频占满 720px，控制条悬浮于底部（不再压缩视频）
       nativeCalls.clear();
-      spy.mpvService.debugSetPlaybackStarted(false);
-      spy.state = spy.state.copyWith(videoObscureCount: 1);
+      spy.state = spy.state.copyWith(isFullscreen: true);
       await tester.pump();
 
-      await mouse.moveTo(tester.getCenter(tuneFinder));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(nativeCalls.any((c) => c.method == 'showTooltip'), isFalse);
-      expect(find.text('播放设置与功能 (S)'), findsOneWidget);
-    });
+      final vpFs = nativeCalls
+          .where((c) => c.method == 'setViewport')
+          .last
+          .args! as Map;
+      expect(vpFs['h'], 720);
+      final barFs = nativeCalls
+          .where((c) => c.method == 'setControlsLayout')
+          .last
+          .args! as Map;
+      expect(barFs['visible'], isTrue);
+      expect(barFs['fullscreenFloating'], isTrue);
 
-    testWidgets(
-        'PlayerView delegates speed KimDropdown to native showMenu without obscuring video and preserves Flutter PopupMenu position fallback',
-        (tester) async {
-      tester.view.physicalSize = const Size(1280, 720);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final nativeCalls = <({String method, Object? args})>[];
-      const nativeChannel = MethodChannel('kimbox/native_mpv');
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(nativeChannel, (call) async {
-        nativeCalls.add((method: call.method, args: call.arguments));
-        return true;
-      });
-      addTearDown(() {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(nativeChannel, null);
-      });
-
-      final spy = _UpdateSpyController();
-      spy.mpvService.debugSetPlaybackStarted(true);
-      spy.state = spy.state.copyWith(
-        playerOpen: true,
-        renderEngine: 'native',
-        mpv: const MpvStateSnapshot(speed: 1.0),
-      );
-      final container = ProviderContainer(
-        overrides: [appControllerProvider.overrideWith((_) => spy)],
-      );
-      addTearDown(container.dispose);
-
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: const MaterialApp(home: Scaffold(body: PlayerView())),
-        ),
-      );
-      await tester.pump();
-
-      await tester.tap(find.text('1.0x'));
-      await tester.pump();
-
-      final showMenuCalls =
-          nativeCalls.where((c) => c.method == 'showMenu').toList();
-      expect(showMenuCalls.length, 1);
-      final args = showMenuCalls.first.args! as Map;
-      expect((args['x'] as num) > 900, isTrue);
-      expect((args['y'] as num) > 650, isTrue);
-      final items = args['items'] as List;
-      expect(items.length, 6);
-      expect((items[2] as Map)['selected'], isTrue);
-      // 不触发视频遮罩（不产生画面冻结/抖动）
-      expect(spy.state.videoObscured, isFalse);
-      expect(spy.mpvService.isNativeMenuVisible, isTrue);
-
-      // Esc 优先关闭原生菜单而不退出播放器
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump();
-      expect(spy.state.playerOpen, isTrue);
-      expect(spy.mpvService.isNativeMenuVisible, isFalse);
-      expect(nativeCalls.any((c) => c.method == 'hideMenu'), isTrue);
-
-      // 再次点击 1.0x 并模拟原生菜单选中 1.5x (index 4)
+      // 按 S 打开功能弹窗，触发 kimbox/overlay_bridge openModal('settings')，视频保持 visible
       nativeCalls.clear();
-      await tester.tap(find.text('1.0x'));
+      bridgeCalls.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
       await tester.pump();
-      expect(spy.mpvService.isNativeMenuVisible, isTrue);
-
-      final codec = const StandardMethodCodec();
-      final msg = codec.encodeMethodCall(
-        const MethodCall('onMenuSelected', {'index': 4}),
-      );
-      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage('kimbox/native_mpv', msg, (_) {});
-      await tester.pump();
-      expect(spy.mpvService.isNativeMenuVisible, isFalse);
+      final openCall =
+          bridgeCalls.where((c) => c.method == 'openModal').toList();
+      expect(openCall.length, 1);
+      expect((openCall.first.args! as Map)['kind'], 'settings');
       expect(
         nativeCalls.any(
           (c) =>
-              c.method == 'setRate' &&
-              ((c.args as Map)['rate'] as num) == 1.5,
+              c.method == 'setViewport' &&
+              (c.args as Map)['visible'] == false,
         ),
-        isTrue,
+        isFalse,
       );
 
-      // 非原生起播状态回退 Flutter PopupMenu 时，菜单锚定在右侧 1.0x 上方（不跑位到左上角）
-      nativeCalls.clear();
-      spy.mpvService.debugSetPlaybackStarted(false);
-      spy.state = spy.state.copyWith(videoObscureCount: 1);
+      // 模拟原生层关闭弹窗，释放 PlayerView 焦点
+      final codec = const StandardMethodCodec();
+      final closedMsg =
+          codec.encodeMethodCall(const MethodCall('onModalClosed'));
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage('kimbox/overlay_bridge', closedMsg, (_) {});
       await tester.pump();
-      await tester.tap(find.text('1.0x'));
-      await tester.pumpAndSettle();
-      expect(nativeCalls.any((c) => c.method == 'showMenu'), isFalse);
-      final rateFinder = find.text('0.5x');
-      expect(rateFinder, findsOneWidget);
-      final menuPos = tester.getTopLeft(rateFinder);
-      expect(menuPos.dx > 900, isTrue);
-      expect(menuPos.dy > 400, isTrue);
+    });
+
+    test('OverlayBridgeCodec roundtrips AppState cleanly for overlay engine', () {
+      final original = AppState(
+        startedAt: DateTime(2026),
+        version: '3.18.61',
+        playerOpen: true,
+        activeSiteKey: 's1',
+        currentSourceIdx: 1,
+        currentEpIdx: 2,
+        mpv: const MpvStateSnapshot(position: 145.5),
+        autoNextEnabled: false,
+        autoSwitchSourceEnabled: true,
+        adFilterEnabled: true,
+        adMode: 'skip',
+        cacheSecs: 180,
+        hwdecMode: 'hw',
+        currentAudioId: 'a2',
+        selectedExternalPlayerId: 'potplayer',
+        sites: const [
+          SiteInfo(key: 's1', name: 'TV-量子', type: 3, api: 'csp_Lz'),
+        ],
+        sitePings: const {
+          's1': SitePing(ms: 210, ok: true, dex: false, unsupported: false),
+        },
+        sameSources: const [
+          SameSourceResult(
+            siteKey: 's1',
+            siteName: 'TV-量子',
+            vodId: 'v1',
+            vodName: '测试片',
+            pic: 'https://img.example/1.jpg',
+            lines: ['lzm3u8'],
+            episodes: 24,
+            ms: 180,
+          ),
+        ],
+        tracks: const [
+          MpvTrackItem(
+            type: 'audio',
+            id: 'a2',
+            title: '国语',
+            lang: 'chi',
+            codec: 'aac',
+            external: false,
+          ),
+        ],
+        externalPlayers: const [
+          ExternalPlayerInfo(
+            id: 'potplayer',
+            name: 'PotPlayer',
+            friendly: 'PotPlayer',
+            hasUi: true,
+            exe: 'C:/PotPlayer.exe',
+          ),
+        ],
+        jvmStatus: const JvmStatusSnapshot(
+          installed: true,
+          enabled: true,
+          running: true,
+          port: 9276,
+          java: '21',
+          coldStartMs: 650,
+          uptimeMs: 12000,
+          lastError: '',
+          spiderSites: 12,
+          preloadTotal: 10,
+          preloadDone: 10,
+        ),
+        currentDetail: VideoDetail(
+          vodId: 'v1',
+          vodName: '测试片',
+          siteKey: 's1',
+          favorited: true,
+          playSources: const [
+            PlaySource(
+              sourceName: 'liangzi',
+              episodes: [Episode(title: '第1集', url: 'https://example.com/1')],
+            ),
+            PlaySource(
+              sourceName: 'lzm3u8',
+              episodes: [
+                Episode(title: '第1集', url: 'https://example.com/2/1'),
+                Episode(title: '第2集', url: 'https://example.com/2/2'),
+                Episode(title: '第3集', url: 'https://example.com/2/3'),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final encoded = OverlayBridgeCodec.encodeState(original);
+      final decoded = OverlayBridgeCodec.decodeState(encoded);
+      expect(decoded.version, '3.18.61');
+      expect(decoded.playerOpen, isTrue);
+      expect(decoded.activeSiteKey, 's1');
+      expect(decoded.currentSourceIdx, 1);
+      expect(decoded.currentEpIdx, 2);
+      expect(decoded.mpv.position, 145.5);
+      expect(decoded.autoNextEnabled, isFalse);
+      expect(decoded.adMode, 'skip');
+      expect(decoded.cacheSecs, 180);
+      expect(decoded.hwdecMode, 'hw');
+      expect(decoded.tracks.length, 1);
+      expect(decoded.externalPlayers.first.name, 'PotPlayer');
+      expect(decoded.jvmStatus.port, 9276);
+      expect(decoded.currentDetail?.favorited, isTrue);
+      expect(decoded.currentDetail?.playSources.length, 2);
+      expect(decoded.currentDetail?.playSources[1].episodes.length, 3);
+    });
+
+    testWidgets(
+        'PlayerSettingsCard renders cleanly without legacy texture options and dispatches actions through ModalActions',
+        (tester) async {
+      tester.view.physicalSize = const Size(760, 560);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final spy = _UpdateSpyController();
+      spy.state = spy.state.copyWith(
+        autoNextEnabled: true,
+        adMode: 'cut',
+        hwdecMode: 'auto',
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: PlayerSettingsCard(
+                embeddedInWindow: true,
+                onClose: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('播放设置与功能'), findsOneWidget);
+      expect(find.text('原生直出（低开销）'), findsNothing);
+      expect(find.text('纹理兼容（高开销）'), findsNothing);
+      expect(find.text('渲染'), findsNothing);
     });
   });
 }

@@ -9,9 +9,9 @@
 #include <memory>
 
 #include "boss_key_channel.h"
+#include "native_modal_host.h"
 #include "native_mpv_host.h"
 #include "process_job.h"
-#include "render_probe_channel.h"
 #include "win32_window.h"
 #include "window_fullscreen.h"
 
@@ -37,9 +37,8 @@ class FlutterWindow : public Win32Window {
       fullscreen_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       process_job_channel_;
-  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
-      render_probe_channel_;
   std::unique_ptr<NativeMpvHost> native_mpv_host_;
+  std::unique_ptr<NativeModalHost> native_modal_host_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

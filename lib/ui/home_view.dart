@@ -71,13 +71,12 @@ class _HomeViewState extends ConsumerState<HomeView>
       },
       fireImmediately: true,
     );
-    ref.listenManual<(bool, String?, bool, bool, bool)>(
+    ref.listenManual<(bool, String?, bool, bool)>(
       appControllerProvider.select((s) => (
             s.updateStatus.hasUpdate,
             s.updateStatus.latest?.version,
             s.updatePopupEnabled,
             s.playerOpen,
-            !s.videoObscured,
           )),
       (_, _) => _scheduleCheckUpdateDialog(),
       fireImmediately: true,

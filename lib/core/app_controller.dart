@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 import 'app_logger.dart';
 import 'boss_key_service.dart';
@@ -15,8 +16,10 @@ import 'db/tvbox_db.dart';
 import 'douban_repository.dart';
 import 'jvm_bridge.dart';
 import 'local_http_server.dart';
+import 'modal_actions.dart';
 import 'models.dart';
 import 'mpv_player_service.dart';
+import 'overlay_bridge.dart';
 import 'paths.dart';
 import 'playback_network.dart';
 import 'player_launcher.dart';
@@ -103,11 +106,6 @@ class AppState {
   final bool autoSwitchSourceEnabled;
   final int cacheSecs;
   final String hwdecMode; // 'auto' | 'hw' | 'sw'
-  final String renderResMode; // 'auto' | '720' | '1080'
-  final String renderEngine; // 'native' | 'texture'
-  final int videoObscureCount;
-
-  bool get videoObscured => videoObscureCount > 0;
 
   final List<ExternalPlayerInfo> externalPlayers;
   final String selectedExternalPlayerId;
@@ -125,7 +123,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.60',
+    this.version = '3.18.61',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -177,9 +175,6 @@ class AppState {
     this.autoSwitchSourceEnabled = true,
     this.cacheSecs = 120,
     this.hwdecMode = 'auto',
-    this.renderResMode = 'auto',
-    this.renderEngine = 'native',
-    this.videoObscureCount = 0,
     this.externalPlayers = const [],
     this.selectedExternalPlayerId = '',
     this.sameSources = const [],
@@ -196,7 +191,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.60',
+      current: '3.18.61',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -285,9 +280,6 @@ class AppState {
     bool? autoSwitchSourceEnabled,
     int? cacheSecs,
     String? hwdecMode,
-    String? renderResMode,
-    String? renderEngine,
-    int? videoObscureCount,
     List<ExternalPlayerInfo>? externalPlayers,
     String? selectedExternalPlayerId,
     List<SameSourceResult>? sameSources,
@@ -362,9 +354,6 @@ class AppState {
           autoSwitchSourceEnabled ?? this.autoSwitchSourceEnabled,
       cacheSecs: cacheSecs ?? this.cacheSecs,
       hwdecMode: hwdecMode ?? this.hwdecMode,
-      renderResMode: renderResMode ?? this.renderResMode,
-      renderEngine: renderEngine ?? this.renderEngine,
-      videoObscureCount: videoObscureCount ?? this.videoObscureCount,
       externalPlayers: externalPlayers ?? this.externalPlayers,
       selectedExternalPlayerId:
           selectedExternalPlayerId ?? this.selectedExternalPlayerId,
@@ -390,7 +379,7 @@ final appControllerProvider =
   return AppController();
 });
 
-class AppController extends StateNotifier<AppState> {
+class AppController extends StateNotifier<AppState> implements ModalActions {
   AppController({
     DoubanRepository? doubanRepository,
     this.categoryFetcher,
@@ -406,6 +395,15 @@ class AppController extends StateNotifier<AppState> {
   static const _fullscreenChannel = MethodChannel('kimbox/window_fullscreen');
   final MpvPlayerService mpvService = MpvPlayerService();
   final LocalSettingsStore _prefs = LocalSettingsStore();
+  late final NativeModalBridge modalBridge = NativeModalBridge(controller: this);
+
+  AppState get currentState => state;
+
+  @override
+  set state(AppState value) {
+    super.state = value;
+    modalBridge.scheduleStateSync(value);
+  }
 
   Timer? _toastTimer;
   Timer? _mpvPollTimer;
@@ -419,6 +417,7 @@ class AppController extends StateNotifier<AppState> {
 
   @override
   void dispose() {
+    modalBridge.dispose();
     _toastTimer?.cancel();
     _mpvPollTimer?.cancel();
     _mpvMetaTimer?.cancel();
@@ -509,11 +508,6 @@ class AppController extends StateNotifier<AppState> {
         : 120;
     final rawHw = _prefs.getString('tvbox_hwdec') ?? 'auto';
     final hwdec = ['auto', 'hw', 'sw'].contains(rawHw) ? rawHw : 'auto';
-    final rawRes = _prefs.getString('tvbox_render_res') ?? 'auto';
-    final renderRes = ['auto', '720', '1080'].contains(rawRes) ? rawRes : 'auto';
-    final rawEngine = _prefs.getString('tvbox_render_engine') ?? 'native';
-    final renderEngine =
-        ['native', 'texture'].contains(rawEngine) ? rawEngine : 'native';
     final osdVisible = _prefs.getString('tvbox_osd') == '1';
     final adDebugVisible = _prefs.getString('tvbox_addebug') == '1';
     final updatePopupEnabled = _prefs.getString('tvbox_upd_popup') != '0';
@@ -556,8 +550,6 @@ class AppController extends StateNotifier<AppState> {
       adMode: adMode,
       cacheSecs: cacheSecs,
       hwdecMode: hwdec,
-      renderResMode: renderRes,
-      renderEngine: renderEngine,
       osdVisible: osdVisible,
       adDebugVisible: adDebugVisible,
       updatePopupEnabled: updatePopupEnabled,
@@ -570,8 +562,8 @@ class AppController extends StateNotifier<AppState> {
       jvmStatus: _buildJvmStatus(),
     );
 
-    await mpvService.setRenderEngine(renderEngine);
-    unawaited(mpvService.setRenderResMode(renderRes));
+    modalBridge.ensureBound();
+    mpvService.ensureInitialized();
     if (adDebugVisible) _startMpvMetaTimer();
 
     // 启动后延迟在后台静默执行一次海报过期/超限自动清理，不阻塞首帧
@@ -3373,8 +3365,8 @@ class AppController extends StateNotifier<AppState> {
         headers: _mediaHeaders,
         headerOriginUrl: hlsResult?.source ?? finalUrl,
         hwdecMode: state.hwdecMode,
-        renderResMode: state.renderResMode,
       );
+      unawaited(modalBridge.prepareOverlay());
       if (!mounted ||
           myToken != _playToken ||
           myDetailSeq != _detailSeq ||
@@ -3714,6 +3706,8 @@ class AppController extends StateNotifier<AppState> {
     _eofHandled = false;
     _sawProgress = false;
     _resetFailoverSession();
+    unawaited(modalBridge.closeModal());
+    await mpvService.hideControls();
     await mpvService.stop();
 
     if (state.isFullscreen) {
@@ -4438,40 +4432,32 @@ class AppController extends StateNotifier<AppState> {
     await _reloadActiveEpisodeWithLabel('解码方式：$label');
   }
 
-  void saveRenderRes(String res) {
-    _prefs.setString('tvbox_render_res', res);
-    state = state.copyWith(renderResMode: res);
-    unawaited(mpvService.setRenderResMode(res));
-    Future.delayed(const Duration(milliseconds: 250), () {
-      if (mounted) unawaited(_refreshMpvMetaOnce());
-    });
-    const labels = {'auto': '跟随窗口', '720': '720p', '1080': '1080p'};
-    showToast('渲染分辨率：${labels[res] ?? res}', 2500);
+  @override
+  Future<void> openExternalUrl(String url) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
   }
 
-  void beginVideoObscured() {
-    state = state.copyWith(videoObscureCount: state.videoObscureCount + 1);
+  Future<void> openNativeModal(
+    String kind, {
+    Map<String, dynamic> payload = const {},
+    required double width,
+    required double height,
+    required double dpr,
+  }) {
+    return modalBridge.openModal(
+      kind: kind,
+      payload: payload,
+      width: width,
+      height: height,
+      dpr: dpr,
+    );
   }
 
-  void endVideoObscured() {
-    if (state.videoObscureCount <= 0) return;
-    state = state.copyWith(videoObscureCount: state.videoObscureCount - 1);
-  }
-
-  Future<void> saveRenderEngine(String engine) async {
-    final next = engine == 'texture' ? 'texture' : 'native';
-    if (next == state.renderEngine) return;
-    _prefs.setString('tvbox_render_engine', next);
-    const labels = {
-      'native': '原生直出 (vo=gpu)',
-      'texture': '纹理兼容 (ANGLE/高开销)',
-    };
-    final label = labels[next] ?? next;
-
-    await mpvService.setRenderEngine(next);
-    state = state.copyWith(renderEngine: next);
-    await _reloadActiveEpisodeWithLabel('渲染引擎：$label');
-  }
+  Future<void> closeNativeModal() => modalBridge.closeModal();
 
   Future<void> refreshTracks() async {
     final res = await mpvService.getTracks();

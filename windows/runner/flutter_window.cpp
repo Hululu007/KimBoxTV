@@ -24,10 +24,8 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  InstallRenderProbe();
   auto* messenger = flutter_controller_->engine()->messenger();
   process_job_channel_ = RegisterProcessJobChannel(messenger);
-  render_probe_channel_ = RegisterRenderProbeChannel(messenger);
   fullscreen_ = std::make_unique<WindowFullscreen>(GetHandle());
   fullscreen_channel_ =
       RegisterWindowFullscreenChannel(messenger, fullscreen_.get());
@@ -37,6 +35,13 @@ bool FlutterWindow::OnCreate() {
   HWND flutter_hwnd = flutter_controller_->view()->GetNativeWindow();
   SetChildContent(flutter_hwnd);
   native_mpv_host_ = RegisterNativeMpvHost(messenger, GetHandle(), flutter_hwnd);
+  native_modal_host_ = std::make_unique<NativeModalHost>(
+      GetHandle(), flutter_hwnd, project_, [this]() {
+        if (native_mpv_host_ && native_modal_host_) {
+          native_mpv_host_->SyncZOrder(native_modal_host_->ScrimHwnd());
+        }
+      });
+  native_modal_host_->AttachMainMessenger(messenger);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -48,12 +53,14 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
-  UninstallRenderProbe();
+  if (native_modal_host_) {
+    native_modal_host_->DetachAndDispose();
+    native_modal_host_.reset();
+  }
   if (native_mpv_host_) {
     native_mpv_host_->DetachAndDispose();
     native_mpv_host_.reset();
   }
-  render_probe_channel_ = nullptr;
   process_job_channel_ = nullptr;
   fullscreen_channel_ = nullptr;
   if (boss_key_) {
@@ -101,22 +108,51 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       break;
     case WM_SHOWWINDOW:
-      if (!wparam && native_mpv_host_) {
-        native_mpv_host_->HideTooltip();
-        native_mpv_host_->HideMenu(true);
+      if (!wparam) {
+        if (native_mpv_host_) {
+          native_mpv_host_->HideTooltip();
+          native_mpv_host_->HideMenu(true);
+          native_mpv_host_->HideControls();
+        }
+        if (native_modal_host_) {
+          native_modal_host_->SetParentHidden(true);
+        }
+      } else {
+        if (native_modal_host_) {
+          native_modal_host_->SetParentHidden(false);
+        }
       }
       break;
     case WM_SIZE:
-      if (wparam == SIZE_MINIMIZED && native_mpv_host_) {
+      if (wparam == SIZE_MINIMIZED) {
+        if (native_mpv_host_) {
+          native_mpv_host_->HideTooltip();
+          native_mpv_host_->HideMenu(true);
+          native_mpv_host_->HideControls();
+        }
+        if (native_modal_host_) {
+          native_modal_host_->SetParentHidden(true);
+        }
+      } else {
+        if (native_modal_host_) {
+          native_modal_host_->SetParentHidden(false);
+          native_modal_host_->UpdateBounds(false);
+        }
+      }
+      break;
+    case WM_ENTERSIZEMOVE:
+      if (native_mpv_host_) {
         native_mpv_host_->HideTooltip();
         native_mpv_host_->HideMenu(true);
       }
       break;
-    case WM_ENTERSIZEMOVE:
     case WM_MOVE:
       if (native_mpv_host_) {
         native_mpv_host_->HideTooltip();
         native_mpv_host_->HideMenu(true);
+      }
+      if (native_modal_host_) {
+        native_modal_host_->UpdateBounds(false);
       }
       break;
     case WM_FONTCHANGE:

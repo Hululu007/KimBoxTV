@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
-import '../../core/app_controller.dart';
+import '../../core/modal_actions.dart';
 import '../../core/updater.dart';
 import '../theme.dart';
 import 'common_widgets.dart';
@@ -15,13 +14,34 @@ Future<void> showUpdateAvailableDialog(BuildContext context) {
   );
 }
 
-class UpdateAvailableDialog extends ConsumerWidget {
+class UpdateAvailableDialog extends StatelessWidget {
   const UpdateAvailableDialog({super.key});
 
   @override
+  Widget build(BuildContext context) => const UpdateAvailableCard();
+}
+
+class UpdateAvailableCard extends ConsumerWidget {
+  final bool embeddedInWindow;
+  final VoidCallback? onClose;
+
+  const UpdateAvailableCard({
+    super.key,
+    this.embeddedInWindow = false,
+    this.onClose,
+  });
+
+  @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final upd = ref.watch(appControllerProvider.select((s) => s.updateStatus));
-    final ctrl = ref.read(appControllerProvider.notifier);
+    final upd = ref.watch(modalStateProvider.select((s) => s.updateStatus));
+    final ctrl = ref.read(modalActionsProvider);
+    void closeModal() {
+      if (onClose != null) {
+        onClose!.call();
+      } else {
+        Navigator.of(context).pop();
+      }
+    }
     final latest = upd.latest;
     final version = latest?.version ?? '';
     final modeTxt = upd.mode == 'installer' ? '安装版' : '便携版';
@@ -41,8 +61,8 @@ class UpdateAvailableDialog extends ConsumerWidget {
       primaryLabel = upd.mode == 'installer' ? '立即安装' : '打开更新目录';
       primaryAction = () async {
         final ok = await ctrl.applyUpdate();
-        if (context.mounted && ok && upd.mode != 'installer') {
-          Navigator.of(context).pop();
+        if (ok && upd.mode != 'installer') {
+          closeModal();
         }
       };
     } else {
@@ -50,17 +70,12 @@ class UpdateAvailableDialog extends ConsumerWidget {
       primaryAction = upd.hasUpdate ? () => ctrl.startUpdateDownload() : null;
     }
 
-    return Dialog(
-      backgroundColor: KimTheme.toolbarBg,
-      surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(24),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: KimTheme.border),
+    final cardBody = ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: embeddedInWindow ? double.infinity : 560,
+        maxHeight: embeddedInWindow ? double.infinity : 540,
       ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 540),
-        child: Padding(
+      child: Padding(
           padding: const EdgeInsets.all(22),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -109,7 +124,7 @@ class UpdateAvailableDialog extends ConsumerWidget {
                     variant: KimButtonVariant.ghost,
                     tooltip: '关闭',
                     padding: const EdgeInsets.all(6),
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: closeModal,
                     child: const Icon(
                       Icons.close_rounded,
                       size: 18,
@@ -216,8 +231,7 @@ class UpdateAvailableDialog extends ConsumerWidget {
                       final url = (latest?.htmlUrl.isNotEmpty ?? false)
                           ? latest!.htmlUrl
                           : AppUpdater.releasesUrl;
-                      launchUrl(Uri.parse(url),
-                          mode: LaunchMode.externalApplication);
+                      ctrl.openExternalUrl(url);
                     },
                   ),
                   if (upd.hasUpdate &&
@@ -232,7 +246,7 @@ class UpdateAvailableDialog extends ConsumerWidget {
                           horizontal: 10, vertical: 7),
                       onPressed: () {
                         ctrl.skipUpdateVersion();
-                        Navigator.of(context).pop();
+                        closeModal();
                       },
                     ),
                   ],
@@ -243,7 +257,7 @@ class UpdateAvailableDialog extends ConsumerWidget {
                     fontSize: 13,
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 8),
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: closeModal,
                   ),
                   const SizedBox(width: 8),
                   KimButton(
@@ -259,7 +273,29 @@ class UpdateAvailableDialog extends ConsumerWidget {
             ],
           ),
         ),
+      );
+
+    if (embeddedInWindow) {
+      return Container(
+        decoration: BoxDecoration(
+          color: KimTheme.toolbarBg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: KimTheme.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: cardBody,
+      );
+    }
+
+    return Dialog(
+      backgroundColor: KimTheme.toolbarBg,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: KimTheme.border),
       ),
+      child: cardBody,
     );
   }
 }

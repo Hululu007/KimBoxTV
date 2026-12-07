@@ -14,6 +14,8 @@
 #include <thread>
 #include <vector>
 
+#include "native_controls_overlay.h"
+
 struct mpv_handle;
 
 class NativeMpvHost {
@@ -26,6 +28,10 @@ class NativeMpvHost {
   void DetachAndDispose();
   void HideTooltip();
   void HideMenu(bool notify_dismiss = true);
+  void HideControls();
+  void SetModalScrimHwnd(HWND scrim_hwnd);
+  void SyncZOrder(HWND modal_scrim_hwnd);
+  bool IsMenuVisible() const { return menu_visible_; }
 
   void HandleMethodCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -86,11 +92,12 @@ class NativeMpvHost {
   void RenderMenu();
   int HitTestMenu(int x, int y) const;
   LRESULT HandleMenuMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+  bool EnsureControlsOverlay();
+  void NotifyControlAction(const std::string& action, double value = 0.0);
 
   flutter::EncodableMap PollState();
   flutter::EncodableMap ReadProps();
   flutter::EncodableMap GetTracks();
-  flutter::EncodableMap CaptureFrame();
 
   void EventLoop();
   std::string GetPropString(const char* name);
@@ -130,6 +137,11 @@ class NativeMpvHost {
   double menu_dpr_ = 1.0;
   bool menu_visible_ = false;
   bool menu_tracking_leave_ = false;
+  bool menu_controls_speed_ = false;
+  HWND modal_scrim_hwnd_ = nullptr;
+  std::unique_ptr<NativeControlsOverlay> controls_overlay_;
+  NativeControlsState controls_state_{};
+  NativeControlsLayout controls_layout_{};
 
   HMODULE libmpv_ = nullptr;
   mpv_handle* ctx_ = nullptr;

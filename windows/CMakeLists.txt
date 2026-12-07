@@ -87,6 +87,44 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
+# Standalone libmpv-2.dll bundling (no media_kit runtime/ANGLE overhead)
+set(KIMBOX_LIBMPV_ARCHIVE_NAME "mpv-dev-x86_64-20230924-git-652a1dd.7z")
+set(KIMBOX_LIBMPV_URL "https://github.com/media-kit/libmpv-win32-video-build/releases/download/2023-09-24/${KIMBOX_LIBMPV_ARCHIVE_NAME}")
+set(KIMBOX_LIBMPV_MD5 "a832ef24b3a6ff97cd2560b5b9d04cd8")
+set(KIMBOX_LIBMPV_ARCHIVE "${CMAKE_BINARY_DIR}/${KIMBOX_LIBMPV_ARCHIVE_NAME}")
+set(KIMBOX_LIBMPV_DIR "${CMAKE_BINARY_DIR}/libmpv")
+set(KIMBOX_LIBMPV_DLL "${KIMBOX_LIBMPV_DIR}/libmpv-2.dll")
+if(NOT EXISTS "${KIMBOX_LIBMPV_DLL}")
+  if(EXISTS "${KIMBOX_LIBMPV_ARCHIVE}")
+    file(MD5 "${KIMBOX_LIBMPV_ARCHIVE}" KIMBOX_LIBMPV_CUR_MD5)
+    if(NOT KIMBOX_LIBMPV_CUR_MD5 STREQUAL KIMBOX_LIBMPV_MD5)
+      file(REMOVE "${KIMBOX_LIBMPV_ARCHIVE}")
+    endif()
+  endif()
+  if(NOT EXISTS "${KIMBOX_LIBMPV_ARCHIVE}")
+    message(STATUS "Downloading libmpv archive from ${KIMBOX_LIBMPV_URL}...")
+    file(DOWNLOAD "${KIMBOX_LIBMPV_URL}" "${KIMBOX_LIBMPV_ARCHIVE}"
+      EXPECTED_MD5 "${KIMBOX_LIBMPV_MD5}"
+      STATUS KIMBOX_LIBMPV_DL_STATUS)
+    list(GET KIMBOX_LIBMPV_DL_STATUS 0 KIMBOX_LIBMPV_DL_ERR)
+    if(NOT KIMBOX_LIBMPV_DL_ERR EQUAL 0)
+      message(FATAL_ERROR "Failed to download ${KIMBOX_LIBMPV_ARCHIVE_NAME}: ${KIMBOX_LIBMPV_DL_STATUS}")
+    endif()
+  endif()
+  file(MAKE_DIRECTORY "${KIMBOX_LIBMPV_DIR}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E tar xzf "${KIMBOX_LIBMPV_ARCHIVE}" "libmpv-2.dll"
+    WORKING_DIRECTORY "${KIMBOX_LIBMPV_DIR}"
+    RESULT_VARIABLE KIMBOX_LIBMPV_EXTRACT_RES
+  )
+  if(NOT KIMBOX_LIBMPV_EXTRACT_RES EQUAL 0 OR NOT EXISTS "${KIMBOX_LIBMPV_DLL}")
+    message(FATAL_ERROR "Failed to extract libmpv-2.dll from ${KIMBOX_LIBMPV_ARCHIVE}")
+  endif()
+endif()
+install(FILES "${KIMBOX_LIBMPV_DLL}"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

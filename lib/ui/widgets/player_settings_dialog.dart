@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/app_controller.dart';
+import '../../core/modal_actions.dart';
 import '../theme.dart';
 import 'common_widgets.dart';
 
@@ -16,15 +16,36 @@ Future<void> showPlayerSettingsModal(BuildContext context) {
   );
 }
 
-class PlayerSettingsDialog extends ConsumerStatefulWidget {
+class PlayerSettingsDialog extends StatelessWidget {
   const PlayerSettingsDialog({super.key});
 
   @override
-  ConsumerState<PlayerSettingsDialog> createState() =>
-      _PlayerSettingsDialogState();
+  Widget build(BuildContext context) => const PlayerSettingsCard();
 }
 
-class _PlayerSettingsDialogState extends ConsumerState<PlayerSettingsDialog> {
+class PlayerSettingsCard extends ConsumerStatefulWidget {
+  final bool embeddedInWindow;
+  final VoidCallback? onClose;
+
+  const PlayerSettingsCard({
+    super.key,
+    this.embeddedInWindow = false,
+    this.onClose,
+  });
+
+  @override
+  ConsumerState<PlayerSettingsCard> createState() => _PlayerSettingsCardState();
+}
+
+class _PlayerSettingsCardState extends ConsumerState<PlayerSettingsCard> {
+  void _closeModal() {
+    if (widget.onClose != null) {
+      widget.onClose!.call();
+    } else if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (ModalRoute.of(context)?.isCurrent == false) {
@@ -35,7 +56,7 @@ class _PlayerSettingsDialogState extends ConsumerState<PlayerSettingsDialog> {
       return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.keyS) {
-      Navigator.of(context).pop();
+      _closeModal();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -43,11 +64,13 @@ class _PlayerSettingsDialogState extends ConsumerState<PlayerSettingsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final st = ref.watch(appControllerProvider);
-    final ctrl = ref.read(appControllerProvider.notifier);
+    final st = ref.watch(modalStateProvider);
+    final ctrl = ref.read(modalActionsProvider);
     final mq = MediaQuery.sizeOf(context);
-    final width = math.min(mq.width - 48, 700.0);
-    final maxHeight = math.max(240.0, mq.height - 48);
+    final width =
+        widget.embeddedInWindow ? mq.width : math.min(mq.width - 48, 700.0);
+    final maxHeight =
+        widget.embeddedInWindow ? mq.height : math.max(240.0, mq.height - 48);
 
     final playerItems = st.externalPlayers.isEmpty
         ? const [KimSelectItem<String>(value: '', label: '未装播放器')]
@@ -69,25 +92,14 @@ class _PlayerSettingsDialogState extends ConsumerState<PlayerSettingsDialog> {
                 : '运行时缺失（需 jvm/ 与 runtime/jre/）')) +
         plText;
 
-    return Focus(
-      autofocus: true,
-      onKeyEvent: _handleKey,
-      child: Dialog(
-        backgroundColor: KimTheme.toolbarBg,
-        surfaceTintColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(20),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: KimTheme.border),
-        ),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: width,
-            maxHeight: maxHeight,
-          ),
-          child: SizedBox(
-            width: width,
-            child: Column(
+    final cardContent = ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: width,
+        maxHeight: maxHeight,
+      ),
+      child: SizedBox(
+        width: width,
+        child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -114,7 +126,7 @@ class _PlayerSettingsDialogState extends ConsumerState<PlayerSettingsDialog> {
                         variant: KimButtonVariant.ghost,
                         tooltip: '关闭 (S / Esc)',
                         padding: const EdgeInsets.all(6),
-                        onPressed: () => Navigator.of(context).pop(),
+                        onPressed: _closeModal,
                         child: const Icon(
                           Icons.close_rounded,
                           size: 19,
@@ -212,35 +224,6 @@ class _PlayerSettingsDialogState extends ConsumerState<PlayerSettingsDialog> {
                                 if (v != null) ctrl.saveHwdecMode(v);
                               },
                             ),
-                            _LabeledSettingsDropdown<String>(
-                              label: '引擎',
-                              value: st.renderEngine,
-                              items: const [
-                                KimSelectItem(
-                                    value: 'native', label: '原生直出（低开销）'),
-                                KimSelectItem(
-                                    value: 'texture', label: '纹理兼容（高开销）'),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) {
-                                  unawaited(ctrl.saveRenderEngine(v));
-                                }
-                              },
-                            ),
-                            if (st.renderEngine == 'texture')
-                              _LabeledSettingsDropdown<String>(
-                                label: '渲染',
-                                value: st.renderResMode,
-                                items: const [
-                                  KimSelectItem(value: 'auto', label: '跟随窗口'),
-                                  KimSelectItem(
-                                      value: '720', label: '720p（省 CPU）'),
-                                  KimSelectItem(value: '1080', label: '1080p'),
-                                ],
-                                onChanged: (v) {
-                                  if (v != null) ctrl.saveRenderRes(v);
-                                },
-                              ),
                           ],
                         ),
                         const SizedBox(height: 16),
@@ -312,7 +295,7 @@ class _PlayerSettingsDialogState extends ConsumerState<PlayerSettingsDialog> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 6),
                               onPressed: () {
-                                Navigator.of(context).pop();
+                                _closeModal();
                                 unawaited(ctrl.playWithExternalPlayer());
                               },
                             ),
@@ -368,11 +351,34 @@ class _PlayerSettingsDialogState extends ConsumerState<PlayerSettingsDialog> {
                     ),
                   ),
                 ),
-              ],
-            ),
+            ],
           ),
         ),
-      ),
+      );
+
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _handleKey,
+      child: widget.embeddedInWindow
+          ? Container(
+              decoration: BoxDecoration(
+                color: KimTheme.toolbarBg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: KimTheme.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: cardContent,
+            )
+          : Dialog(
+              backgroundColor: KimTheme.toolbarBg,
+              surfaceTintColor: Colors.transparent,
+              insetPadding: const EdgeInsets.all(20),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: KimTheme.border),
+              ),
+              child: cardContent,
+            ),
     );
   }
 }
