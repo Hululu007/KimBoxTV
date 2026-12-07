@@ -4772,6 +4772,65 @@ void main() {
       expect(ctrl.playCalls.last.url, 'https://a.example/2.m3u8');
       expect(ctrl.playCalls.last.resumeAt, 90.0);
     });
+
+    testWidgets('VodDetailDialog in playbackMode auto-scrolls long episode list to active episode',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final spy = _UpdateSpyController();
+      spy.state = spy.state.copyWith(
+        playerOpen: true,
+        currentEpIdx: 132,
+        currentSourceIdx: 0,
+        mpv: const MpvStateSnapshot(position: 70),
+        currentDetail: VideoDetail(
+          vodId: 'v_long',
+          vodName: '逆天至尊',
+          siteKey: 's1',
+          playSources: [
+            PlaySource(
+              sourceName: 'bfzym3u8',
+              episodes: List.generate(
+                250,
+                (i) => Episode(
+                  title: '第${i + 1}集',
+                  url: 'https://example.com/${i + 1}.m3u8',
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: PlayerView())),
+        ),
+      );
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await tester.pumpAndSettle();
+
+      expect(find.text('第133集'), findsOneWidget);
+      expect(find.text('第1集'), findsNothing);
+    });
   });
 }
 

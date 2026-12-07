@@ -44,6 +44,7 @@ class _VodDetailDialog extends ConsumerStatefulWidget {
 class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
   final ScrollController _siteScrollCtrl = ScrollController();
   final ScrollController _sourceScrollCtrl = ScrollController();
+  final ScrollController _episodeScrollCtrl = ScrollController();
   final Map<String, VideoDetail> _detailCache = {};
   final Map<String, String> _siteErrors = {};
   List<AggregatedSiteSource> _siteSources = const [];
@@ -56,12 +57,14 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
   int _selectedSourceIdx = 0;
   int _loadToken = 0;
   bool _disposed = false;
+  String? _lastScrolledSignature;
 
   @override
   void dispose() {
     _disposed = true;
     _siteScrollCtrl.dispose();
     _sourceScrollCtrl.dispose();
+    _episodeScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -358,6 +361,36 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
       posStr,
     ];
     return '正在播放：${parts.join(' · ')}';
+  }
+
+  void _maybeAutoScrollToEpisode({
+    required String signature,
+    required int? targetEpIdx,
+    required int epColumns,
+    required double viewportWidth,
+    required double viewportHeight,
+  }) {
+    if (_lastScrolledSignature == signature) return;
+    _lastScrolledSignature = signature;
+    if (viewportWidth <= 10 || viewportHeight <= 0) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed || !_episodeScrollCtrl.hasClients) return;
+      final pos = _episodeScrollCtrl.position;
+      if (targetEpIdx == null || targetEpIdx < 0) {
+        if (pos.pixels != 0) _episodeScrollCtrl.jumpTo(0);
+        return;
+      }
+      final crossAxisWidth = math.max(1.0, viewportWidth - 10.0);
+      final tileWidth = (crossAxisWidth - (epColumns - 1) * 8.0) / epColumns;
+      if (tileWidth <= 0) return;
+      final tileHeight = tileWidth / 3.1;
+      final rowExtent = tileHeight + 8.0;
+      final row = targetEpIdx ~/ epColumns;
+      final desired = row * rowExtent - (viewportHeight - tileHeight) / 2;
+      final clamped = desired.clamp(0.0, pos.maxScrollExtent);
+      _episodeScrollCtrl.jumpTo(clamped);
+    });
   }
 
   @override
@@ -898,72 +931,113 @@ class _VodDetailDialogState extends ConsumerState<_VodDetailDialog> {
                       ),
                       const SizedBox(height: 14),
                       Expanded(
-                        child: GridView.builder(
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: epColumns,
-                            crossAxisSpacing: 8,
-                            mainAxisSpacing: 8,
-                            childAspectRatio: 3.1,
-                          ),
-                          itemCount: episodes.length,
-                          itemBuilder: (_, idx) {
-                            final ep = episodes[idx];
-                            final isCurrentPlaying = widget.playbackMode &&
-                                viewingPlayingSite &&
-                                safeSourceIdx == st.currentSourceIdx &&
-                                idx == st.currentEpIdx;
-                            final isCrossSiteSameEp = widget.playbackMode &&
-                                !isCurrentPlaying &&
-                                idx == st.currentEpIdx;
-                            final isHistoryEp =
-                                !widget.playbackMode && histMatch?.epIdx == idx;
-                            final resumeAt = histMatch?.epIdx == idx
-                                ? histMatch!.resumeAt
-                                : 0.0;
-                            final String epTooltip;
-                            if (isCurrentPlaying) {
-                              epTooltip = st.mpv.position > 0
-                                  ? '正在播放（${AppController.fmtTime(st.mpv.position)}）'
-                                  : '正在播放这一集';
-                            } else if (isCrossSiteSameEp) {
-                              epTooltip = st.mpv.position > 1
-                                  ? '切换至此播放（继承当前进度 ${AppController.fmtTime(st.mpv.position)}）'
-                                  : '切换至同一集继续播放';
-                            } else if (isHistoryEp) {
-                              epTooltip = resumeAt > 0
-                                  ? '继续播放（上次看到 ${AppController.fmtTime(resumeAt)}）'
-                                  : '上次播放这一集';
+                        child: LayoutBuilder(
+                          builder: (gridCtx, gridBox) {
+                            final int? scrollTargetIdx;
+                            if (widget.playbackMode &&
+                                st.currentEpIdx >= 0 &&
+                                st.currentEpIdx < episodes.length) {
+                              scrollTargetIdx = st.currentEpIdx;
+                            } else if (!widget.playbackMode &&
+                                histMatch != null &&
+                                histMatch.epIdx >= 0 &&
+                                histMatch.epIdx < episodes.length) {
+                              scrollTargetIdx = histMatch.epIdx;
                             } else {
-                              epTooltip = ep.title;
+                              scrollTargetIdx = null;
                             }
-                            return _EpisodeTile(
-                              title: ep.title,
-                              highlighted: isCurrentPlaying || isHistoryEp,
-                              syncHint: isCrossSiteSameEp,
-                              tooltip: epTooltip,
-                              onTap: () {
-                                ctrl.primeKnownSameSources(
-                                  displayDetail!.vodName,
-                                  _siteSources,
-                                );
-                                Navigator.of(context).pop();
-                                if (widget.playbackMode) {
-                                  unawaited(ctrl.playSelectionFromModal(
-                                    displayDetail,
-                                    sourceIdx: safeSourceIdx,
-                                    epIdx: idx,
-                                    historyResumeAt: resumeAt,
-                                  ));
-                                } else {
-                                  ctrl.playFromPreloadedDetail(
-                                    displayDetail,
-                                    sourceIdx: safeSourceIdx,
-                                    epIdx: idx,
-                                    resumeAt: resumeAt,
-                                  );
-                                }
-                              },
+                            final scrollSig =
+                                '$_activeSiteKey|$_activeVodId|$safeSourceIdx|$scrollTargetIdx|${episodes.length}';
+                            _maybeAutoScrollToEpisode(
+                              signature: scrollSig,
+                              targetEpIdx: scrollTargetIdx,
+                              epColumns: epColumns,
+                              viewportWidth: gridBox.maxWidth,
+                              viewportHeight: gridBox.maxHeight,
+                            );
+                            return Scrollbar(
+                              controller: _episodeScrollCtrl,
+                              thumbVisibility: true,
+                              child: ScrollConfiguration(
+                                behavior: ScrollConfiguration.of(gridCtx)
+                                    .copyWith(scrollbars: false),
+                                child: GridView.builder(
+                                  controller: _episodeScrollCtrl,
+                                  primary: false,
+                                  padding: const EdgeInsets.only(right: 10),
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: epColumns,
+                                    crossAxisSpacing: 8,
+                                    mainAxisSpacing: 8,
+                                    childAspectRatio: 3.1,
+                                  ),
+                                  itemCount: episodes.length,
+                                  itemBuilder: (_, idx) {
+                                    final ep = episodes[idx];
+                                    final isCurrentPlaying =
+                                        widget.playbackMode &&
+                                            viewingPlayingSite &&
+                                            safeSourceIdx ==
+                                                st.currentSourceIdx &&
+                                            idx == st.currentEpIdx;
+                                    final isCrossSiteSameEp =
+                                        widget.playbackMode &&
+                                            !isCurrentPlaying &&
+                                            idx == st.currentEpIdx;
+                                    final isHistoryEp = !widget.playbackMode &&
+                                        histMatch?.epIdx == idx;
+                                    final resumeAt = histMatch?.epIdx == idx
+                                        ? histMatch!.resumeAt
+                                        : 0.0;
+                                    final String epTooltip;
+                                    if (isCurrentPlaying) {
+                                      epTooltip = st.mpv.position > 0
+                                          ? '正在播放（${AppController.fmtTime(st.mpv.position)}）'
+                                          : '正在播放这一集';
+                                    } else if (isCrossSiteSameEp) {
+                                      epTooltip = st.mpv.position > 1
+                                          ? '切换至此播放（继承当前进度 ${AppController.fmtTime(st.mpv.position)}）'
+                                          : '切换至同一集继续播放';
+                                    } else if (isHistoryEp) {
+                                      epTooltip = resumeAt > 0
+                                          ? '继续播放（上次看到 ${AppController.fmtTime(resumeAt)}）'
+                                          : '上次播放这一集';
+                                    } else {
+                                      epTooltip = ep.title;
+                                    }
+                                    return _EpisodeTile(
+                                      title: ep.title,
+                                      highlighted:
+                                          isCurrentPlaying || isHistoryEp,
+                                      syncHint: isCrossSiteSameEp,
+                                      tooltip: epTooltip,
+                                      onTap: () {
+                                        ctrl.primeKnownSameSources(
+                                          displayDetail!.vodName,
+                                          _siteSources,
+                                        );
+                                        Navigator.of(context).pop();
+                                        if (widget.playbackMode) {
+                                          unawaited(ctrl.playSelectionFromModal(
+                                            displayDetail,
+                                            sourceIdx: safeSourceIdx,
+                                            epIdx: idx,
+                                            historyResumeAt: resumeAt,
+                                          ));
+                                        } else {
+                                          ctrl.playFromPreloadedDetail(
+                                            displayDetail,
+                                            sourceIdx: safeSourceIdx,
+                                            epIdx: idx,
+                                            resumeAt: resumeAt,
+                                          );
+                                        }
+                                      },
+                                    );
+                                  },
+                                ),
+                              ),
                             );
                           },
                         ),

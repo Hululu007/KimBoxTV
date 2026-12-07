@@ -15,7 +15,7 @@
     - 彻底取消 `PlayerView` 视频下方的折叠栏与展开面板（移除 `AppState.panelCollapsed` / `togglePanel`），窗口与全屏统一聚焦纯视频舞台 + 54px 控制条。
   - **控制条集成「选集」并复用增强 `VodDetailDialog`（`lib/ui/player_view.dart`、`lib/ui/widgets/vod_detail_dialog.dart`、`lib/core/app_controller.dart`）**：
     - 在控制条左侧「主页」旁新增 `选集` 按钮（快捷键 `E`），以 `playbackMode: true` 复用桌面双栏选集详情弹窗；
-    - 打开即预填当前内存详情与后台已聚合站点，默认定位并高亮当前在播站点、线路与剧集及实时进度；同站/跨站切换同一集时自动继承当前播放进度并保留已扫描同片源列表。
+    - 打开即预填当前内存详情与后台已聚合站点 `sameSources`（同时监听增量扫描结果），左侧状态栏实时显示在播信息；打开与切换站点/线路时，长剧集网格自动定位滚动至当前在播集或上次观看集数并显示右侧滚动条；同站/跨站切换同一集时自动继承当前播放进度并保留已扫描同片源列表。
   - **新建独立「功能」设置弹窗（`lib/ui/widgets/player_settings_dialog.dart`、`lib/ui/player_view.dart`）**：
     - 在控制条右侧 `ⓘ` 与全屏按钮之间新增 `功能` 按钮（快捷键 `S`），完整收纳自动连播、异常换源、广告拦截与剪辑/跳过模式、缓冲、硬/软解、渲染引擎与分辨率、音轨、外部 PC 播放器、JVM 服务状态与完整快捷键说明。
   - **原生全屏模态适配与焦点防穿透（`lib/ui/player_view.dart`）**：
