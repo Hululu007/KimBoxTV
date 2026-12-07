@@ -101,10 +101,24 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_NCACTIVATE:
+      if (!wparam && native_modal_host_ && native_modal_host_->IsVisible()) {
+        HWND other = reinterpret_cast<HWND>(lparam);
+        HWND modal = native_modal_host_->ModalHwnd();
+        HWND fg = ::GetForegroundWindow();
+        if (modal && (other == modal || fg == modal ||
+                      (other && ::IsChild(modal, other)))) {
+          return Win32Window::MessageHandler(hwnd, message, TRUE, lparam);
+        }
+      }
+      break;
     case WM_ACTIVATEAPP:
       if (!wparam && native_mpv_host_) {
         native_mpv_host_->HideTooltip();
         native_mpv_host_->HideMenu(true);
+      }
+      if (native_modal_host_ && native_modal_host_->IsVisible()) {
+        ::PostMessageW(hwnd, WM_NCACTIVATE, wparam ? TRUE : FALSE, 0);
       }
       break;
     case WM_SHOWWINDOW:

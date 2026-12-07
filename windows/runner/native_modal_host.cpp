@@ -178,6 +178,9 @@ bool NativeModalHost::EnsureOverlayCreated(int init_w, int init_h) {
   }
 
   if (!overlay_controller_) {
+    const HWND prev_fg = ::GetForegroundWindow();
+    const HWND prev_focus = ::GetFocus();
+
     flutter::DartProject overlay_proj = base_project_;
     overlay_proj.set_dart_entrypoint("overlayMain");
     overlay_proj.set_dart_entrypoint_arguments({});
@@ -192,7 +195,7 @@ bool NativeModalHost::EnsureOverlayCreated(int init_w, int init_h) {
     HWND view_hwnd = overlay_controller_->view()->GetNativeWindow();
     ::SetParent(view_hwnd, modal_hwnd_);
     ::MoveWindow(view_hwnd, 0, 0, w, h, TRUE);
-    ::ShowWindow(view_hwnd, SW_SHOW);
+    ::ShowWindow(view_hwnd, SW_SHOWNA);
 
     overlay_channel_ =
         std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -204,6 +207,20 @@ bool NativeModalHost::EnsureOverlayCreated(int init_w, int init_h) {
                    result) { HandleOverlayCall(call, std::move(result)); });
 
     overlay_controller_->ForceRedraw();
+
+    if (!modal_visible_ && prev_fg == parent_hwnd_) {
+      if (::GetForegroundWindow() != parent_hwnd_) {
+        ::SetForegroundWindow(parent_hwnd_);
+      }
+      if (prev_focus && ::IsWindow(prev_focus)) {
+        ::SetFocus(prev_focus);
+      } else if (coord_hwnd_) {
+        ::SetFocus(coord_hwnd_);
+      }
+      if (::IsWindowVisible(parent_hwnd_)) {
+        ::PostMessageW(parent_hwnd_, WM_NCACTIVATE, TRUE, 0);
+      }
+    }
   }
 
   ApplyRoundedCorners(w, h);
@@ -548,6 +565,19 @@ void NativeModalHost::HandleOverlayCall(
           flutter::EncodableValue(pending_payload_json_);
       overlay_channel_->InvokeMethod(
           "openModal", std::make_unique<flutter::EncodableValue>(om));
+    } else if (!modal_visible_ && !has_pending_open_ && parent_hwnd_ &&
+               ::IsWindowVisible(parent_hwnd_) && !::IsIconic(parent_hwnd_)) {
+      HWND fg = ::GetForegroundWindow();
+      DWORD fg_pid = 0;
+      if (fg) ::GetWindowThreadProcessId(fg, &fg_pid);
+      if (fg == nullptr ||
+          (fg_pid == ::GetCurrentProcessId() && fg != parent_hwnd_)) {
+        ::SetForegroundWindow(parent_hwnd_);
+        if (coord_hwnd_) {
+          ::SetFocus(coord_hwnd_);
+        }
+        ::PostMessageW(parent_hwnd_, WM_NCACTIVATE, TRUE, 0);
+      }
     }
     result->Success(flutter::EncodableValue(true));
     return;
@@ -714,6 +744,20 @@ LRESULT NativeModalHost::HandleModalMessage(HWND hwnd,
                                             UINT msg,
                                             WPARAM wp,
                                             LPARAM lp) {
+  if (modal_visible_ && msg == WM_ACTIVATE && parent_hwnd_ &&
+      ::IsWindowVisible(parent_hwnd_)) {
+    const WORD act_state = LOWORD(wp);
+    HWND other = reinterpret_cast<HWND>(lp);
+    if (act_state == WA_INACTIVE) {
+      if (other != parent_hwnd_ && other != modal_hwnd_ &&
+          !(other && ::IsChild(parent_hwnd_, other))) {
+        ::PostMessageW(parent_hwnd_, WM_NCACTIVATE, FALSE, lp);
+      }
+    } else {
+      ::PostMessageW(parent_hwnd_, WM_NCACTIVATE, TRUE, 0);
+    }
+  }
+
   if (overlay_controller_) {
     auto res = overlay_controller_->HandleTopLevelWindowProc(hwnd, msg, wp, lp);
     if (res) return *res;
@@ -754,7 +798,8 @@ LRESULT NativeModalHost::HandleModalMessage(HWND hwnd,
     }
     case WM_SETFOCUS:
     case WM_ACTIVATE: {
-      if (wp != WA_INACTIVE && overlay_controller_ && overlay_controller_->view()) {
+      if (modal_visible_ && wp != WA_INACTIVE && overlay_controller_ &&
+          overlay_controller_->view()) {
         ::SetFocus(overlay_controller_->view()->GetNativeWindow());
       }
       return 0;
