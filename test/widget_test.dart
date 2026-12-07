@@ -314,6 +314,61 @@ void main() {
       expect(c3.text.contains('#EXT-X-DISCONTINUITY\n#EXT-X-ENDLIST'), false);
     });
 
+    test('detects stitched ad inside periodic-DISCONTINUITY streams without false positives on clean streams',
+        () {
+      // Mirrors vip.lz-cdn14.com periodic #EXT-X-DISCONTINUITY (~40s chunks)
+      String buildLzPlaylist({required bool includeAd}) {
+        final buf = StringBuffer()
+          ..writeln('#EXTM3U')
+          ..writeln('#EXT-X-VERSION:3')
+          ..writeln('#EXT-X-PLAYLIST-TYPE:VOD')
+          ..writeln('#EXT-X-DISCONTINUITY');
+        var segIdx = 0;
+        for (var chunk = 0; chunk < 18; chunk++) {
+          final count = (chunk == 7) ? 5 : 10;
+          for (var j = 0; j < count; j++) {
+            final numStr = segIdx.toString().padLeft(6, '0');
+            buf.writeln('#EXTINF:4.000,');
+            buf.writeln('eeb5fe873e20$numStr.ts');
+            segIdx++;
+          }
+          if (includeAd && chunk == 7) {
+            buf.writeln('#EXT-X-DISCONTINUITY');
+            for (var a = 0; a < 7; a++) {
+              final dur = (a == 6) ? 1.76 : 4.0;
+              buf.writeln('#EXTINF:${dur.toStringAsFixed(3)},');
+              buf.writeln('eeb5fe873e20${249179 + a}.ts');
+            }
+          }
+          if (chunk < 17) {
+            buf.writeln('#EXT-X-DISCONTINUITY');
+          }
+        }
+        buf.writeln('#EXT-X-ENDLIST');
+        return buf.toString();
+      }
+
+      final withAd = buildLzPlaylist(includeAd: true);
+      final resAd = HlsAdFilter.analyzeAdRanges(withAd);
+      expect(resAd.rejected, false);
+      expect(resAd.ranges.length, 1);
+      expect(resAd.chunks.where((c) => c.ad).length, 1);
+      expect(resAd.chunks[9].ad, true);
+      expect(resAd.chunks[9].n, 7);
+
+      final cut = HlsAdFilter.buildCutPlaylist(withAd, resAd);
+      expect(cut.cuts.length, 1);
+      expect(cut.removed, closeTo(25.76, 0.05));
+      expect(cut.text.contains('249179.ts'), false);
+      expect(cut.text.contains('eeb5fe873e20000075.ts'), true);
+      expect(cut.text.contains('eeb5fe873e20000076.ts'), true);
+
+      final clean = buildLzPlaylist(includeAd: false);
+      final resClean = HlsAdFilter.analyzeAdRanges(clean);
+      expect(resClean.ranges, isEmpty);
+      expect(resClean.chunks.where((c) => c.ad), isEmpty);
+    });
+
     test('LocalHttpServer.sanitizeHeaders preserves custom spider auth headers', () {
       final cleaned = LocalHttpServer.sanitizeHeaders({
         'User-Agent': 'Mozi',

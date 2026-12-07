@@ -52,7 +52,57 @@ class HlsAdFilter {
     return path.substring(0, slash);
   }
 
-  static ({double dur, int segs, String dirSig, String uriKey}) _chunkMeta(
+  static final RegExp _segTokenRe = RegExp(
+    r'^(.*?)(\d+)(\.[a-z0-9]+)?$',
+    caseSensitive: false,
+  );
+
+  static ({String dir, String prefix, int num, int digitsLen, String ext})?
+      _parseSegToken(String uri) {
+    var s = uri.trim();
+    if (s.isEmpty) return null;
+    final qIdx = s.indexOf('?');
+    if (qIdx >= 0) s = s.substring(0, qIdx);
+    final hIdx = s.indexOf('#');
+    if (hIdx >= 0) s = s.substring(0, hIdx);
+    final dir = _dirOf(s);
+    final parsed = Uri.tryParse(s);
+    final path = (parsed != null && parsed.path.isNotEmpty) ? parsed.path : s;
+    final slash = path.lastIndexOf('/');
+    final base = slash >= 0 ? path.substring(slash + 1) : path;
+    final m = _segTokenRe.firstMatch(base);
+    if (m == null) return null;
+    final digits = m.group(2)!;
+    final numVal = int.tryParse(digits);
+    if (numVal == null) return null;
+    return (
+      dir: dir,
+      prefix: m.group(1) ?? '',
+      num: numVal,
+      digitsLen: digits.length,
+      ext: (m.group(3) ?? '').toLowerCase(),
+    );
+  }
+
+  static bool _isConsecutiveSeg(
+    ({String dir, String prefix, int num, int digitsLen, String ext}) a,
+    ({String dir, String prefix, int num, int digitsLen, String ext}) b,
+  ) {
+    if (a.dir != b.dir || a.prefix != b.prefix || a.ext != b.ext) {
+      return false;
+    }
+    if (b.num != a.num + 1) return false;
+    return a.prefix.isNotEmpty || a.digitsLen == b.digitsLen || a.num >= 9;
+  }
+
+  static ({
+    double dur,
+    int segs,
+    String dirSig,
+    String uriKey,
+    ({String dir, String prefix, int num, int digitsLen, String ext})? firstSeg,
+    ({String dir, String prefix, int num, int digitsLen, String ext})? lastSeg,
+  }) _chunkMeta(
     List<String> lines,
   ) {
     var dur = 0.0;
@@ -80,7 +130,14 @@ class HlsAdFilter {
     final dirSig = dirs.length == 1 ? dirs.first : '';
     final uriKey =
         (uris.isNotEmpty && uris.length <= 30) ? uris.join('|') : '';
-    return (dur: dur, segs: segs, dirSig: dirSig, uriKey: uriKey);
+    return (
+      dur: dur,
+      segs: segs,
+      dirSig: dirSig,
+      uriKey: uriKey,
+      firstSeg: uris.isNotEmpty ? _parseSegToken(uris.first) : null,
+      lastSeg: uris.isNotEmpty ? _parseSegToken(uris.last) : null,
+    );
   }
 
   static AdAnalysisResult analyzeAdRanges(String text) {
@@ -116,12 +173,59 @@ class HlsAdFilter {
       );
     }
 
-    bool isAdShape(({double dur, int segs, String dirSig, String uriKey}) x) =>
+    bool isAdShape(
+      ({
+        double dur,
+        int segs,
+        String dirSig,
+        String uriKey,
+        ({String dir, String prefix, int num, int digitsLen, String ext})?
+            firstSeg,
+        ({String dir, String prefix, int num, int digitsLen, String ext})?
+            lastSeg,
+      }) x,
+    ) =>
         x.segs >= 1 && x.segs <= 30 && x.dur >= 5 && x.dur <= 90;
-    String sig(({double dur, int segs, String dirSig, String uriKey}) x) =>
+    String sig(
+      ({
+        double dur,
+        int segs,
+        String dirSig,
+        String uriKey,
+        ({String dir, String prefix, int num, int digitsLen, String ext})?
+            firstSeg,
+        ({String dir, String prefix, int num, int digitsLen, String ext})?
+            lastSeg,
+      }) x,
+    ) =>
         '${x.segs}:${x.dur.round()}';
 
+    // Coalesce periodic #EXT-X-DISCONTINUITY splits where segment numbering
+    // increments strictly (+1) so neighbor duration checks stay accurate.
+    final slotGroup = List<int>.filled(nonEmpty.length, 0);
+    final groupDurs = <double>[];
+    var curGroup = 0;
+    var curGroupDur = metas[nonEmpty.first].dur;
+    for (var k = 1; k < nonEmpty.length; k++) {
+      final prevMeta = metas[nonEmpty[k - 1]];
+      final curMeta = metas[nonEmpty[k]];
+      final contiguous = prevMeta.lastSeg != null &&
+          curMeta.firstSeg != null &&
+          _isConsecutiveSeg(prevMeta.lastSeg!, curMeta.firstSeg!);
+      if (!contiguous) {
+        groupDurs.add(curGroupDur);
+        curGroup++;
+        curGroupDur = 0.0;
+      }
+      slotGroup[k] = curGroup;
+      curGroupDur += curMeta.dur;
+    }
+    groupDurs.add(curGroupDur);
+
+    double logicalDurForSlot(int k) => groupDurs[slotGroup[k]];
+
     final picked = <int>[];
+    final bridgedIdx = <int>{};
     final compactStream = nonEmpty.length <= 30;
 
     // Pass 1: sandwiched mid-roll ads among non-empty chunks
@@ -135,21 +239,36 @@ class HlsAdFilter {
 
       final prev = metas[prevIdx];
       final next = metas[nextIdx];
+      if (slotGroup[k] == slotGroup[k - 1] || slotGroup[k] == slotGroup[k + 1]) {
+        continue;
+      }
+      final prevLogicalDur = logicalDurForSlot(k - 1);
+      final nextLogicalDur = logicalDurForSlot(k + 1);
       final need = cur.dur * 3 > 180 ? cur.dur * 3 : 180.0;
-      final maxNeighbor = prev.dur > next.dur ? prev.dur : next.dur;
-      final minNeighbor = prev.dur < next.dur ? prev.dur : next.dur;
+      final maxNeighbor =
+          prevLogicalDur > nextLogicalDur ? prevLogicalDur : nextLogicalDur;
+      final minNeighbor =
+          prevLogicalDur < nextLogicalDur ? prevLogicalDur : nextLogicalDur;
       final minEdgeDur = cur.dur * 2 > 45 ? cur.dur * 2 : 45.0;
 
-      final bothLong = prev.dur >= need && next.dur >= need;
+      final bothLong = prevLogicalDur >= need && nextLogicalDur >= need;
       final oneLongShortEdge =
           compactStream && maxNeighbor >= need && minNeighbor >= minEdgeDur;
       final sameNeighborDir = maxNeighbor >= need &&
           prev.dirSig.isNotEmpty &&
           prev.dirSig == next.dirSig &&
           cur.dirSig != prev.dirSig;
+      final sequenceBridged = prev.lastSeg != null &&
+          next.firstSeg != null &&
+          _isConsecutiveSeg(prev.lastSeg!, next.firstSeg!) &&
+          prevLogicalDur >= cur.dur &&
+          nextLogicalDur >= cur.dur &&
+          (prevLogicalDur + nextLogicalDur) >=
+              (cur.dur * 3 > 120 ? cur.dur * 3 : 120.0);
 
-      if (bothLong || oneLongShortEdge || sameNeighborDir) {
+      if (bothLong || oneLongShortEdge || sameNeighborDir || sequenceBridged) {
         picked.add(idx);
+        if (sequenceBridged) bridgedIdx.add(idx);
       }
     }
 
@@ -196,7 +315,11 @@ class HlsAdFilter {
     final adDur = picked.fold<double>(0.0, (a, i) => a + metas[i].dur);
     final maxPicked =
         totalDur > 0 ? ((totalDur / 300).ceil().clamp(6, 30)) : 6;
-    final maxRatio = totalDur < 600 ? 0.15 : 0.06;
+    final allSequenceBridged =
+        picked.isNotEmpty && picked.every(bridgedIdx.contains);
+    final maxRatio = allSequenceBridged
+        ? 0.25
+        : (totalDur < 600 ? 0.15 : 0.06);
     if (!hasRepeatedAds &&
         (picked.length > maxPicked || adDur > totalDur * maxRatio)) {
       return AdAnalysisResult(
@@ -245,6 +368,8 @@ class HlsAdFilter {
       final isHead = k == 0;
       final isTail = k == nonEmpty.length - 1;
       final isEdge = isHead || isTail;
+      if (!isHead && slotGroup[k] == slotGroup[k - 1]) continue;
+      if (!isTail && slotGroup[k] == slotGroup[k + 1]) continue;
       final need = cur.dur * 3 > 180 ? cur.dur * 3 : 180.0;
 
       final uriHit = cur.uriKey.isNotEmpty && adUriKeys.contains(cur.uriKey);
@@ -254,26 +379,28 @@ class HlsAdFilter {
       var matched = false;
       if (uriHit || dirHit || sigHit) {
         if (isEdge) {
-          final adj = metas[isHead ? nextIdx : prevIdx];
+          final adjLogicalDur = logicalDurForSlot(isHead ? k + 1 : k - 1);
           final minAdjDur = cur.dur * 2 > 45 ? cur.dur * 2 : 45.0;
-          if (adj.dur >= minAdjDur ||
+          if (adjLogicalDur >= minAdjDur ||
               uriHit ||
               dirHit ||
               (compactStream && matchesPickedDur(cur.dur))) {
             matched = true;
           }
         } else {
-          final maxAdj = metas[prevIdx].dur > metas[nextIdx].dur
-              ? metas[prevIdx].dur
-              : metas[nextIdx].dur;
+          final prevLogicalDur = logicalDurForSlot(k - 1);
+          final nextLogicalDur = logicalDurForSlot(k + 1);
+          final maxAdj = prevLogicalDur > nextLogicalDur
+              ? prevLogicalDur
+              : nextLogicalDur;
           if (maxAdj >= need || uriHit || dirHit) {
             matched = true;
           }
         }
       } else if (isTail && nonEmpty.length <= 24) {
         // Alternating tail ad creative (e.g. 16.5s mid-roll + 17.7s tail)
-        final prev = metas[prevIdx];
-        if (prev.dur >= 300 &&
+        final prevLogicalDur = logicalDurForSlot(k - 1);
+        if (prevLogicalDur >= 300 &&
             cur.dur >= 10 &&
             cur.dur <= 35 &&
             cur.segs <= 12 &&

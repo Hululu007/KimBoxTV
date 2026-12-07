@@ -21,6 +21,8 @@
   - **原生全屏模态适配与焦点防穿透（`lib/ui/player_view.dart`）**：
     - 两个弹窗均经 `showDialog` 弹出以触发 `_ModalVideoObscurer` 抓帧隐藏底层原生 HWND，确保 `native` 与 `texture` 引擎的全屏下均可无遮挡交互；
     - 修复弹窗打开期间 `_handleKey` 在特定焦点下拦截键盘事件的问题，并支持再按一次 `E` / `S` 或 `Esc` 关闭对应弹窗并恢复播放器焦点。
+  - **增强定期 `#EXT-X-DISCONTINUITY` 片源的插播广告识别（`lib/core/hls_ad_filter.dart`）**：
+    - 针对部分站点（如 `TV-量子` 老切片）每隔 ~40 秒插入 `#EXT-X-DISCONTINUITY` 导致单块邻接不足 `180s` 而漏检插播广告的问题，新增分片编号连续性归并（`N -> N+1` 同前缀正片跨块逻辑聚合）与正片跨广告桥接检测，精准识别并剔除如 `249179..249185.ts` 类的中途插播广告分片，同时保证无广告周期切片流零误杀。
 - **验证**：更新并补充 `test/widget_test.dart`（控制条新按钮与悬停样式、`E`/`S` 弹窗呼出与切换关闭、在播站点高亮、功能状态联动及 `playSelectionFromModal` 跨站续播等测试）；`dart analyze` 零问题，`flutter test` 全通过。
 - **已知边界 / 回滚方式**：选集/功能区统一通过控制条按钮或 `E` / `S` 快捷键弹窗操作；回滚本提交即可恢复底部静态面板布局。
 
