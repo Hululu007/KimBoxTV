@@ -5,6 +5,23 @@
 
 ---
 
+## v3.18.63
+- **版本**：`3.18.63`
+- **日期**：`2026-12-07`
+- **标题**：修复播放界面选集弹窗片源站点等待数十秒才显示的问题，实现与主页一致的秒出与流式回填
+- **背景**：在主页打开选集弹窗（`discoverSiteSourcesForPreview`）时，片源站点可复用内存缓存并用 16 路并发轻量标题搜索流式秒出结果；但进入播放界面后后台调用的 `AppController.loadAllSources` 存在多处性能瓶颈：① 即使此前在主页搜索或详情弹窗已缓存全部站点（`_knownSourcesByTitle` / `_allSearchCache`），仍先清空 `state.sameSources` 重扫；② 混用 6 个无优先级 worker，未区分散装 CMS 与高耗时虫包站点；③ 对每个命中站点串行执行重型 `getDetail`（最长 45 秒超时）与 `LocalHttpServer.probePlaylist` 后才在所有站点扫描完成时一次性更新状态，期间 `VodDetailCard(playbackMode: true)` 又因 `st.sameSourcesLoading == true` 跳过独立发现，导致播放页选集弹窗长时间仅显示 `共 1 个` 且转圈数十秒。
+- **改动**：
+  - **统一内存热缓存预填充与分池流式全站发现（`lib/core/app_controller.dart`）**：
+    - 抽取 `_mergeCachedSourcesInto` 与 `_runPrioritizedSitePool`（CMS 16 并发 + 虫包 3 并发，结合 `_prioritizeSitesForSearch` 健康低延迟优先）；
+    - 重写 `AppController.loadAllSources`：启动即秒填 `_sourceCache` / `_knownSourcesByTitle` / `_allSearchCache` 中已命中的站点，仅对剩余未命中站点执行轻量搜索（移除阻塞式的 `getDetail` 与无人读取的 `probePlaylist` 探测），记录站点延迟统计并以 160ms 节流+尾刷定时器实时流式回填 `state.sameSources`，同时修复无详情首播失败回切分支的陈旧状态判定条件；
+    - 为 `discoverSiteSourcesForPreview` 补齐 160ms 尾刷定时器，防止尾部零星命中等待慢站超时。
+  - **延迟展示细节打磨与版本同步（`lib/ui/widgets/vod_detail_dialog.dart`、`pubspec.yaml`、`lib/main.dart`、`lib/core/updater.dart`）**：
+    - `VodDetailCard` 映射 `SameSourceResult.ms` 时将 `0` 视作未测，优雅回退展示站源延迟（`sitePings`）；版本号递增至 `3.18.63`。
+- **验证**：新增 `loadAllSources` 预填充缓存秒出与流式并发回填单测（验证快站在慢站阻塞时即刻出结果且零 `ids=` 详情请求）；运行 `flutter analyze --no-fatal-infos`、`flutter test` 与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：播放自动容灾失败切换站源时若遇仅搜到片名但详情无可用线路的站源，仍由 `openDetail` 连续回退下一候选站点处理；如需回退可恢复上一提交。
+
+---
+
 ## v3.18.62
 - **版本**：`3.18.62`
 - **日期**：`2026-12-07`

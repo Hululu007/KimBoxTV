@@ -113,7 +113,7 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
             vodId: s.vodId,
             vodName: s.vodName,
             vodPic: s.pic,
-            searchMs: s.ms,
+            searchMs: s.ms > 0 ? s.ms : null,
           );
         }
       }
@@ -138,7 +138,7 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
                     : (existing?.vodName ?? widget.item.vodName),
                 vodPic: s.pic.isNotEmpty ? s.pic : (existing?.vodPic ?? ''),
                 vodRemarks: existing?.vodRemarks ?? '',
-                searchMs: s.ms,
+                searchMs: s.ms > 0 ? s.ms : null,
               );
               changed = true;
             }

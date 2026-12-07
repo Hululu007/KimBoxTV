@@ -123,7 +123,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.62',
+    this.version = '3.18.63',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -191,7 +191,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.62',
+      current: '3.18.63',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -4013,6 +4013,98 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     }
   }
 
+  /// 从内存热缓存合并已知片源（同片名索引 / 播放缓存 / 全站搜索缓存），免二次重扫。
+  void _mergeCachedSourcesInto(
+    Map<String, AggregatedSiteSource> target,
+    String vodName,
+    int cfgId,
+  ) {
+    final normTarget = normName(vodName);
+    if (normTarget.isEmpty) return;
+
+    final knownHit = _knownSourcesByTitle['$cfgId|$normTarget'];
+    if (knownHit != null &&
+        DateTime.now().difference(knownHit.at) < const Duration(minutes: 5)) {
+      for (final s in knownHit.list) {
+        if (s.siteKey.isNotEmpty) target.putIfAbsent(s.siteKey, () => s);
+      }
+    }
+    final srcHit = _sourceCache['v2|$cfgId|$normTarget'];
+    if (srcHit != null &&
+        DateTime.now().difference(srcHit.at) < const Duration(minutes: 5)) {
+      for (final s in srcHit.list) {
+        if (s.siteKey.isEmpty) continue;
+        target.putIfAbsent(
+          s.siteKey,
+          () => AggregatedSiteSource(
+            siteKey: s.siteKey,
+            siteName: s.siteName,
+            vodId: s.vodId,
+            vodName: s.vodName,
+            vodPic: s.pic,
+            searchMs: s.ms > 0 ? s.ms : null,
+          ),
+        );
+      }
+    }
+    for (final entry in _allSearchCache.entries) {
+      if (!entry.key.startsWith('$cfgId|') ||
+          DateTime.now().difference(entry.value.at) >=
+              const Duration(minutes: 3)) {
+        continue;
+      }
+      for (final item in entry.value.list) {
+        if (item.matchedSources.isEmpty) continue;
+        if (matchSameSourceCandidate([item], vodName) != null) {
+          for (final s in item.matchedSources) {
+            if (s.siteKey.isNotEmpty) target.putIfAbsent(s.siteKey, () => s);
+          }
+        }
+      }
+    }
+  }
+
+  /// CMS（16 并发）与虫包（3 并发）分池调度器，避免慢站/虫包拖住快速 CMS 站点。
+  Future<void> _runPrioritizedSitePool(
+    List<SiteInfo> pending, {
+    required Future<void> Function(SiteInfo site) runOne,
+    required bool Function() isCanceled,
+  }) async {
+    final cmsPending = pending.where((s) => !s.isDexSpider).toList();
+    final spiderPending = pending.where((s) => s.isDexSpider).toList();
+    var cmsCursor = 0;
+    var spiderCursor = 0;
+
+    Future<void> cmsWorker() async {
+      while (cmsCursor < cmsPending.length) {
+        if (isCanceled()) return;
+        await runOne(cmsPending[cmsCursor++]);
+      }
+    }
+
+    Future<void> spiderWorker() async {
+      while (spiderCursor < spiderPending.length) {
+        if (isCanceled()) return;
+        await runOne(spiderPending[spiderCursor++]);
+      }
+    }
+
+    final jobs = <Future<void>>[];
+    if (cmsPending.isNotEmpty) {
+      jobs.add(Future.wait(
+        List.generate(cmsPending.length.clamp(1, 16), (_) => cmsWorker()),
+      ));
+    }
+    if (spiderPending.isNotEmpty) {
+      jobs.add(Future.wait(
+        List.generate(spiderPending.length.clamp(1, 3), (_) => spiderWorker()),
+      ));
+    }
+    if (jobs.isNotEmpty) {
+      await Future.wait(jobs);
+    }
+  }
+
   /// 详情弹窗轻量同片源发现：先合并内存缓存，再高并发仅搜片名（不提前拉重型详情），流式回填新命中站点。
   Future<List<AggregatedSiteSource>> discoverSiteSourcesForPreview(
     String vodName, {
@@ -4032,45 +4124,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final seedKeys = bySite.keys.toSet();
 
     if (!forceNetwork) {
-      final knownHit = _knownSourcesByTitle['$cfgId|$normTarget'];
-      if (knownHit != null &&
-          DateTime.now().difference(knownHit.at) < const Duration(minutes: 5)) {
-        for (final s in knownHit.list) {
-          bySite.putIfAbsent(s.siteKey, () => s);
-        }
-      }
-      final srcHit = _sourceCache['v2|$cfgId|$normTarget'];
-      if (srcHit != null &&
-          DateTime.now().difference(srcHit.at) < const Duration(minutes: 5)) {
-        for (final s in srcHit.list) {
-          bySite.putIfAbsent(
-            s.siteKey,
-            () => AggregatedSiteSource(
-              siteKey: s.siteKey,
-              siteName: s.siteName,
-              vodId: s.vodId,
-              vodName: s.vodName,
-              vodPic: s.pic,
-              searchMs: s.ms,
-            ),
-          );
-        }
-      }
-      for (final entry in _allSearchCache.entries) {
-        if (!entry.key.startsWith('$cfgId|') ||
-            DateTime.now().difference(entry.value.at) >=
-                const Duration(minutes: 3)) {
-          continue;
-        }
-        for (final item in entry.value.list) {
-          if (item.matchedSources.isEmpty) continue;
-          if (matchSameSourceCandidate([item], vodName) != null) {
-            for (final s in item.matchedSources) {
-              bySite.putIfAbsent(s.siteKey, () => s);
-            }
-          }
-        }
-      }
+      _mergeCachedSourcesInto(bySite, vodName, cfgId);
       if (bySite.length > seedSources.length) {
         final mergedInitial = sortAggregatedSources(bySite.values);
         primeKnownSameSources(vodName, mergedInitial);
@@ -4097,17 +4151,26 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
 
     var lastEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
     var dirty = false;
+    Timer? flushTimer;
+
+    void flushNow() {
+      flushTimer?.cancel();
+      flushTimer = null;
+      if (!dirty || isCanceled?.call() == true) return;
+      lastEmitAt = DateTime.now();
+      dirty = false;
+      onProgress?.call(sortAggregatedSources(bySite.values));
+    }
 
     void emitIfNeeded({bool force = false}) {
       if (!dirty || isCanceled?.call() == true) return;
       final now = DateTime.now();
-      if (!force &&
-          now.difference(lastEmitAt) < const Duration(milliseconds: 160)) {
+      if (force ||
+          now.difference(lastEmitAt) >= const Duration(milliseconds: 160)) {
+        flushNow();
         return;
       }
-      lastEmitAt = now;
-      dirty = false;
-      onProgress?.call(sortAggregatedSources(bySite.values));
+      flushTimer ??= Timer(const Duration(milliseconds: 160), flushNow);
     }
 
     Future<void> runOne(SiteInfo site) async {
@@ -4140,37 +4203,16 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       }
     }
 
-    final cmsPending = pending.where((s) => !s.isDexSpider).toList();
-    final spiderPending = pending.where((s) => s.isDexSpider).toList();
-    var cmsCursor = 0;
-    var spiderCursor = 0;
-
-    Future<void> cmsWorker() async {
-      while (cmsCursor < cmsPending.length) {
-        if (!mounted || isCanceled?.call() == true) return;
-        await runOne(cmsPending[cmsCursor++]);
-      }
+    try {
+      await _runPrioritizedSitePool(
+        pending,
+        runOne: runOne,
+        isCanceled: () => !mounted || isCanceled?.call() == true,
+      );
+    } finally {
+      flushTimer?.cancel();
+      flushTimer = null;
     }
-
-    Future<void> spiderWorker() async {
-      while (spiderCursor < spiderPending.length) {
-        if (!mounted || isCanceled?.call() == true) return;
-        await runOne(spiderPending[spiderCursor++]);
-      }
-    }
-
-    final jobs = <Future<void>>[];
-    if (cmsPending.isNotEmpty) {
-      jobs.add(Future.wait(
-        List.generate(cmsPending.length.clamp(1, 16), (_) => cmsWorker()),
-      ));
-    }
-    if (spiderPending.isNotEmpty) {
-      jobs.add(Future.wait(
-        List.generate(spiderPending.length.clamp(1, 3), (_) => spiderWorker()),
-      ));
-    }
-    await Future.wait(jobs);
 
     final finalSorted = sortAggregatedSources(bySite.values);
     if (!mounted || isCanceled?.call() == true) return finalSorted;
@@ -4183,26 +4225,34 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
 
   Future<void> loadAllSources(String name, String currentSiteKey) async {
     final mySeq = ++_allSourcesSeq;
+    final normTarget = normName(name);
+    if (normTarget.isEmpty) {
+      state = state.copyWith(sameSources: const [], sameSourcesLoading: false);
+      return;
+    }
+
     final cfgAtStart = state.currentConfigId ?? 0;
-    final cacheKey = 'v2|$cfgAtStart|${normName(name)}';
+    final cacheKey = 'v2|$cfgAtStart|$normTarget';
     final hit = _sourceCache[cacheKey];
     if (hit != null &&
         DateTime.now().difference(hit.at) < const Duration(minutes: 5)) {
+      primeKnownSameSources(
+        name,
+        hit.list.map((s) => AggregatedSiteSource(
+              siteKey: s.siteKey,
+              siteName: s.siteName,
+              vodId: s.vodId,
+              vodName: s.vodName,
+              vodPic: s.pic,
+              searchMs: s.ms > 0 ? s.ms : null,
+            )),
+      );
       state = state.copyWith(
         sameSources: hit.list,
         sameSourcesLoading: false,
         clearSameSourcesError: true,
       );
       return;
-    }
-
-    final knownBySite = <String, AggregatedSiteSource>{};
-    final knownRec = _knownSourcesByTitle['$cfgAtStart|${normName(name)}'];
-    if (knownRec != null &&
-        DateTime.now().difference(knownRec.at) < const Duration(minutes: 5)) {
-      for (final ks in knownRec.list) {
-        knownBySite[ks.siteKey] = ks;
-      }
     }
 
     final sites = state.sites
@@ -4214,88 +4264,151 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       return;
     }
 
+    bool isStale() =>
+        !mounted ||
+        mySeq != _allSourcesSeq ||
+        (state.currentDetail != null &&
+            normName(state.currentDetail!.vodName) != normTarget);
+
+    final cachedAggregated = <String, AggregatedSiteSource>{};
+    _mergeCachedSourcesInto(cachedAggregated, name, cfgAtStart);
+
+    final bySite = <String, SameSourceResult>{};
+    for (final ks in cachedAggregated.values) {
+      if (ks.siteKey.isEmpty || ks.vodId.isEmpty) continue;
+      final ping = state.sitePings[ks.siteKey];
+      final fallbackMs = ks.searchMs ?? ((ping != null && ping.ok) ? ping.ms : 0);
+      bySite[ks.siteKey] = SameSourceResult(
+        siteKey: ks.siteKey,
+        siteName:
+            ks.siteName.isNotEmpty ? ks.siteName : siteNameOf(ks.siteKey),
+        vodId: ks.vodId,
+        vodName: ks.vodName.isNotEmpty ? ks.vodName : name,
+        pic: ks.vodPic,
+        lines: const [],
+        episodes: 0,
+        ms: fallbackMs,
+      );
+    }
+
+    List<SameSourceResult> buildSortedResults() {
+      final list = bySite.values.toList();
+      list.sort((a, b) => a.ms.compareTo(b.ms));
+      return list;
+    }
+
+    final pending = _prioritizeSitesForSearch(
+      sites.where((s) => !bySite.containsKey(s.key)).toList(),
+    );
+
+    if (pending.isEmpty) {
+      final finalResults = buildSortedResults();
+      _sourceCache[cacheKey] = (at: DateTime.now(), list: finalResults);
+      if (_sourceCache.length > 200) _sourceCache.remove(_sourceCache.keys.first);
+      if (isStale()) return;
+      state = state.copyWith(
+        sameSources: finalResults,
+        sameSourcesLoading: false,
+        clearSameSourcesError: true,
+      );
+      return;
+    }
+
     state = state.copyWith(
-      sameSources: const [],
+      sameSources: bySite.isNotEmpty ? buildSortedResults() : const [],
       sameSourcesLoading: true,
       clearSameSourcesError: true,
     );
 
-    final results = <SameSourceResult>[];
-    var cursor = 0;
+    var lastEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
+    var dirty = false;
+    Timer? flushTimer;
 
-    Future<void> worker() async {
-      while (cursor < sites.length) {
-        if (mySeq != _allSourcesSeq) return;
-        final site = sites[cursor++];
-        final t0 = DateTime.now();
-        try {
-          final known = knownBySite[site.key];
-          VideoItem? match;
-          if (known != null && known.vodId.isNotEmpty) {
-            match = VideoItem(
-              vodId: known.vodId,
-              vodName: known.vodName.isNotEmpty ? known.vodName : name,
-              vodPic: known.vodPic,
-              vodRemarks: known.vodRemarks,
-              siteKey: site.key,
-              siteName: site.name,
-            );
-          } else {
-            final candidates = site.isDexSpider
-                ? await SpiderEngine.search(
-                        site, name, 1, site.effectiveJar(state.spiderJar), 15000, 1)
-                    .timeout(const Duration(seconds: 15))
-                : await CmsEngine.search(site, name, 1, true)
-                    .timeout(const Duration(seconds: 6));
-            if (mySeq != _allSourcesSeq) return;
-            match = matchSameSourceCandidate(candidates, name);
-          }
-          if (match == null) continue;
+    void flushNow() {
+      flushTimer?.cancel();
+      flushTimer = null;
+      if (!dirty || isStale()) return;
+      lastEmitAt = DateTime.now();
+      dirty = false;
+      state = state.copyWith(
+        sameSources: buildSortedResults(),
+        sameSourcesLoading: true,
+      );
+    }
 
-          final d = site.isDexSpider
-              ? await SpiderEngine.getDetail(
-                      site, match.vodId, site.effectiveJar(state.spiderJar))
-                  .timeout(const Duration(seconds: 45))
-              : await CmsEngine.getDetail(site, match.vodId)
-                  .timeout(const Duration(seconds: 9));
-          if (d == null || d.playSources.isEmpty) continue;
+    void emitIfNeeded({bool force = false}) {
+      if (!dirty || isStale()) return;
+      final now = DateTime.now();
+      if (force ||
+          now.difference(lastEmitAt) >= const Duration(milliseconds: 160)) {
+        flushNow();
+        return;
+      }
+      flushTimer ??= Timer(const Duration(milliseconds: 160), flushNow);
+    }
 
-          int? disc;
-          try {
-            final firstUrl = d.playSources.first.episodes.first.url;
-            if (RegExp(r'^https?://', caseSensitive: false).hasMatch(firstUrl)) {
-              final p = await LocalHttpServer.probePlaylist(firstUrl);
-              disc = p.disc;
-            }
-          } catch (_) {}
-
-          results.add(SameSourceResult(
-            siteKey: site.key,
-            siteName: site.name,
-            vodId: match.vodId,
-            vodName: d.vodName.isNotEmpty ? d.vodName : match.vodName,
-            pic: match.vodPic,
-            lines: d.playSources.map((p) => p.sourceName).toList(),
-            episodes: d.playSources.fold<int>(
-                0, (m, p) => p.episodes.length > m ? p.episodes.length : m),
-            disc: disc,
-            ms: DateTime.now().difference(t0).inMilliseconds,
-          ));
-        } catch (_) {}
+    Future<void> runOne(SiteInfo site) async {
+      if (isStale()) return;
+      final t0 = DateTime.now();
+      try {
+        final candidates = site.isDexSpider
+            ? await SpiderEngine.search(
+                    site, name, 1, site.effectiveJar(state.spiderJar), 12000, 1)
+                .timeout(const Duration(seconds: 12))
+            : await CmsEngine.search(site, name, 1, true)
+                .timeout(const Duration(seconds: 6));
+        final elapsed = DateTime.now().difference(t0).inMilliseconds;
+        _recordSiteSearchStat(site.key, elapsedMs: elapsed, failed: false);
+        if (isStale()) return;
+        final match = matchSameSourceCandidate(candidates, name);
+        if (match == null) return;
+        bySite[site.key] = SameSourceResult(
+          siteKey: site.key,
+          siteName: site.name,
+          vodId: match.vodId,
+          vodName: match.vodName.isNotEmpty ? match.vodName : name,
+          pic: match.vodPic,
+          lines: const [],
+          episodes: 0,
+          ms: elapsed,
+        );
+        dirty = true;
+        emitIfNeeded(force: bySite.length <= 2);
+      } catch (_) {
+        final elapsed = DateTime.now().difference(t0).inMilliseconds;
+        _recordSiteSearchStat(site.key, elapsedMs: elapsed, failed: true);
       }
     }
 
-    await Future.wait(List.generate(sites.length.clamp(1, 6), (_) => worker()));
-    results.sort((a, b) => a.ms.compareTo(b.ms));
-
-    _sourceCache[cacheKey] = (at: DateTime.now(), list: results);
-    if (_sourceCache.length > 200) _sourceCache.remove(_sourceCache.keys.first);
-
-    if (!mounted || mySeq != _allSourcesSeq || state.currentDetail?.vodName != name) {
-      return;
+    try {
+      await _runPrioritizedSitePool(
+        pending,
+        runOne: runOne,
+        isCanceled: isStale,
+      );
+    } finally {
+      flushTimer?.cancel();
+      flushTimer = null;
     }
+
+    final finalResults = buildSortedResults();
+    _sourceCache[cacheKey] = (at: DateTime.now(), list: finalResults);
+    if (_sourceCache.length > 200) _sourceCache.remove(_sourceCache.keys.first);
+    primeKnownSameSources(
+      name,
+      finalResults.map((s) => AggregatedSiteSource(
+            siteKey: s.siteKey,
+            siteName: s.siteName,
+            vodId: s.vodId,
+            vodName: s.vodName,
+            vodPic: s.pic,
+            searchMs: s.ms > 0 ? s.ms : null,
+          )),
+    );
+
+    if (isStale()) return;
     state = state.copyWith(
-      sameSources: results,
+      sameSources: finalResults,
       sameSourcesLoading: false,
     );
   }

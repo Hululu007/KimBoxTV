@@ -3428,6 +3428,125 @@ void main() {
         expect(ctrl.state.sameSources.single.vodName, '千王之王重出江湖(粤语版)');
       },
     );
+
+    test(
+      'loadAllSources seeds primed sources immediately and streams fast hits without waiting for slow sites or detail fetches',
+      () async {
+        final prevHttpOverrides = HttpOverrides.current;
+        HttpOverrides.global = null;
+        addTearDown(() => HttpOverrides.global = prevHttpOverrides);
+        CmsEngine.clearSearchHints();
+
+        final tmp = Directory.systemTemp.createTempSync('kimbox_stream_same_');
+        addTearDown(() {
+          TvboxDb.close();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        TvboxDb.open(p.join(tmp.path, 'test.db'));
+
+        final slowSearchStarted = Completer<void>();
+        final releaseSlowSearch = Completer<void>();
+        var detailRequests = 0;
+
+        final server =
+            await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() {
+          if (!releaseSlowSearch.isCompleted) releaseSlowSearch.complete();
+          server.close(force: true);
+        });
+
+        unawaited(() async {
+          await for (final req in server) {
+            final path = req.uri.path;
+            final hasIds = req.uri.queryParameters.containsKey('ids');
+            if (hasIds) {
+              detailRequests++;
+            }
+            if (path == '/fast') {
+              req.response.headers.contentType = ContentType.json;
+              req.response.write(jsonEncode({
+                'code': 1,
+                'list': [
+                  {'vod_id': 'f1', 'vod_name': '老江湖'},
+                ],
+              }));
+              await req.response.close();
+            } else if (path == '/slow') {
+              unawaited(() async {
+                if (!slowSearchStarted.isCompleted) {
+                  slowSearchStarted.complete();
+                }
+                await releaseSlowSearch.future;
+                req.response.headers.contentType = ContentType.json;
+                req.response.write(jsonEncode({
+                  'code': 1,
+                  'list': [
+                    {'vod_id': 's1', 'vod_name': '老江湖'},
+                  ],
+                }));
+                await req.response.close();
+              }());
+            } else {
+              req.response.statusCode = 404;
+              await req.response.close();
+            }
+          }
+        }());
+
+        final base = 'http://127.0.0.1:${server.port}';
+        final ctrl = _FastSearchTestController(
+          sites: [
+            const SiteInfo(
+                key: 'primed', name: '已缓存站', type: 1, api: 'http://127.0.0.1:1'),
+            SiteInfo(key: 'fast', name: '极速站', type: 1, api: '$base/fast'),
+            SiteInfo(key: 'slow', name: '慢速站', type: 1, api: '$base/slow'),
+          ],
+          onSearchSite: (_, _) async => const [],
+        );
+        addTearDown(ctrl.dispose);
+
+        ctrl.primeKnownSameSources('老江湖', const [
+          AggregatedSiteSource(
+            siteKey: 'primed',
+            siteName: '已缓存站',
+            vodId: 'p1',
+            vodName: '老江湖',
+            searchMs: 45,
+          ),
+        ]);
+
+        final future = ctrl.loadAllSources('老江湖', 'primed');
+        await slowSearchStarted.future;
+        // 立刻可见已缓存站点，无需等待慢站
+        expect(ctrl.state.sameSourcesLoading, true);
+        expect(
+          ctrl.state.sameSources.any((s) => s.siteKey == 'primed'),
+          true,
+        );
+
+        // 等待快站响应（慢站仍被阻塞），fast 应流式回填至 sameSources
+        for (var i = 0;
+            i < 30 && !ctrl.state.sameSources.any((s) => s.siteKey == 'fast');
+            i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        expect(
+          ctrl.state.sameSources.map((s) => s.siteKey).toSet(),
+          containsAll(['primed', 'fast']),
+        );
+        expect(ctrl.state.sameSourcesLoading, true);
+
+        releaseSlowSearch.complete();
+        await future;
+        expect(ctrl.state.sameSourcesLoading, false);
+        expect(
+          ctrl.state.sameSources.map((s) => s.siteKey).toSet(),
+          {'primed', 'fast', 'slow'},
+        );
+        // 轻量同源发现阶段不得提前拉取重型详情
+        expect(detailRequests, 0);
+      },
+    );
   });
 
   group('VodDetailDialog route wrapping', () {
