@@ -25,6 +25,7 @@ class NativeMpvHost {
       std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel);
   void DetachAndDispose();
   void HideTooltip();
+  void HideMenu(bool notify_dismiss = true);
 
   void HandleMethodCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -69,6 +70,23 @@ class NativeMpvHost {
                    double dpr);
   bool EnsureTooltipWindow();
 
+  struct NativeMenuItem {
+    std::string label;
+    bool enabled = true;
+    bool selected = false;
+  };
+  bool ShowMenu(std::vector<NativeMenuItem> items,
+                int anchor_x,
+                int anchor_y,
+                int anchor_w,
+                int anchor_h,
+                double dpr,
+                double min_width);
+  bool EnsureMenuWindow();
+  void RenderMenu();
+  int HitTestMenu(int x, int y) const;
+  LRESULT HandleMenuMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+
   flutter::EncodableMap PollState();
   flutter::EncodableMap ReadProps();
   flutter::EncodableMap GetTracks();
@@ -89,6 +107,10 @@ class NativeMpvHost {
                                          UINT msg,
                                          WPARAM wp,
                                          LPARAM lp);
+  static LRESULT CALLBACK MenuWndProc(HWND hwnd,
+                                      UINT msg,
+                                      WPARAM wp,
+                                      LPARAM lp);
   LRESULT HandleHostMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
   HWND parent_hwnd_ = nullptr;
@@ -96,7 +118,18 @@ class NativeMpvHost {
   HWND host_hwnd_ = nullptr;
   HWND mpv_hwnd_ = nullptr;
   HWND tooltip_hwnd_ = nullptr;
+  HWND menu_hwnd_ = nullptr;
   HBRUSH black_brush_ = nullptr;
+
+  std::vector<NativeMenuItem> menu_items_;
+  std::vector<RECT> menu_item_rects_;
+  int menu_hovered_idx_ = -1;
+  int menu_pressed_idx_ = -1;
+  int menu_width_ = 0;
+  int menu_height_ = 0;
+  double menu_dpr_ = 1.0;
+  bool menu_visible_ = false;
+  bool menu_tracking_leave_ = false;
 
   HMODULE libmpv_ = nullptr;
   mpv_handle* ctx_ = nullptr;

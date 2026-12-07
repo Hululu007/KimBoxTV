@@ -5,6 +5,22 @@
 
 ---
 
+## v3.18.60
+- **版本**：`3.18.60`
+- **日期**：`2026-12-07`
+- **标题**：倍速菜单改用原生独立分层弹窗并修复提示状态切换导致的菜单跑位问题
+- **背景**：此前控制条上的 `1.0x` 倍速下拉框使用 Flutter `PopupMenuButton`；打开时会推入新路由并触发 `_ModalVideoObscurer` 隐藏原生视频窗口抓帧替换，不仅引起播放画面短暂冻结抖动，且 `KimTooltip` 在 `enabled` 状态切换时改变了包裹树结构导致 `PopupMenuButton` 锚点失效跑位至左上角 `(8, 8)`。
+- **改动**：
+  - **稳定 `KimTooltip` 组件树结构（`lib/ui/widgets/common_widgets.dart`）**：
+    - 始终保留同一层 `Tooltip(..., triggerMode: nativeActive ? TooltipTriggerMode.manual : null)` 结构，状态切换不再卸载重建内部 `PopupMenuButton` 等有状态子控件，彻底消除 Flutter 弹窗模式下的左上角跑位风险。
+  - **原生直出独立分层菜单窗口（`windows/runner/native_mpv_host.h` / `.cpp`、`windows/runner/flutter_window.cpp`、`lib/core/mpv_player_service.dart`、`lib/ui/player_view.dart`）**：
+    - 在 `NativeMpvHost` 新增 `showMenu` / `hideMenu` 及 `onMenuSelected` / `onMenuDismissed` 回调，使用带 `WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` 的独立分层窗口 `menu_hwnd_` 在倍速按钮正上方精准渲染菜单项（含当前倍速红底高亮与鼠标悬停白框），支持点击选定、点击空白或视频区关闭、按 `Esc` 优先关闭以及失焦/最小化/移动自动收起；
+    - 全程不推入 Flutter 路由、不隐藏原生视频 `HWND`，呼出与收起倍速菜单时视频保持零卡顿、零抖动连续播放。
+- **验证**：在 `test/widget_test.dart` 新增倍速 `KimDropdown` 测试（验证原生模式调用 `showMenu` 且坐标位于右下按钮上方、`videoObscured == false`、`Esc` 收起菜单、`onMenuSelected` 生效，以及非原生模式 `PopupMenu` 仍正确锚定右侧而不跑位）；`dart analyze` 与 `flutter test` 全通过。
+- **已知边界 / 回滚方式**：原生分层下拉菜单仅在原生直出起播且控制条激活期间启用；纹理模式及设置弹窗继续使用稳定后的 Flutter 菜单；回滚本提交即可恢复。
+
+---
+
 ## v3.18.59
 - **版本**：`3.18.59`
 - **日期**：`2026-12-07`

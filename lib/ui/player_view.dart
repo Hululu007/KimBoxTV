@@ -84,6 +84,9 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   int _obscureSeq = 0;
   Timer? _obscureTimer;
   Object? _activeNativeTooltipOwner;
+  Object? _activeNativeMenuOwner;
+  Object? _suppressedNativeMenuOwner;
+  DateTime _suppressNativeMenuUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   void _showNativeTooltip(
     Object owner,
@@ -91,6 +94,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     Rect physicalRect,
     double dpr,
   ) {
+    if (_mpv.isNativeMenuVisible) return;
     _activeNativeTooltipOwner = owner;
     unawaited(_mpv.showNativeTooltip(
       text: message,
@@ -108,6 +112,45 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   void _clearNativeTooltip() {
     _activeNativeTooltipOwner = null;
     unawaited(_mpv.hideNativeTooltip());
+  }
+
+  void _clearNativeOverlaysForUi() {
+    _clearNativeTooltip();
+    _activeNativeMenuOwner = null;
+    unawaited(_mpv.hideNativeMenu());
+  }
+
+  bool _shouldSuppressNativeMenuOpen(Object owner) {
+    if (!identical(_suppressedNativeMenuOwner, owner)) return false;
+    _suppressedNativeMenuOwner = null;
+    return DateTime.now().isBefore(_suppressNativeMenuUntil);
+  }
+
+  Future<int?> _showNativeMenu(
+    Object owner,
+    List<NativeMenuOption> items,
+    Rect physicalRect,
+    double dpr,
+    double minWidth,
+  ) async {
+    _clearNativeTooltip();
+    _activeNativeMenuOwner = owner;
+    _barHideTimer?.cancel();
+    try {
+      return await _mpv.showNativeMenu(
+        items: items,
+        physicalRect: physicalRect,
+        dpr: dpr,
+        minWidth: minWidth,
+      );
+    } finally {
+      if (identical(_activeNativeMenuOwner, owner)) {
+        _activeNativeMenuOwner = null;
+      }
+      if (mounted && context.mounted) {
+        _showBars();
+      }
+    }
   }
 
   @override
@@ -166,7 +209,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   }
 
   void _handleVideoObscureBegin() {
-    _clearNativeTooltip();
+    _clearNativeOverlaysForUi();
     final seq = ++_obscureSeq;
     _obscureTimer?.cancel();
     if (!mounted || !context.mounted) return;
@@ -226,6 +269,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     _mpv.onNativeDoubleTap = null;
     _mpv.onNativeMouseMove = null;
     _activeNativeTooltipOwner = null;
+    _activeNativeMenuOwner = null;
     unawaited(_mpv.clearNativeOverlays());
     unawaited(_mpv.setNativeViewport(visible: false));
     _playerFocus.dispose();
@@ -247,12 +291,17 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       _barHideTimer = Timer(const Duration(milliseconds: 2500), () {
         if (!mounted || !context.mounted) return;
         final cur = ref.read(appControllerProvider);
-        if (!cur.isFullscreen || cur.mpv.paused || cur.videoObscured) return;
+        if (!cur.isFullscreen ||
+            cur.mpv.paused ||
+            cur.videoObscured ||
+            _mpv.isNativeMenuVisible) {
+          return;
+        }
         setState(() {
           _barsVisible = false;
           _hideCursor = true;
         });
-        _clearNativeTooltip();
+        _clearNativeOverlaysForUi();
       });
     }
   }
@@ -277,7 +326,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     }
     _modalOpen = true;
     _barHideTimer?.cancel();
-    _clearNativeTooltip();
+    _clearNativeOverlaysForUi();
     try {
       final item = VideoItem(
         vodId: detail.vodId,
@@ -306,7 +355,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     if (_modalOpen || !mounted || !context.mounted) return;
     _modalOpen = true;
     _barHideTimer?.cancel();
-    _clearNativeTooltip();
+    _clearNativeOverlaysForUi();
     try {
       await showPlayerSettingsModal(context);
     } finally {
@@ -417,6 +466,12 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.escape) {
+      if (_mpv.isNativeMenuVisible) {
+        _activeNativeMenuOwner = null;
+        unawaited(_mpv.hideNativeMenu());
+        _showBars();
+        return KeyEventResult.handled;
+      }
       if (st.isFullscreen) {
         ctrl.setFullscreen(false);
       } else {
@@ -445,9 +500,21 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       }
     });
 
-    return Focus(
-      focusNode: _playerFocus,
-      autofocus: true,
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) {
+        if (_mpv.isNativeMenuVisible) {
+          _suppressedNativeMenuOwner = _activeNativeMenuOwner;
+          _suppressNativeMenuUntil =
+              DateTime.now().add(const Duration(milliseconds: 240));
+          _activeNativeMenuOwner = null;
+          unawaited(_mpv.hideNativeMenu());
+          _showBars();
+        }
+      },
+      child: Focus(
+        focusNode: _playerFocus,
+        autofocus: true,
       onKeyEvent: _handleKey,
       child: MouseRegion(
         cursor: (st.isFullscreen && _hideCursor)
@@ -568,6 +635,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -589,7 +657,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         box.size.height > 1;
 
     if (!showNative) {
-      _clearNativeTooltip();
+      _clearNativeOverlaysForUi();
       unawaited(mpv.setNativeViewport(visible: false));
       return;
     }
@@ -829,15 +897,17 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         ? ((pos + st.mpv.cacheDuration) / dur).clamp(0.0, 1.0)
         : 0.0;
 
-    final nativeTooltipActive = st.renderEngine == 'native' &&
+    final nativeOverlayActive = st.renderEngine == 'native' &&
         st.playerOpen &&
         ctrl.mpvService.isPlaybackStarted &&
         !st.videoObscured;
 
-    return NativeTooltipScope(
-      enabled: nativeTooltipActive,
+    return NativeOverlayScope(
+      enabled: nativeOverlayActive,
       onShow: _showNativeTooltip,
       onHide: _hideNativeTooltip,
+      onShowMenu: _showNativeMenu,
+      shouldSuppressMenuOpen: _shouldSuppressNativeMenuOpen,
       child: Container(
       height: 54,
       padding: const EdgeInsets.symmetric(horizontal: 16),

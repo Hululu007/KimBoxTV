@@ -4966,6 +4966,107 @@ void main() {
       expect(nativeCalls.any((c) => c.method == 'showTooltip'), isFalse);
       expect(find.text('播放设置与功能 (S)'), findsOneWidget);
     });
+
+    testWidgets(
+        'PlayerView delegates speed KimDropdown to native showMenu without obscuring video and preserves Flutter PopupMenu position fallback',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final nativeCalls = <({String method, Object? args})>[];
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async {
+        nativeCalls.add((method: call.method, args: call.arguments));
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final spy = _UpdateSpyController();
+      spy.mpvService.debugSetPlaybackStarted(true);
+      spy.state = spy.state.copyWith(
+        playerOpen: true,
+        renderEngine: 'native',
+        mpv: const MpvStateSnapshot(speed: 1.0),
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: PlayerView())),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('1.0x'));
+      await tester.pump();
+
+      final showMenuCalls =
+          nativeCalls.where((c) => c.method == 'showMenu').toList();
+      expect(showMenuCalls.length, 1);
+      final args = showMenuCalls.first.args! as Map;
+      expect((args['x'] as num) > 900, isTrue);
+      expect((args['y'] as num) > 650, isTrue);
+      final items = args['items'] as List;
+      expect(items.length, 6);
+      expect((items[2] as Map)['selected'], isTrue);
+      // 不触发视频遮罩（不产生画面冻结/抖动）
+      expect(spy.state.videoObscured, isFalse);
+      expect(spy.mpvService.isNativeMenuVisible, isTrue);
+
+      // Esc 优先关闭原生菜单而不退出播放器
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(spy.state.playerOpen, isTrue);
+      expect(spy.mpvService.isNativeMenuVisible, isFalse);
+      expect(nativeCalls.any((c) => c.method == 'hideMenu'), isTrue);
+
+      // 再次点击 1.0x 并模拟原生菜单选中 1.5x (index 4)
+      nativeCalls.clear();
+      await tester.tap(find.text('1.0x'));
+      await tester.pump();
+      expect(spy.mpvService.isNativeMenuVisible, isTrue);
+
+      final codec = const StandardMethodCodec();
+      final msg = codec.encodeMethodCall(
+        const MethodCall('onMenuSelected', {'index': 4}),
+      );
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage('kimbox/native_mpv', msg, (_) {});
+      await tester.pump();
+      expect(spy.mpvService.isNativeMenuVisible, isFalse);
+      expect(
+        nativeCalls.any(
+          (c) =>
+              c.method == 'setRate' &&
+              ((c.args as Map)['rate'] as num) == 1.5,
+        ),
+        isTrue,
+      );
+
+      // 非原生起播状态回退 Flutter PopupMenu 时，菜单锚定在右侧 1.0x 上方（不跑位到左上角）
+      nativeCalls.clear();
+      spy.mpvService.debugSetPlaybackStarted(false);
+      spy.state = spy.state.copyWith(videoObscureCount: 1);
+      await tester.pump();
+      await tester.tap(find.text('1.0x'));
+      await tester.pumpAndSettle();
+      expect(nativeCalls.any((c) => c.method == 'showMenu'), isFalse);
+      final rateFinder = find.text('0.5x');
+      expect(rateFinder, findsOneWidget);
+      final menuPos = tester.getTopLeft(rateFinder);
+      expect(menuPos.dx > 900, isTrue);
+      expect(menuPos.dy > 400, isTrue);
+    });
   });
 }
 

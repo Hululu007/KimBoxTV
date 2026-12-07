@@ -97,22 +97,26 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_ACTIVATEAPP:
       if (!wparam && native_mpv_host_) {
         native_mpv_host_->HideTooltip();
+        native_mpv_host_->HideMenu(true);
       }
       break;
     case WM_SHOWWINDOW:
       if (!wparam && native_mpv_host_) {
         native_mpv_host_->HideTooltip();
+        native_mpv_host_->HideMenu(true);
       }
       break;
     case WM_SIZE:
       if (wparam == SIZE_MINIMIZED && native_mpv_host_) {
         native_mpv_host_->HideTooltip();
+        native_mpv_host_->HideMenu(true);
       }
       break;
     case WM_ENTERSIZEMOVE:
     case WM_MOVE:
       if (native_mpv_host_) {
         native_mpv_host_->HideTooltip();
+        native_mpv_host_->HideMenu(true);
       }
       break;
     case WM_FONTCHANGE:

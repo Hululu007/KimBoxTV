@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import 'poster_image_provider.dart';
 
-class NativeTooltipScope extends InheritedWidget {
+typedef NativeMenuOption = ({String label, bool enabled, bool selected});
+
+class NativeOverlayScope extends InheritedWidget {
   final bool enabled;
   final void Function(
     Object owner,
@@ -13,23 +15,35 @@ class NativeTooltipScope extends InheritedWidget {
     double dpr,
   ) onShow;
   final void Function(Object owner) onHide;
+  final Future<int?> Function(
+    Object owner,
+    List<NativeMenuOption> items,
+    Rect physicalRect,
+    double dpr,
+    double minWidth,
+  )? onShowMenu;
+  final bool Function(Object owner)? shouldSuppressMenuOpen;
 
-  const NativeTooltipScope({
+  const NativeOverlayScope({
     super.key,
     required this.enabled,
     required this.onShow,
     required this.onHide,
+    this.onShowMenu,
+    this.shouldSuppressMenuOpen,
     required super.child,
   });
 
-  static NativeTooltipScope? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<NativeTooltipScope>();
+  static NativeOverlayScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NativeOverlayScope>();
 
   @override
-  bool updateShouldNotify(NativeTooltipScope oldWidget) =>
+  bool updateShouldNotify(NativeOverlayScope oldWidget) =>
       enabled != oldWidget.enabled ||
       onShow != oldWidget.onShow ||
-      onHide != oldWidget.onHide;
+      onHide != oldWidget.onHide ||
+      onShowMenu != oldWidget.onShowMenu ||
+      shouldSuppressMenuOpen != oldWidget.shouldSuppressMenuOpen;
 }
 
 class KimTooltip extends StatefulWidget {
@@ -50,15 +64,16 @@ class KimTooltip extends StatefulWidget {
 
 class _KimTooltipState extends State<KimTooltip> {
   final Object _ownerToken = Object();
+  final GlobalKey _childKey = GlobalKey();
   Timer? _hoverTimer;
   bool _hovered = false;
   bool _showing = false;
-  NativeTooltipScope? _scope;
+  NativeOverlayScope? _scope;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final next = NativeTooltipScope.maybeOf(context);
+    final next = NativeOverlayScope.maybeOf(context);
     final prevEnabled = _scope?.enabled ?? false;
     final nextEnabled = next?.enabled ?? false;
     if (prevEnabled && !nextEnabled) {
@@ -123,26 +138,32 @@ class _KimTooltipState extends State<KimTooltip> {
 
   @override
   Widget build(BuildContext context) {
-    final scope = _scope;
-    if (scope == null || !scope.enabled || widget.message.isEmpty) {
-      return Tooltip(message: widget.message, child: widget.child);
-    }
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _cancelAndHide(),
-      child: MouseRegion(
-        opaque: false,
-        onEnter: (_) {
-          _hovered = true;
-          _hoverTimer?.cancel();
-          _hoverTimer = Timer(widget.waitDuration, _showNow);
-        },
-        onExit: (_) {
-          _hovered = false;
-          _cancelAndHide();
-        },
-        child: widget.child,
+    final nativeActive = (_scope?.enabled ?? false) && widget.message.isNotEmpty;
+    final inner = KeyedSubtree(
+      key: _childKey,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _cancelAndHide(),
+        child: MouseRegion(
+          opaque: false,
+          onEnter: (_) {
+            _hovered = true;
+            if (nativeActive) {
+              _hoverTimer?.cancel();
+              _hoverTimer = Timer(widget.waitDuration, _showNow);
+            }
+          },
+          onExit: (_) {
+            _hovered = false;
+            _cancelAndHide();
+          },
+          child: widget.child,
+        ),
       ),
+    );
+    return Tooltip(
+      message: nativeActive ? '' : widget.message,
+      child: inner,
     );
   }
 }
@@ -334,84 +355,136 @@ class KimDropdown<T> extends StatefulWidget {
 }
 
 class _KimDropdownState<T> extends State<KimDropdown<T>> {
+  final Object _menuOwner = Object();
+  final GlobalKey _triggerKey = GlobalKey();
   bool _hovered = false;
+
+  Future<void> _openNativeMenu(NativeOverlayScope scope) async {
+    final showMenuFn = scope.onShowMenu;
+    if (showMenuFn == null || widget.items.isEmpty) return;
+    if (scope.shouldSuppressMenuOpen?.call(_menuOwner) == true) return;
+    final box = _triggerKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final origin = box.localToGlobal(Offset.zero);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final rect = Rect.fromLTWH(
+      origin.dx * dpr,
+      origin.dy * dpr,
+      box.size.width * dpr,
+      box.size.height * dpr,
+    );
+    widget.onTapOpen?.call();
+    final options = widget.items
+        .map<NativeMenuOption>((item) => (
+              label: item.label,
+              enabled: item.enabled,
+              selected: item.value == widget.value,
+            ))
+        .toList();
+    final pickedIdx = await showMenuFn(
+      _menuOwner,
+      options,
+      rect,
+      dpr,
+      widget.minWidth ?? 0,
+    );
+    if (!mounted || pickedIdx == null) return;
+    if (pickedIdx < 0 || pickedIdx >= widget.items.length) return;
+    final item = widget.items[pickedIdx];
+    if (item.enabled) {
+      widget.onChanged?.call(item.value);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onChanged != null;
+    final scope = NativeOverlayScope.maybeOf(context);
+    final useNativeMenu =
+        (scope?.enabled ?? false) && scope?.onShowMenu != null;
     final currentLabel = widget.items
             .where((e) => e.value == widget.value)
             .firstOrNull
             ?.label ??
         (widget.items.isNotEmpty ? widget.items.first.label : widget.emptyText);
 
+    final triggerPill = AnimatedContainer(
+      key: _triggerKey,
+      duration: const Duration(milliseconds: 120),
+      constraints: BoxConstraints(
+        minWidth: widget.minWidth ?? 0,
+        maxWidth: widget.maxWidth ?? double.infinity,
+      ),
+      padding: widget.padding,
+      decoration: BoxDecoration(
+        color: KimTheme.cardBg,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: KimTheme.border),
+        boxShadow: kimHoverBorderShadow(Colors.white, enabled && _hovered),
+      ),
+      foregroundDecoration:
+          kimHoverBorderForeground(Colors.white, enabled && _hovered),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              currentLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: KimTheme.text,
+                fontSize: widget.fontSize,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          const Icon(Icons.keyboard_arrow_down,
+              size: 16, color: KimTheme.textMuted),
+        ],
+      ),
+    );
+
     final box = MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: PopupMenuButton<T>(
-        enabled: enabled,
-        tooltip: '',
-        color: KimTheme.cardBg,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
-          side: const BorderSide(color: KimTheme.border),
-        ),
-        onOpened: widget.onTapOpen,
-        onSelected: (v) => widget.onChanged?.call(v),
-        itemBuilder: (ctx) {
-          return widget.items.map((item) {
-            final selected = item.value == widget.value;
-            return PopupMenuItem<T>(
-              value: item.value,
-              enabled: item.enabled,
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              child: _KimDropdownItemTile(
-                label: item.label,
-                selected: selected,
-                enabled: item.enabled,
+      child: useNativeMenu
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: enabled ? () => unawaited(_openNativeMenu(scope!)) : null,
+              child: triggerPill,
+            )
+          : PopupMenuButton<T>(
+              enabled: enabled,
+              tooltip: '',
+              color: KimTheme.cardBg,
+              surfaceTintColor: Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(6),
+                side: const BorderSide(color: KimTheme.border),
               ),
-            );
-          }).toList();
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          constraints: BoxConstraints(
-            minWidth: widget.minWidth ?? 0,
-            maxWidth: widget.maxWidth ?? double.infinity,
-          ),
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            color: KimTheme.cardBg,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: KimTheme.border),
-            boxShadow: kimHoverBorderShadow(Colors.white, enabled && _hovered),
-          ),
-          foregroundDecoration:
-              kimHoverBorderForeground(Colors.white, enabled && _hovered),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  currentLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: KimTheme.text,
-                    fontSize: widget.fontSize,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              const Icon(Icons.keyboard_arrow_down,
-                  size: 16, color: KimTheme.textMuted),
-            ],
-          ),
-        ),
-      ),
+              onOpened: widget.onTapOpen,
+              onSelected: (v) => widget.onChanged?.call(v),
+              itemBuilder: (ctx) {
+                return widget.items.map((item) {
+                  final selected = item.value == widget.value;
+                  return PopupMenuItem<T>(
+                    value: item.value,
+                    enabled: item.enabled,
+                    height: 34,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    child: _KimDropdownItemTile(
+                      label: item.label,
+                      selected: selected,
+                      enabled: item.enabled,
+                    ),
+                  );
+                }).toList();
+              },
+              child: triggerPill,
+            ),
     );
 
     if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {

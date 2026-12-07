@@ -15,6 +15,25 @@ namespace {
 constexpr const wchar_t kHostClassName[] = L"KIMBOX_NATIVE_MPV_HOST";
 constexpr const wchar_t kSurfaceClassName[] = L"KIMBOX_NATIVE_MPV_SURFACE";
 constexpr const wchar_t kTooltipClassName[] = L"KIMBOX_NATIVE_TOOLTIP";
+constexpr const wchar_t kMenuClassName[] = L"KIMBOX_NATIVE_MENU";
+
+void AddRoundedRect(Gdiplus::GraphicsPath* path,
+                    float x,
+                    float y,
+                    float w,
+                    float h,
+                    float radius) {
+  const float d = std::min(radius * 2.0f, std::min(w, h));
+  if (d <= 0.1f) {
+    path->AddRectangle(Gdiplus::RectF(x, y, w, h));
+    return;
+  }
+  path->AddArc(x, y, d, d, 180.0f, 90.0f);
+  path->AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
+  path->AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+  path->AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
+  path->CloseFigure();
+}
 
 void EnsureGdiplusInitialized() {
   static std::once_flag once;
@@ -245,6 +264,11 @@ void NativeMpvHost::AttachChannel(
 void NativeMpvHost::DetachAndDispose() {
   channel_.reset();
   HideTooltip();
+  HideMenu(false);
+  if (menu_hwnd_) {
+    ::DestroyWindow(menu_hwnd_);
+    menu_hwnd_ = nullptr;
+  }
   if (tooltip_hwnd_) {
     ::DestroyWindow(tooltip_hwnd_);
     tooltip_hwnd_ = nullptr;
@@ -537,10 +561,23 @@ LRESULT NativeMpvHost::HandleHostMessage(HWND hwnd,
       break;
     }
     case WM_LBUTTONDOWN: {
+      if (menu_visible_) {
+        HideMenu(true);
+        suppress_next_lbutton_up_ = true;
+        if (flutter_hwnd_) ::SetFocus(flutter_hwnd_);
+        return 0;
+      }
       suppress_next_lbutton_up_ = false;
       if (!visible_ || !playback_started_.load()) return 0;
       if (flutter_hwnd_) ::SetFocus(flutter_hwnd_);
       return 0;
+    }
+    case WM_RBUTTONDOWN: {
+      if (menu_visible_) {
+        HideMenu(true);
+        return 0;
+      }
+      break;
     }
     case WM_LBUTTONUP: {
       if (suppress_next_lbutton_up_) {
@@ -559,6 +596,12 @@ LRESULT NativeMpvHost::HandleHostMessage(HWND hwnd,
       return 0;
     }
     case WM_LBUTTONDBLCLK: {
+      if (menu_visible_) {
+        HideMenu(true);
+        suppress_next_lbutton_up_ = true;
+        if (flutter_hwnd_) ::SetFocus(flutter_hwnd_);
+        return 0;
+      }
       suppress_next_lbutton_up_ = true;
       ::KillTimer(hwnd, kTapTimerId);
       if (!visible_ || !playback_started_.load()) return 0;
@@ -635,6 +678,7 @@ void NativeMpvHost::SetViewport(int x,
     }
   } else {
     HideTooltip();
+    HideMenu(true);
     if (host_hwnd_) {
       ::KillTimer(host_hwnd_, kTapTimerId);
       ::ShowWindow(host_hwnd_, SW_HIDE);
@@ -728,6 +772,7 @@ void NativeMpvHost::ApplyHwdec(const std::string& mode) {
 
 void NativeMpvHost::StopPlayback() {
   HideTooltip();
+  HideMenu(true);
   {
     std::lock_guard<std::mutex> lock(mpv_mu_);
     media_gen_.fetch_add(1);
@@ -986,13 +1031,8 @@ void NativeMpvHost::ShowTooltip(const std::string& text,
     const float ry = 0.5f;
     const float rw = static_cast<float>(tip_w) - 1.0f;
     const float rh = static_cast<float>(tip_h) - 1.0f;
-    const float d = std::min(radius * 2.0f, std::min(rw, rh));
     Gdiplus::GraphicsPath path;
-    path.AddArc(rx, ry, d, d, 180.0f, 90.0f);
-    path.AddArc(rx + rw - d, ry, d, d, 270.0f, 90.0f);
-    path.AddArc(rx + rw - d, ry + rh - d, d, d, 0.0f, 90.0f);
-    path.AddArc(rx, ry + rh - d, d, d, 90.0f, 90.0f);
-    path.CloseFigure();
+    AddRoundedRect(&path, rx, ry, rw, rh, radius);
 
     Gdiplus::SolidBrush bg(Gdiplus::Color(238, 24, 28, 34));
     Gdiplus::Pen border(Gdiplus::Color(255, 48, 54, 61), 1.0f);
@@ -1030,6 +1070,398 @@ void NativeMpvHost::ShowTooltip(const std::string& text,
   ::DeleteObject(dib);
   ::DeleteDC(mem_dc);
   ::ReleaseDC(nullptr, screen_dc);
+}
+
+LRESULT CALLBACK NativeMpvHost::MenuWndProc(HWND hwnd,
+                                            UINT msg,
+                                            WPARAM wp,
+                                            LPARAM lp) {
+  if (msg == WM_NCCREATE) {
+    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+    auto* self = static_cast<NativeMpvHost*>(cs->lpCreateParams);
+    ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    return TRUE;
+  }
+  auto* self = reinterpret_cast<NativeMpvHost*>(
+      ::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (self) {
+    return self->HandleMenuMessage(hwnd, msg, wp, lp);
+  }
+  return ::DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool NativeMpvHost::EnsureMenuWindow() {
+  if (menu_hwnd_) return true;
+  if (!parent_hwnd_) return false;
+  EnsureGdiplusInitialized();
+
+  static bool menu_registered = false;
+  if (!menu_registered) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = NativeMpvHost::MenuWndProc;
+    wc.hInstance = ::GetModuleHandleW(nullptr);
+    wc.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kMenuClassName;
+    ::RegisterClassW(&wc);
+    menu_registered = true;
+  }
+
+  menu_hwnd_ = ::CreateWindowExW(
+      WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kMenuClassName, L"",
+      WS_POPUP, 0, 0, 1, 1, parent_hwnd_, nullptr, ::GetModuleHandleW(nullptr),
+      this);
+  return menu_hwnd_ != nullptr;
+}
+
+int NativeMpvHost::HitTestMenu(int x, int y) const {
+  POINT pt{x, y};
+  for (size_t i = 0; i < menu_item_rects_.size(); ++i) {
+    if (::PtInRect(&menu_item_rects_[i], pt)) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
+void NativeMpvHost::HideMenu(bool notify_dismiss) {
+  const bool was_visible = menu_visible_;
+  menu_visible_ = false;
+  menu_hovered_idx_ = -1;
+  menu_pressed_idx_ = -1;
+  menu_tracking_leave_ = false;
+  if (menu_hwnd_ && ::IsWindowVisible(menu_hwnd_)) {
+    ::ShowWindow(menu_hwnd_, SW_HIDE);
+  }
+  if (was_visible && notify_dismiss && channel_) {
+    channel_->InvokeMethod("onMenuDismissed", nullptr);
+  }
+}
+
+void NativeMpvHost::RenderMenu() {
+  if (!menu_hwnd_ || menu_width_ <= 0 || menu_height_ <= 0 ||
+      menu_items_.empty()) {
+    return;
+  }
+
+  const float scale = static_cast<float>(std::max(1.0, menu_dpr_));
+  const float radius = 6.0f * scale;
+  const float item_radius = 5.0f * scale;
+  const float font_px = 13.0f * scale;
+  const float item_pad_x = 10.0f * scale;
+  const float border_w = std::max(1.0f, 1.5f * scale);
+
+  std::unique_ptr<Gdiplus::FontFamily> family =
+      std::make_unique<Gdiplus::FontFamily>(L"Microsoft YaHei UI");
+  if (!family->IsAvailable()) {
+    family = std::make_unique<Gdiplus::FontFamily>(L"Microsoft YaHei");
+  }
+  const Gdiplus::FontFamily* use_family =
+      family->IsAvailable() ? family.get()
+                            : Gdiplus::FontFamily::GenericSansSerif();
+  Gdiplus::Font regular_font(use_family, font_px, Gdiplus::FontStyleRegular,
+                             Gdiplus::UnitPixel);
+  Gdiplus::Font bold_font(use_family, font_px, Gdiplus::FontStyleBold,
+                          Gdiplus::UnitPixel);
+
+  Gdiplus::StringFormat fmt;
+  fmt.SetAlignment(Gdiplus::StringAlignmentNear);
+  fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+  fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+  fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+  HDC screen_dc = ::GetDC(nullptr);
+  HDC mem_dc = ::CreateCompatibleDC(screen_dc);
+  BITMAPINFO bi{};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = menu_width_;
+  bi.bmiHeader.biHeight = -menu_height_;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+  void* bits = nullptr;
+  HBITMAP dib =
+      ::CreateDIBSection(mem_dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!dib || !bits) {
+    if (dib) ::DeleteObject(dib);
+    ::DeleteDC(mem_dc);
+    ::ReleaseDC(nullptr, screen_dc);
+    return;
+  }
+  std::memset(bits, 0,
+              static_cast<size_t>(menu_width_) *
+                  static_cast<size_t>(menu_height_) * 4);
+  HGDIOBJ old_bmp = ::SelectObject(mem_dc, dib);
+
+  {
+    Gdiplus::Bitmap bmp(menu_width_, menu_height_, menu_width_ * 4,
+                        PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
+    Gdiplus::Graphics g(&bmp);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+
+    Gdiplus::GraphicsPath card_path;
+    AddRoundedRect(&card_path, 0.5f, 0.5f,
+                   static_cast<float>(menu_width_) - 1.0f,
+                   static_cast<float>(menu_height_) - 1.0f, radius);
+    Gdiplus::SolidBrush card_bg(Gdiplus::Color(246, 27, 31, 36));
+    Gdiplus::Pen card_border(Gdiplus::Color(255, 44, 50, 57), 1.0f);
+    g.FillPath(&card_bg, &card_path);
+    g.DrawPath(&card_border, &card_path);
+
+    for (size_t i = 0; i < menu_items_.size() && i < menu_item_rects_.size();
+         ++i) {
+      const auto& item = menu_items_[i];
+      const RECT& rc = menu_item_rects_[i];
+      const bool hovered = (static_cast<int>(i) == menu_hovered_idx_) && item.enabled;
+
+      const float ix = static_cast<float>(rc.left);
+      const float iy = static_cast<float>(rc.top);
+      const float iw = static_cast<float>(rc.right - rc.left);
+      const float ih = static_cast<float>(rc.bottom - rc.top);
+
+      if (item.selected || hovered) {
+        Gdiplus::GraphicsPath item_path;
+        AddRoundedRect(&item_path, ix + 0.5f, iy + 0.5f, iw - 1.0f, ih - 1.0f,
+                       item_radius);
+        if (item.selected) {
+          Gdiplus::SolidBrush sel_bg(Gdiplus::Color(255, 229, 9, 20));
+          g.FillPath(&sel_bg, &item_path);
+        } else {
+          Gdiplus::SolidBrush hover_bg(Gdiplus::Color(22, 255, 255, 255));
+          g.FillPath(&hover_bg, &item_path);
+        }
+        if (hovered) {
+          Gdiplus::Pen hover_border(Gdiplus::Color(255, 255, 255, 255), border_w);
+          g.DrawPath(&hover_border, &item_path);
+        }
+      }
+
+      const std::wstring wlabel = Utf8ToWide(item.label);
+      const Gdiplus::Color text_color = !item.enabled
+          ? Gdiplus::Color(255, 122, 135, 148)
+          : ((item.selected || hovered)
+                 ? Gdiplus::Color(255, 255, 255, 255)
+                 : Gdiplus::Color(255, 230, 237, 243));
+      Gdiplus::SolidBrush fg(text_color);
+      Gdiplus::RectF text_rc(ix + item_pad_x, iy,
+                             std::max(10.0f, iw - 2.0f * item_pad_x), ih);
+      g.DrawString(wlabel.c_str(), static_cast<INT>(wlabel.size()),
+                   item.selected ? &bold_font : &regular_font, text_rc, &fmt,
+                   &fg);
+    }
+    g.Flush();
+  }
+
+  POINT src_pt{0, 0};
+  SIZE sz{menu_width_, menu_height_};
+  BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+  ::UpdateLayeredWindow(menu_hwnd_, screen_dc, nullptr, &sz, mem_dc, &src_pt, 0,
+                        &blend, ULW_ALPHA);
+
+  ::SelectObject(mem_dc, old_bmp);
+  ::DeleteObject(dib);
+  ::DeleteDC(mem_dc);
+  ::ReleaseDC(nullptr, screen_dc);
+}
+
+bool NativeMpvHost::ShowMenu(std::vector<NativeMenuItem> items,
+                             int anchor_x,
+                             int anchor_y,
+                             int anchor_w,
+                             int anchor_h,
+                             double dpr,
+                             double min_width) {
+  if (items.empty() || !visible_ || !EnsureMenuWindow()) {
+    HideMenu(false);
+    return false;
+  }
+
+  HideTooltip();
+
+  HWND coord_hwnd = flutter_hwnd_ ? flutter_hwnd_ : parent_hwnd_;
+  RECT client_rc{};
+  if (!::GetClientRect(coord_hwnd, &client_rc)) {
+    HideMenu(false);
+    return false;
+  }
+  POINT client_tl{client_rc.left, client_rc.top};
+  POINT client_br{client_rc.right, client_rc.bottom};
+  ::ClientToScreen(coord_hwnd, &client_tl);
+  ::ClientToScreen(coord_hwnd, &client_br);
+
+  POINT anchor_tl{anchor_x, anchor_y};
+  POINT anchor_br{anchor_x + std::max(1, anchor_w),
+                  anchor_y + std::max(1, anchor_h)};
+  ::ClientToScreen(coord_hwnd, &anchor_tl);
+  ::ClientToScreen(coord_hwnd, &anchor_br);
+
+  const float scale = static_cast<float>(std::max(1.0, dpr));
+  const float outer_pad = 6.0f * scale;
+  const float row_h = 30.0f * scale;
+  const float row_gap = 2.0f * scale;
+  const float item_pad_x = 10.0f * scale;
+  const float font_px = 13.0f * scale;
+  const int gap = static_cast<int>(std::lround(6.0f * scale));
+  const int margin = static_cast<int>(std::lround(8.0f * scale));
+
+  std::unique_ptr<Gdiplus::FontFamily> family =
+      std::make_unique<Gdiplus::FontFamily>(L"Microsoft YaHei UI");
+  if (!family->IsAvailable()) {
+    family = std::make_unique<Gdiplus::FontFamily>(L"Microsoft YaHei");
+  }
+  const Gdiplus::FontFamily* use_family =
+      family->IsAvailable() ? family.get()
+                            : Gdiplus::FontFamily::GenericSansSerif();
+  Gdiplus::Font bold_font(use_family, font_px, Gdiplus::FontStyleBold,
+                          Gdiplus::UnitPixel);
+  Gdiplus::StringFormat fmt;
+  fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+  float max_label_w = 0.0f;
+  {
+    Gdiplus::Bitmap probe(1, 1, PixelFormat32bppPARGB);
+    Gdiplus::Graphics mg(&probe);
+    mg.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+    for (const auto& item : items) {
+      const std::wstring wlabel = Utf8ToWide(item.label);
+      Gdiplus::RectF measured;
+      mg.MeasureString(wlabel.c_str(), static_cast<INT>(wlabel.size()),
+                       &bold_font, Gdiplus::PointF(0, 0), &fmt, &measured);
+      if (measured.Width > max_label_w) {
+        max_label_w = measured.Width;
+      }
+    }
+  }
+
+  const float requested_min_w =
+      std::max(static_cast<float>(anchor_br.x - anchor_tl.x),
+               static_cast<float>(min_width) * scale);
+  const float content_w = std::max(
+      std::max(72.0f * scale, requested_min_w - 2.0f * outer_pad),
+      max_label_w + 2.0f * item_pad_x + 8.0f * scale);
+  const int max_win_w = std::max(100, static_cast<int>(client_br.x - client_tl.x) - 2 * margin);
+  const int menu_w = std::min(
+      max_win_w,
+      static_cast<int>(std::ceil(content_w + 2.0f * outer_pad)) + 2);
+  const int row_h_px = std::max(24, static_cast<int>(std::lround(row_h)));
+  const int row_gap_px = std::max(1, static_cast<int>(std::lround(row_gap)));
+  const int pad_px = std::max(4, static_cast<int>(std::lround(outer_pad)));
+  const int menu_h =
+      2 * pad_px + 2 +
+      static_cast<int>(items.size()) * row_h_px +
+      std::max(0, static_cast<int>(items.size()) - 1) * row_gap_px;
+
+  menu_items_ = std::move(items);
+  menu_item_rects_.clear();
+  menu_item_rects_.reserve(menu_items_.size());
+  for (size_t i = 0; i < menu_items_.size(); ++i) {
+    const int top =
+        1 + pad_px + static_cast<int>(i) * (row_h_px + row_gap_px);
+    RECT rc{1 + pad_px, top, menu_w - 1 - pad_px, top + row_h_px};
+    menu_item_rects_.push_back(rc);
+  }
+  menu_width_ = menu_w;
+  menu_height_ = menu_h;
+  menu_dpr_ = dpr;
+  menu_hovered_idx_ = -1;
+  menu_pressed_idx_ = -1;
+  menu_tracking_leave_ = false;
+  menu_visible_ = true;
+
+  const int anchor_cx = (anchor_tl.x + anchor_br.x) / 2;
+  const int client_cx = (client_tl.x + client_br.x) / 2;
+  const int min_x = client_tl.x + margin;
+  const int max_x = std::max(min_x, static_cast<int>(client_br.x) - menu_w - margin);
+  const int preferred_x =
+      (anchor_cx > client_cx) ? (anchor_br.x - menu_w) : anchor_tl.x;
+  const int dst_x = std::clamp(preferred_x, min_x, max_x);
+  int dst_y = anchor_tl.y - menu_h - gap;
+  if (dst_y < client_tl.y + margin) {
+    dst_y = std::min(static_cast<int>(client_br.y) - menu_h - margin,
+                     static_cast<int>(anchor_br.y) + gap);
+  }
+
+  RenderMenu();
+  ::SetWindowPos(menu_hwnd_, HWND_TOP, dst_x, dst_y, menu_w, menu_h,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  return true;
+}
+
+LRESULT NativeMpvHost::HandleMenuMessage(HWND hwnd,
+                                         UINT msg,
+                                         WPARAM wp,
+                                         LPARAM lp) {
+  switch (msg) {
+    case WM_MOUSEACTIVATE:
+      return MA_NOACTIVATE;
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_SETCURSOR: {
+      if (LOWORD(lp) == HTCLIENT) {
+        const bool hand = menu_hovered_idx_ >= 0 &&
+                          menu_hovered_idx_ < static_cast<int>(menu_items_.size()) &&
+                          menu_items_[menu_hovered_idx_].enabled;
+        ::SetCursor(::LoadCursorW(nullptr, hand ? IDC_HAND : IDC_ARROW));
+        return TRUE;
+      }
+      break;
+    }
+    case WM_MOUSEMOVE: {
+      if (!menu_tracking_leave_) {
+        TRACKMOUSEEVENT tme{};
+        tme.cbSize = sizeof(tme);
+        tme.dwFlags = TME_LEAVE;
+        tme.hwndTrack = hwnd;
+        ::TrackMouseEvent(&tme);
+        menu_tracking_leave_ = true;
+      }
+      const int x = static_cast<int>(static_cast<short>(LOWORD(lp)));
+      const int y = static_cast<int>(static_cast<short>(HIWORD(lp)));
+      const int next_hover = HitTestMenu(x, y);
+      if (next_hover != menu_hovered_idx_) {
+        menu_hovered_idx_ = next_hover;
+        RenderMenu();
+      }
+      return 0;
+    }
+    case WM_MOUSELEAVE: {
+      menu_tracking_leave_ = false;
+      if (menu_hovered_idx_ != -1 || menu_pressed_idx_ != -1) {
+        menu_hovered_idx_ = -1;
+        menu_pressed_idx_ = -1;
+        RenderMenu();
+      }
+      return 0;
+    }
+    case WM_LBUTTONDOWN: {
+      const int x = static_cast<int>(static_cast<short>(LOWORD(lp)));
+      const int y = static_cast<int>(static_cast<short>(HIWORD(lp)));
+      menu_pressed_idx_ = HitTestMenu(x, y);
+      return 0;
+    }
+    case WM_LBUTTONUP: {
+      const int x = static_cast<int>(static_cast<short>(LOWORD(lp)));
+      const int y = static_cast<int>(static_cast<short>(HIWORD(lp)));
+      const int idx = HitTestMenu(x, y);
+      const int pressed = menu_pressed_idx_;
+      menu_pressed_idx_ = -1;
+      if (idx >= 0 && idx == pressed &&
+          idx < static_cast<int>(menu_items_.size()) &&
+          menu_items_[idx].enabled) {
+        HideMenu(false);
+        if (channel_) {
+          flutter::EncodableMap payload;
+          payload[flutter::EncodableValue("index")] =
+              flutter::EncodableValue(idx);
+          channel_->InvokeMethod(
+              "onMenuSelected",
+              std::make_unique<flutter::EncodableValue>(std::move(payload)));
+        }
+      }
+      return 0;
+    }
+  }
+  return ::DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 std::string NativeMpvHost::GetPropString(const char* name) {
@@ -1434,6 +1866,42 @@ void NativeMpvHost::HandleMethodCall(
   }
   if (method == "hideTooltip") {
     HideTooltip();
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+  if (method == "showMenu") {
+    std::vector<NativeMenuItem> items;
+    if (args) {
+      auto it = args->find(flutter::EncodableValue("items"));
+      if (it != args->end()) {
+        if (const auto* list =
+                std::get_if<flutter::EncodableList>(&it->second)) {
+          for (const auto& entry : *list) {
+            const auto* m = std::get_if<flutter::EncodableMap>(&entry);
+            if (!m) continue;
+            NativeMenuItem item;
+            GetStringArg(m, "label", &item.label);
+            GetBoolArg(m, "enabled", &item.enabled);
+            GetBoolArg(m, "selected", &item.selected);
+            items.push_back(std::move(item));
+          }
+        }
+      }
+    }
+    int x = 0, y = 0, w = 1, h = 1;
+    double dpr = 1.0, min_w = 0.0;
+    GetIntArg(args, "x", &x);
+    GetIntArg(args, "y", &y);
+    GetIntArg(args, "w", &w);
+    GetIntArg(args, "h", &h);
+    GetDoubleArg(args, "dpr", &dpr);
+    GetDoubleArg(args, "minWidth", &min_w);
+    const bool shown = ShowMenu(std::move(items), x, y, w, h, dpr, min_w);
+    result->Success(flutter::EncodableValue(shown));
+    return;
+  }
+  if (method == "hideMenu") {
+    HideMenu(false);
     result->Success(flutter::EncodableValue(true));
     return;
   }

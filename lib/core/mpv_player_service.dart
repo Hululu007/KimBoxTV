@@ -173,6 +173,8 @@ class MpvPlayerService {
   bool? _lastViewportHideCursor;
   final Map<int, String> _lastOsdData = {};
   String? _lastNativeTooltipText;
+  bool _nativeMenuVisible = false;
+  Completer<int?>? _nativeMenuCompleter;
 
   VoidCallback? onNativeTap;
   VoidCallback? onNativeDoubleTap;
@@ -180,6 +182,16 @@ class MpvPlayerService {
 
   bool get isNativeEngine => _renderEngine == 'native';
   bool get isPlaybackStarted => _playbackStarted;
+  bool get isNativeMenuVisible => _nativeMenuVisible;
+
+  void _completeNativeMenu(int? pickedIndex) {
+    _nativeMenuVisible = false;
+    final comp = _nativeMenuCompleter;
+    _nativeMenuCompleter = null;
+    if (comp != null && !comp.isCompleted) {
+      comp.complete(pickedIndex);
+    }
+  }
 
   @visibleForTesting
   void debugSetPlaybackStarted(bool started) => _playbackStarted = started;
@@ -273,6 +285,11 @@ class MpvPlayerService {
         case 'onEndFile':
           _nativeEndSignaled = true;
           _nativeEndReason = (call.arguments as num?)?.toInt();
+        case 'onMenuSelected':
+          final idx = (call.arguments as Map?)?['index'];
+          _completeNativeMenu(idx is num ? idx.toInt() : null);
+        case 'onMenuDismissed':
+          _completeNativeMenu(null);
       }
       return null;
     });
@@ -420,6 +437,7 @@ class MpvPlayerService {
     _lastViewportHideCursor = hideCursor;
     if (!visible) {
       _lastNativeTooltipText = null;
+      _completeNativeMenu(null);
     }
     try {
       await _nativeChannel.invokeMethod('setViewport', {
@@ -455,12 +473,61 @@ class MpvPlayerService {
 
   Future<void> clearNativeOverlays() async {
     _lastNativeTooltipText = null;
+    _completeNativeMenu(null);
     if (!isNativeEngine) return;
     for (final id in const [1, 2, 3]) {
       await setNativeOsdOverlay(id, '');
     }
     try {
       await _nativeChannel.invokeMethod('hideTooltip');
+      await _nativeChannel.invokeMethod('hideMenu');
+    } catch (_) {}
+  }
+
+  Future<int?> showNativeMenu({
+    required List<({String label, bool enabled, bool selected})> items,
+    required Rect physicalRect,
+    required double dpr,
+    double minWidth = 0,
+  }) async {
+    _completeNativeMenu(null);
+    if (!isNativeEngine || items.isEmpty) return null;
+    _ensureNativeHandler();
+    _lastNativeTooltipText = null;
+    final comp = Completer<int?>();
+    _nativeMenuCompleter = comp;
+    _nativeMenuVisible = true;
+    try {
+      final res = await _nativeChannel.invokeMethod<dynamic>('showMenu', {
+        'items': items
+            .map((e) => {
+                  'label': e.label,
+                  'enabled': e.enabled,
+                  'selected': e.selected,
+                })
+            .toList(),
+        'x': physicalRect.left.round(),
+        'y': physicalRect.top.round(),
+        'w': math.max(1, physicalRect.width.round()),
+        'h': math.max(1, physicalRect.height.round()),
+        'dpr': dpr,
+        'minWidth': minWidth,
+      });
+      if (res == false) {
+        _completeNativeMenu(null);
+      }
+    } catch (_) {
+      _completeNativeMenu(null);
+    }
+    return comp.future;
+  }
+
+  Future<void> hideNativeMenu() async {
+    final hadMenu = _nativeMenuVisible || _nativeMenuCompleter != null;
+    _completeNativeMenu(null);
+    if (!hadMenu || !isNativeEngine) return;
+    try {
+      await _nativeChannel.invokeMethod('hideMenu');
     } catch (_) {}
   }
 
