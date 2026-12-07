@@ -285,7 +285,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       final mq = MediaQuery.sizeOf(context);
       final dpr = MediaQuery.devicePixelRatioOf(context);
       final width = math.min(mq.width - 48, 700.0);
-      final height = math.min(mq.height - 48, 470.0);
+      final height = math.min(mq.height - 48, 380.0);
       await _ctrl.openNativeModal(
         'settings',
         width: width,

@@ -492,6 +492,15 @@ class OverlayAppControllerProxy extends StateNotifier<AppState>
     } catch (_) {}
   }
 
+  Future<void> modalReady({double? width, double? height}) async {
+    try {
+      await _channel.invokeMethod('modalReady', {
+        if (width != null) 'width': width,
+        if (height != null) 'height': height,
+      });
+    } catch (_) {}
+  }
+
   Future<dynamic> _invokeMain(String op, [Map<String, dynamic>? params]) {
     return _channel.invokeMethod('invokeMain', {
       'op': op,

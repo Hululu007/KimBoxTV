@@ -360,13 +360,8 @@ class _PlayerSettingsCardState extends ConsumerState<PlayerSettingsCard> {
       autofocus: true,
       onKeyEvent: _handleKey,
       child: widget.embeddedInWindow
-          ? Container(
-              decoration: BoxDecoration(
-                color: KimTheme.toolbarBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: KimTheme.border),
-              ),
-              clipBehavior: Clip.antiAlias,
+          ? ColoredBox(
+              color: KimTheme.toolbarBg,
               child: cardContent,
             )
           : Dialog(

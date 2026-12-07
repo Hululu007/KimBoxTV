@@ -32,9 +32,10 @@ class NativeModalHost {
   void HideModal(bool notify_main);
 
  private:
+  static constexpr UINT_PTR kShowFallbackTimerId = 0x7101;
   bool EnsureScrimWindow();
   bool EnsureOverlayCreated(int init_w, int init_h);
-  void ApplyModalBounds();
+  void ApplyModalBounds(bool show_now = true);
   void ApplyRoundedCorners(int w, int h);
 
   void HandleMainCall(
@@ -75,6 +76,7 @@ class NativeModalHost {
   bool parent_hidden_ = false;
   bool overlay_ready_ = false;
   bool modal_visible_ = false;
+  bool awaiting_modal_frame_ = false;
   double modal_logical_w_ = 700.0;
   double modal_logical_h_ = 460.0;
   double dpr_ = 1.0;

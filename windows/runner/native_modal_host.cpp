@@ -220,7 +220,7 @@ void NativeModalHost::ApplyRoundedCorners(int w, int h) {
                           sizeof(border_color));
 }
 
-void NativeModalHost::ApplyModalBounds() {
+void NativeModalHost::ApplyModalBounds(bool show_now) {
   if (!modal_visible_ || parent_hidden_ || disposed_) return;
   HWND ref = coord_hwnd_ ? coord_hwnd_ : parent_hwnd_;
   if (!ref) return;
@@ -245,25 +245,32 @@ void NativeModalHost::ApplyModalBounds() {
   const int mx = tl.x + (host_w - mw) / 2;
   const int my = tl.y + (host_h - mh) / 2;
 
-  if (EnsureScrimWindow()) {
+  if (show_now && EnsureScrimWindow()) {
     ::SetWindowPos(scrim_hwnd_, HWND_TOP, tl.x, tl.y, host_w, host_h,
                    SWP_NOACTIVATE | SWP_SHOWWINDOW);
   }
   if (modal_hwnd_) {
-    ::SetWindowPos(modal_hwnd_, HWND_TOP, mx, my, mw, mh, SWP_SHOWWINDOW);
+    const UINT flags = show_now
+        ? (SWP_SHOWWINDOW | SWP_NOCOPYBITS)
+        : (SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOCOPYBITS);
+    ::SetWindowPos(modal_hwnd_, show_now ? HWND_TOP : nullptr, mx, my, mw, mh,
+                   flags);
     if (overlay_controller_ && overlay_controller_->view()) {
       HWND view_hwnd = overlay_controller_->view()->GetNativeWindow();
-      ::MoveWindow(view_hwnd, 0, 0, mw, mh, TRUE);
+      ::SetWindowPos(view_hwnd, nullptr, 0, 0, mw, mh,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
       ::ShowWindow(view_hwnd, SW_SHOW);
       overlay_controller_->ForceRedraw();
     }
     ApplyRoundedCorners(mw, mh);
-    ::SetForegroundWindow(modal_hwnd_);
-    if (overlay_controller_ && overlay_controller_->view()) {
-      ::SetFocus(overlay_controller_->view()->GetNativeWindow());
+    if (show_now) {
+      ::SetForegroundWindow(modal_hwnd_);
+      if (overlay_controller_ && overlay_controller_->view()) {
+        ::SetFocus(overlay_controller_->view()->GetNativeWindow());
+      }
     }
   }
-  if (on_zorder_changed_) {
+  if (show_now && on_zorder_changed_) {
     on_zorder_changed_();
   }
 }
@@ -280,7 +287,7 @@ void NativeModalHost::UpdateBounds(bool parent_hidden) {
     return;
   }
   if (modal_visible_) {
-    ApplyModalBounds();
+    ApplyModalBounds(!awaiting_modal_frame_);
   }
 }
 
@@ -291,7 +298,11 @@ void NativeModalHost::SetParentHidden(bool hidden) {
 void NativeModalHost::HideModal(bool notify_main) {
   const bool was_visible = modal_visible_;
   modal_visible_ = false;
+  awaiting_modal_frame_ = false;
   has_pending_open_ = false;
+  if (modal_hwnd_) {
+    ::KillTimer(modal_hwnd_, kShowFallbackTimerId);
+  }
   if (modal_hwnd_ && ::IsWindowVisible(modal_hwnd_)) {
     ::ShowWindow(modal_hwnd_, SW_HIDE);
   }
@@ -374,6 +385,12 @@ void NativeModalHost::HandleMainCall(
     pending_kind_ = kind;
     pending_payload_json_ = payload_json;
     modal_visible_ = true;
+    awaiting_modal_frame_ = true;
+
+    ApplyModalBounds(false);
+    if (modal_hwnd_) {
+      ::SetTimer(modal_hwnd_, kShowFallbackTimerId, 220, nullptr);
+    }
 
     if (overlay_ready_ && overlay_channel_) {
       has_pending_open_ = false;
@@ -387,7 +404,6 @@ void NativeModalHost::HandleMainCall(
       has_pending_open_ = true;
     }
 
-    ApplyModalBounds();
     result->Success(flutter::EncodableValue(true));
     return;
   }
@@ -401,7 +417,7 @@ void NativeModalHost::HandleMainCall(
     modal_logical_h_ = std::max(200.0, h);
     dpr_ = std::max(1.0, dpr);
     if (modal_visible_) {
-      ApplyModalBounds();
+      ApplyModalBounds(!awaiting_modal_frame_);
     }
     result->Success(flutter::EncodableValue(true));
     return;
@@ -419,7 +435,7 @@ void NativeModalHost::HandleMainCall(
       dpr_ = std::max(1.0, dpr);
     }
     if (modal_visible_) {
-      ApplyModalBounds();
+      ApplyModalBounds(!awaiting_modal_frame_);
     }
     result->Success(flutter::EncodableValue(true));
     return;
@@ -453,6 +469,45 @@ void NativeModalHost::HandleOverlayCall(
     return;
   }
 
+  if (method == "modalReady") {
+    if (modal_hwnd_) {
+      ::KillTimer(modal_hwnd_, kShowFallbackTimerId);
+    }
+    double w = modal_logical_w_, h = modal_logical_h_;
+    const bool has_w = GetDoubleArgModal(args, "width", &w);
+    const bool has_h = GetDoubleArgModal(args, "height", &h);
+    const bool size_changed =
+        (has_w && std::abs(w - modal_logical_w_) > 1.0) ||
+        (has_h && std::abs(h - modal_logical_h_) > 1.0);
+    if (has_w) modal_logical_w_ = std::max(240.0, w);
+    if (has_h) modal_logical_h_ = std::max(200.0, h);
+
+    if (modal_visible_ && !parent_hidden_ && !disposed_) {
+      awaiting_modal_frame_ = false;
+      if (size_changed && overlay_controller_ && overlay_controller_->engine()) {
+        ApplyModalBounds(false);
+        if (modal_hwnd_) {
+          ::SetTimer(modal_hwnd_, kShowFallbackTimerId, 120, nullptr);
+        }
+        overlay_controller_->engine()->SetNextFrameCallback([this]() {
+          if (disposed_ || !modal_visible_ || parent_hidden_ ||
+              awaiting_modal_frame_) {
+            return;
+          }
+          if (modal_hwnd_) {
+            ::KillTimer(modal_hwnd_, kShowFallbackTimerId);
+          }
+          ApplyModalBounds(true);
+        });
+        overlay_controller_->ForceRedraw();
+      } else {
+        ApplyModalBounds(true);
+      }
+    }
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
   if (method == "resizeSelf") {
     double w = modal_logical_w_, h = modal_logical_h_;
     GetDoubleArgModal(args, "width", &w);
@@ -461,7 +516,7 @@ void NativeModalHost::HandleOverlayCall(
       modal_logical_w_ = std::max(240.0, w);
       modal_logical_h_ = std::max(200.0, h);
       if (modal_visible_) {
-        ApplyModalBounds();
+        ApplyModalBounds(!awaiting_modal_frame_);
       }
     }
     result->Success(flutter::EncodableValue(true));
@@ -601,6 +656,17 @@ LRESULT NativeModalHost::HandleModalMessage(HWND hwnd,
                      TRUE);
       }
       return 0;
+    }
+    case WM_TIMER: {
+      if (wp == kShowFallbackTimerId) {
+        ::KillTimer(hwnd, kShowFallbackTimerId);
+        if (modal_visible_ && !parent_hidden_ && !disposed_) {
+          awaiting_modal_frame_ = false;
+          ApplyModalBounds(true);
+        }
+        return 0;
+      }
+      break;
     }
     case WM_SETFOCUS:
     case WM_ACTIVATE: {

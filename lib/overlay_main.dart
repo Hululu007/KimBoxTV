@@ -60,6 +60,7 @@ class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
   VideoDetail? _episodeDetail;
   double? _lastReportedW;
   double? _lastReportedH;
+  bool _modalReadySent = false;
 
   @override
   void initState() {
@@ -82,6 +83,7 @@ class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
       ++_sessionId;
       _lastReportedW = null;
       _lastReportedH = null;
+      _modalReadySent = false;
       if (kind == 'episodes') {
         _episodeItem = payload['item'] is Map
             ? OverlayBridgeCodec.decodeVideoItem(
@@ -109,6 +111,7 @@ class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
       _episodeDetail = null;
       _lastReportedW = null;
       _lastReportedH = null;
+      _modalReadySent = false;
     });
   }
 
@@ -118,20 +121,37 @@ class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
 
   void _scheduleMeasureResize() {
     if (_kind != 'settings' && _kind != 'update') return;
+    final session = _sessionId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || session != _sessionId) return;
       final ctx = _measureKey.currentContext;
       final box = ctx?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) return;
       final w = _kind == 'update' ? 520.0 : 700.0;
       final h = box.size.height.clamp(220.0, 720.0);
-      if (_lastReportedW == null ||
+      final proxy = ref.read(overlayProxyProvider.notifier);
+      if (!_modalReadySent) {
+        _modalReadySent = true;
+        _lastReportedW = w;
+        _lastReportedH = h;
+        unawaited(proxy.modalReady(width: w, height: h));
+      } else if (_lastReportedW == null ||
           (_lastReportedW! - w).abs() > 2 ||
           (_lastReportedH! - h).abs() > 2) {
         _lastReportedW = w;
         _lastReportedH = h;
-        unawaited(ref.read(overlayProxyProvider.notifier).resizeSelf(w, h));
+        unawaited(proxy.resizeSelf(w, h));
       }
+    });
+  }
+
+  void _scheduleEpisodesReady() {
+    if (_modalReadySent) return;
+    final session = _sessionId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || session != _sessionId || _modalReadySent) return;
+      _modalReadySent = true;
+      unawaited(ref.read(overlayProxyProvider.notifier).modalReady());
     });
   }
 
@@ -168,8 +188,10 @@ class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
         embeddedInWindow: true,
         onClose: _dismiss,
       );
+      _scheduleEpisodesReady();
     } else if (_kind == 'settings') {
-      content = SingleChildScrollView(
+      content = Align(
+        alignment: Alignment.topCenter,
         child: Container(
           key: _measureKey,
           child: PlayerSettingsCard(
@@ -181,7 +203,8 @@ class _OverlayHostPageState extends ConsumerState<_OverlayHostPage> {
       );
       _scheduleMeasureResize();
     } else if (_kind == 'update') {
-      content = SingleChildScrollView(
+      content = Align(
+        alignment: Alignment.topCenter,
         child: Container(
           key: _measureKey,
           child: UpdateAvailableCard(

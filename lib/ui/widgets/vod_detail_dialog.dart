@@ -1062,13 +1062,8 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
       autofocus: true,
       onKeyEvent: _handleDialogKey,
       child: widget.embeddedInWindow
-          ? Container(
-              decoration: BoxDecoration(
-                color: KimTheme.toolbarBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: KimTheme.border),
-              ),
-              clipBehavior: Clip.antiAlias,
+          ? ColoredBox(
+              color: KimTheme.toolbarBg,
               child: body,
             )
           : Dialog(

@@ -276,13 +276,8 @@ class UpdateAvailableCard extends ConsumerWidget {
       );
 
     if (embeddedInWindow) {
-      return Container(
-        decoration: BoxDecoration(
-          color: KimTheme.toolbarBg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: KimTheme.border),
-        ),
-        clipBehavior: Clip.antiAlias,
+      return ColoredBox(
+        color: KimTheme.toolbarBg,
         child: cardBody,
       );
     }

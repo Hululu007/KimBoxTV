@@ -16,7 +16,7 @@
     - 非全屏窗口态保持停靠在视频下方 54px 预留槽位内，不遮挡视频底边字幕；全屏态 `host_hwnd_` 始终占满全屏不收缩，`controls_hwnd_` 以底部渐隐透明梯度悬浮覆盖于实时画面之上，零缩放抖动；
     - 内置全部控制按钮、缓冲与已播进度条、鼠标悬停时间预览气泡、`1.0x` 原生倍速下拉菜单、片头/片尾左键打点与右键/长按清除，高频拖拽直连 `mpv_handle*` 零延迟。
   - **独立分层弹窗容器（`windows/runner/native_modal_host.h` / `.cpp`、`lib/core/modal_actions.dart`、`lib/core/overlay_bridge.dart`、`lib/overlay_main.dart`）**：
-    - 新增纯硬件 72% 暗化遮罩层 `scrim_hwnd_`（点击关闭，透出背后实时流畅播放的视频）与 Owned `WS_POPUP` 弹窗窗口 `modal_hwnd_`（由 `lib/main.dart` 直接暴露 `overlayMain` 入口承载次级轻量 Flutter UI，不挂载第三方插件，由 DWM 设置圆角与暗色边框；`WM_LBUTTONUP` 优先快照状态避免 `ReleaseCapture` 同步触发 `WM_CAPTURECHANGED` 误清）；
+    - 新增纯硬件 72% 暗化遮罩层 `scrim_hwnd_`（点击关闭，透出背后实时流畅播放的视频）与 Owned `WS_POPUP` 弹窗窗口 `modal_hwnd_`（由 `lib/main.dart` 直接暴露 `overlayMain` 入口承载次级轻量 Flutter UI，不挂载第三方插件，由 DWM 统一绘制单层圆角与暗色边框；`embeddedInWindow` 模式去掉弹窗内层重复圆角边框与外层滚动容器，等待 `modalReady` 测量终值并完成下一帧渲染后再同步显隐，消除二次闪烁与裁剪；`WM_LBUTTONUP` 优先快照状态避免 `ReleaseCapture` 同步触发 `WM_CAPTURECHANGED` 误清）；
     - 通过 `kimbox/overlay_bridge` 与主 Isolate 的 `AppController` 双向同步状态与异步操作，`VodDetailCard`、`PlayerSettingsCard` 与 `UpdateAvailableCard` 实现与主页共用同一份 Dart 组件代码且零抓帧冻结；
     - 与老板键、`WM_SHOWWINDOW`、`WM_SIZE`、`WM_MOVE`、`WM_ACTIVATEAPP` 联动，所有独立分层窗口支持瞬隐与同步跟随。
   - **全量下线纹理兼容模式与独立托管 `libmpv-2.dll`（`pubspec.yaml`、`windows/CMakeLists.txt`、`tools/_stage-release.ps1`、`lib/core/mpv_player_service.dart`、`lib/core/app_controller.dart`、`lib/ui/player_view.dart`、`lib/main.dart`）**：
