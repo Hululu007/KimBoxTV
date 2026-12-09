@@ -5213,7 +5213,7 @@ void main() {
         startedAt: DateTime(2026),
         version: '3.18.61',
         playerOpen: true,
-        toastText: '缓冲已设为 300 秒（重新打开该集生效）',
+        toastText: '缓冲已设为 600 秒（重新打开该集生效）',
         toastSeq: 7,
         activeSiteKey: 's1',
         currentSourceIdx: 1,
@@ -5223,7 +5223,7 @@ void main() {
         autoSwitchSourceEnabled: true,
         adFilterEnabled: true,
         adMode: 'skip',
-        cacheSecs: 180,
+        cacheSecs: 480,
         hwdecMode: 'hw',
         currentAudioId: 'a2',
         selectedExternalPlayerId: 'potplayer',
@@ -5303,7 +5303,7 @@ void main() {
       final decoded = OverlayBridgeCodec.decodeState(encoded);
       expect(decoded.version, '3.18.61');
       expect(decoded.playerOpen, isTrue);
-      expect(decoded.toastText, '缓冲已设为 300 秒（重新打开该集生效）');
+      expect(decoded.toastText, '缓冲已设为 600 秒（重新打开该集生效）');
       expect(decoded.toastSeq, 7);
       final clearedEncoded = OverlayBridgeCodec.encodeState(
         decoded.copyWith(clearToast: true),
@@ -5319,7 +5319,7 @@ void main() {
       expect(decoded.mpv.position, 145.5);
       expect(decoded.autoNextEnabled, isFalse);
       expect(decoded.adMode, 'skip');
-      expect(decoded.cacheSecs, 180);
+      expect(decoded.cacheSecs, 480);
       expect(decoded.hwdecMode, 'hw');
       expect(decoded.tracks.length, 1);
       expect(decoded.externalPlayers.first.name, 'PotPlayer');
@@ -5367,6 +5367,21 @@ void main() {
       expect(find.text('原生直出（低开销）'), findsNothing);
       expect(find.text('纹理兼容（高开销）'), findsNothing);
       expect(find.text('渲染'), findsNothing);
+
+      final cacheDropdown =
+          tester.widget<KimDropdown<int>>(find.byType(KimDropdown<int>));
+      expect(
+        cacheDropdown.items.map((e) => e.value).toList(),
+        [120, 240, 360, 480, 600],
+      );
+      expect(find.text('2 分钟（120 秒，默认）'), findsOneWidget);
+      expect(AppState.normalizeCacheSecs(null), 120);
+      for (final legacy in const [15, 30, 60, 180, 300]) {
+        expect(AppState.normalizeCacheSecs(legacy), 120);
+      }
+      for (final preset in const [120, 240, 360, 480, 600]) {
+        expect(AppState.normalizeCacheSecs(preset), preset);
+      }
     });
   });
 
@@ -5841,7 +5856,7 @@ void main() {
                 AppState(
                   startedAt: DateTime(2026),
                   playerOpen: true,
-                  toastText: '缓冲已设为 300 秒（重新打开该集生效）',
+                  toastText: '缓冲已设为 600 秒（重新打开该集生效）',
                   toastSeq: 1,
                 ),
               ),
@@ -5856,7 +5871,7 @@ void main() {
         expect(overlayFinder, findsOneWidget);
         expect(
           tester.widget<GlobalToastOverlay>(overlayFinder).text,
-          '缓冲已设为 300 秒（重新打开该集生效）',
+          '缓冲已设为 600 秒（重新打开该集生效）',
         );
         final opacityBefore = tester.widget<AnimatedOpacity>(
           find.descendant(

@@ -104,6 +104,14 @@ class AppState {
   final bool osdVisible;
   final bool autoNextEnabled;
   final bool autoSwitchSourceEnabled;
+  static const int defaultCacheSecs = 120;
+  static const List<int> cachePresetLevels = [120, 240, 360, 480, 600];
+
+  static int normalizeCacheSecs(int? secs) =>
+      secs != null && cachePresetLevels.contains(secs)
+          ? secs
+          : defaultCacheSecs;
+
   final int cacheSecs;
   final String hwdecMode; // 'auto' | 'hw' | 'sw'
 
@@ -123,7 +131,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.66',
+    this.version = '3.18.67',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -191,7 +199,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.66',
+      current: '3.18.67',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -502,10 +510,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final adFilter = _prefs.getString('tvbox_adfilter') != '0';
     final rawMode = _prefs.getString('tvbox_admode') ?? 'cut';
     final adMode = (rawMode == 'cut' || rawMode == 'skip') ? rawMode : 'cut';
-    final rawCache = int.tryParse(_prefs.getString('tvbox_cache') ?? '120') ?? 120;
-    final cacheSecs = [15, 30, 60, 120, 180, 240, 300].contains(rawCache)
-        ? rawCache
-        : 120;
+    final rawCache = int.tryParse(_prefs.getString('tvbox_cache') ?? '120');
+    final cacheSecs = AppState.normalizeCacheSecs(rawCache);
     final rawHw = _prefs.getString('tvbox_hwdec') ?? 'auto';
     final hwdec = ['auto', 'hw', 'sw'].contains(rawHw) ? rawHw : 'auto';
     final osdVisible = _prefs.getString('tvbox_osd') == '1';
@@ -4587,9 +4593,10 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
   }
 
   void saveCacheLevel(int secs) {
-    _prefs.setString('tvbox_cache', '$secs');
-    state = state.copyWith(cacheSecs: secs);
-    showToast('缓冲已设为 $secs 秒（重新打开该集生效）', 2500);
+    final normalized = AppState.normalizeCacheSecs(secs);
+    _prefs.setString('tvbox_cache', '$normalized');
+    state = state.copyWith(cacheSecs: normalized);
+    showToast('缓冲已设为 $normalized 秒（重新打开该集生效）', 2500);
   }
 
   Future<void> saveHwdecMode(String mode) async {

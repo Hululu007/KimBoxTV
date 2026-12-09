@@ -199,14 +199,12 @@ class _PlayerSettingsCardState extends ConsumerState<PlayerSettingsCard> {
                               label: '缓冲',
                               value: st.cacheSecs,
                               items: const [
-                                KimSelectItem(value: 15, label: '小（15 秒）'),
-                                KimSelectItem(value: 30, label: '中（30 秒）'),
-                                KimSelectItem(value: 60, label: '大（60 秒）'),
                                 KimSelectItem(
-                                    value: 120, label: '超大（120 秒，默认）'),
-                                KimSelectItem(value: 180, label: '3 分钟（180 秒）'),
+                                    value: 120, label: '2 分钟（120 秒，默认）'),
                                 KimSelectItem(value: 240, label: '4 分钟（240 秒）'),
-                                KimSelectItem(value: 300, label: '5 分钟（300 秒）'),
+                                KimSelectItem(value: 360, label: '6 分钟（360 秒）'),
+                                KimSelectItem(value: 480, label: '8 分钟（480 秒）'),
+                                KimSelectItem(value: 600, label: '10 分钟（600 秒）'),
                               ],
                               onChanged: (v) {
                                 if (v != null) ctrl.saveCacheLevel(v);

@@ -5,6 +5,20 @@
 
 ---
 
+## v3.18.67
+- **版本**：`3.18.67`
+- **日期**：`2026-12-09`
+- **标题**：将播放器缓冲档位调整为 120s（默认）至 600s 共 5 档
+- **背景**：原有缓冲预设包含 `15s / 30s / 60s / 120s / 180s / 240s / 300s` 共 7 档，前几档过短容易在网络波动或高码率片源下频繁卡顿，且 300 秒上限在长片或弱网场景下预缓冲裕量不足。结合原生 `NativeMpvHost` 已支持的 `[5, 600]` 秒区间，精简并拉高为步长一致的 5 档以提升长缓冲观影稳定性。
+- **改动**：
+  - **统一缓冲预设白名单与归一化（`lib/core/app_controller.dart`）**：在 `AppState` 新增 `defaultCacheSecs = 120`、`cachePresetLevels = [120, 240, 360, 480, 600]` 与 `normalizeCacheSecs`，`AppController.load()` 读取历史配置或 `saveCacheLevel()` 保存时自动将旧档位（如 `15 / 30 / 60 / 180 / 300`）或非法值回退至默认 `120` 秒。
+  - **更新播放设置弹窗下拉选项（`lib/ui/widgets/player_settings_dialog.dart`）**：将「播放设置与功能」→「缓冲」下拉框调整为 `2 分钟（120 秒，默认）`、`4 分钟（240 秒）`、`6 分钟（360 秒）`、`8 分钟（480 秒）`、`10 分钟（600 秒）` 共 5 档（`NativeMpvHost` 已支持 `cache-secs` 至 `600`，无需改动原生内核）。
+  - **更新回归测试（`test/widget_test.dart`）**：更新 `OverlayBridgeCodec` / `OverlayHostPage` 中的缓冲测试用例，并在 `PlayerSettingsCard` 测试中补充 5 档列表、默认文案及 `AppState.normalizeCacheSecs` 旧值回退断言。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test` 与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：已保存过旧档位（`15 / 30 / 60 / 180 / 300`）的用户升级后首次启动将自动重置为默认 `120` 秒；修改缓冲档位后仍需重新打开当前剧集生效；如需回退可恢复上一提交。
+
+---
+
 ## v3.18.66
 - **版本**：`3.18.66`
 - **日期**：`2026-12-07`
