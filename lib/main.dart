@@ -50,6 +50,7 @@ Future<void> main() async {
     center: ws.x == null || ws.y == null,
     backgroundColor: KimTheme.deepBg,
     title: 'KimBoxTV',
+    titleBarStyle: TitleBarStyle.hidden,
   );
 
   await windowManager.waitUntilReadyToShow(windowOptions, () async {
@@ -63,7 +64,7 @@ Future<void> main() async {
     await windowManager.focus();
   });
 
-  var appVersion = '3.18.70';
+  var appVersion = '3.18.71';
   try {
     final pkg = await PackageInfo.fromPlatform();
     if (pkg.version.isNotEmpty) appVersion = pkg.version;

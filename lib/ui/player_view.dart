@@ -8,9 +8,40 @@ import '../core/models.dart';
 import '../core/mpv_player_service.dart';
 import '../core/overlay_bridge.dart';
 import 'theme.dart';
+import 'widgets/window_title_bar.dart';
 
 class PlayerView extends ConsumerStatefulWidget {
   const PlayerView({super.key});
+
+  /// 统一拼接当前播放片名与集数标题（用于无边框顶栏与 OSD 信息层）。
+  static String formatPlayingTitle(AppState st) {
+    final detail = st.currentDetail;
+    final curSource = (detail != null &&
+            detail.playSources.isNotEmpty &&
+            st.currentSourceIdx < detail.playSources.length)
+        ? detail.playSources[st.currentSourceIdx]
+        : null;
+    final curEp =
+        (curSource != null && st.currentEpIdx < curSource.episodes.length)
+            ? curSource.episodes[st.currentEpIdx]
+            : null;
+    final showTitle = detail?.vodName ?? '';
+    final epTitle = curEp?.title ??
+        (curSource != null && curSource.episodes.length > 1
+            ? '第 ${st.currentEpIdx + 1} 集'
+            : '');
+    var displayTitle = showTitle;
+    if (epTitle.isNotEmpty) {
+      if (showTitle.isNotEmpty && epTitle.startsWith(showTitle)) {
+        displayTitle = epTitle;
+      } else if (showTitle.isNotEmpty) {
+        displayTitle = '$showTitle - $epTitle';
+      } else {
+        displayTitle = epTitle;
+      }
+    }
+    return displayTitle.isEmpty ? 'KimBoxTV' : displayTitle;
+  }
 
   @visibleForTesting
   static Widget buildOsdLayer({
@@ -479,6 +510,14 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
           color: Colors.black,
           child: Column(
             children: [
+              if (!st.isFullscreen)
+                KimWindowTitleBar(
+                  title: PlayerView.formatPlayingTitle(st),
+                  playerStyle: true,
+                  alwaysOnTop: st.alwaysOnTop,
+                  onToggleAlwaysOnTop: ctrl.toggleAlwaysOnTop,
+                  onBack: ctrl.closePlayer,
+                ),
               // 主舞台（视频由原生 host_hwnd_ 直出；加载期显示黑底与中心提示）
               Expanded(
                 child: Stack(
@@ -663,26 +702,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
             st.currentSourceIdx < detail.playSources.length)
         ? detail.playSources[st.currentSourceIdx]
         : null;
-    final curEp = (curSource != null &&
-            st.currentEpIdx < curSource.episodes.length)
-        ? curSource.episodes[st.currentEpIdx]
-        : null;
-    final showTitle = detail?.vodName ?? '';
-    final epTitle = curEp?.title ??
-        (curSource != null && curSource.episodes.length > 1
-            ? '第 ${st.currentEpIdx + 1} 集'
-            : '');
-    String displayTitle = showTitle;
-    if (epTitle.isNotEmpty) {
-      if (showTitle.isNotEmpty && epTitle.startsWith(showTitle)) {
-        displayTitle = epTitle;
-      } else if (showTitle.isNotEmpty) {
-        displayTitle = '$showTitle - $epTitle';
-      } else {
-        displayTitle = epTitle;
-      }
-    }
-    if (displayTitle.isEmpty) displayTitle = 'KimBoxTV';
+    final displayTitle = PlayerView.formatPlayingTitle(st);
 
     final siteLabel = ctrl.siteNameOf(st.playingSiteKey);
     final lineLabel = curSource?.sourceName ??

@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <algorithm>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -186,6 +187,34 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         native_modal_host_->UpdateBounds(false);
       }
       break;
+    case WM_NCHITTEST: {
+      LRESULT hit = Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+      if (hit == HTCLIENT && !(fullscreen_ && fullscreen_->IsFullScreen()) &&
+          !::IsZoomed(hwnd)) {
+        RECT crc{};
+        if (::GetClientRect(hwnd, &crc)) {
+          POINT tl{crc.left, crc.top};
+          POINT br{crc.right, crc.bottom};
+          ::ClientToScreen(hwnd, &tl);
+          ::ClientToScreen(hwnd, &br);
+          const int x = static_cast<int>(static_cast<short>(LOWORD(lparam)));
+          const int y = static_cast<int>(static_cast<short>(HIWORD(lparam)));
+          HMONITOR mon =
+              ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+          const UINT dpi = mon ? FlutterDesktopGetDpiForMonitor(mon) : 96;
+          const int border =
+              (std::max)(4, static_cast<int>(5.0 * dpi / 96.0));
+          const int corner =
+              (std::max)(8, static_cast<int>(10.0 * dpi / 96.0));
+          if (y >= tl.y && y < tl.y + border) {
+            if (x < tl.x + corner) return HTTOPLEFT;
+            if (x >= br.x - corner) return HTTOPRIGHT;
+            return HTTOP;
+          }
+        }
+      }
+      return hit;
+    }
     case WM_FONTCHANGE:
       if (flutter_controller_) {
         flutter_controller_->engine()->ReloadSystemFonts();

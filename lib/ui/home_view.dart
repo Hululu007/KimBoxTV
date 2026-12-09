@@ -13,6 +13,7 @@ import 'widgets/common_widgets.dart';
 import 'widgets/modals.dart';
 import 'widgets/update_dialog.dart';
 import 'widgets/vod_detail_dialog.dart';
+import 'widgets/window_title_bar.dart';
 
 class HomeView extends ConsumerStatefulWidget {
   const HomeView({super.key});
@@ -371,6 +372,11 @@ class _HomeViewState extends ConsumerState<HomeView>
         children: [
           Column(
             children: [
+              KimWindowTitleBar(
+                title: 'KimBoxTV',
+                alwaysOnTop: st.alwaysOnTop,
+                onToggleAlwaysOnTop: ctrl.toggleAlwaysOnTop,
+              ),
               _buildTopbar(context, st, ctrl),
               Expanded(
                 child: Stack(

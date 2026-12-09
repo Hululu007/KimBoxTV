@@ -14,6 +14,7 @@ class BossKeyService {
   static String currentShortcut = 'Alt+Q';
   static bool enabled = true;
   static bool isHidden = false;
+  static bool keepAlwaysOnTop = false;
   static bool _wasFullscreenBeforeHide = false;
 
   static Future<void> Function()? onPauseForBossKey;
@@ -189,7 +190,9 @@ class BossKeyService {
       await windowManager.setAlwaysOnTop(true);
       await windowManager.show();
       await windowManager.focus();
-      await windowManager.setAlwaysOnTop(false);
+      if (!keepAlwaysOnTop) {
+        await windowManager.setAlwaysOnTop(false);
+      }
       if (_wasFullscreenBeforeHide) {
         try {
           await _fullscreenChannel

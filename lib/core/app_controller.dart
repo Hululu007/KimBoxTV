@@ -89,6 +89,7 @@ class AppState {
   final int currentSourceIdx;
   final int currentEpIdx;
   final bool isFullscreen;
+  final bool alwaysOnTop;
   final MpvStateSnapshot mpv;
   final List<MpvTrackItem> tracks;
   final String currentSubId;
@@ -132,7 +133,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.70',
+    this.version = '3.18.71',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -166,6 +167,7 @@ class AppState {
     this.currentSourceIdx = 0,
     this.currentEpIdx = 0,
     this.isFullscreen = false,
+    this.alwaysOnTop = false,
     this.mpv = const MpvStateSnapshot(),
     this.tracks = const [],
     this.currentSubId = 'no',
@@ -200,7 +202,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.70',
+      current: '3.18.71',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -269,6 +271,7 @@ class AppState {
     int? currentSourceIdx,
     int? currentEpIdx,
     bool? isFullscreen,
+    bool? alwaysOnTop,
     MpvStateSnapshot? mpv,
     List<MpvTrackItem>? tracks,
     String? currentSubId,
@@ -344,6 +347,7 @@ class AppState {
       currentSourceIdx: currentSourceIdx ?? this.currentSourceIdx,
       currentEpIdx: currentEpIdx ?? this.currentEpIdx,
       isFullscreen: isFullscreen ?? this.isFullscreen,
+      alwaysOnTop: alwaysOnTop ?? this.alwaysOnTop,
       mpv: mpv ?? this.mpv,
       tracks: tracks ?? this.tracks,
       currentSubId: currentSubId ?? this.currentSubId,
@@ -3802,6 +3806,16 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
   }
 
   Future<void> toggleFullscreen() => setFullscreen(!state.isFullscreen);
+
+  Future<void> toggleAlwaysOnTop() async {
+    final next = !state.alwaysOnTop;
+    BossKeyService.keepAlwaysOnTop = next;
+    try {
+      await windowManager.setAlwaysOnTop(next);
+    } catch (_) {}
+    state = state.copyWith(alwaysOnTop: next);
+    showToast(next ? '窗口已置顶' : '已取消窗口置顶', 1400);
+  }
 
   Future<void> seekBy(double delta) async {
     final d = state.mpv.duration;

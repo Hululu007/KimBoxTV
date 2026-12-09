@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kimbox_tv/core/app_controller.dart';
+import 'package:kimbox_tv/core/boss_key_service.dart';
 import 'package:kimbox_tv/core/cache_cleaner.dart';
 import 'package:kimbox_tv/core/category_filter.dart';
 import 'package:kimbox_tv/core/cms_engine.dart';
@@ -37,6 +38,7 @@ import 'package:kimbox_tv/ui/widgets/player_settings_dialog.dart';
 import 'package:kimbox_tv/ui/widgets/poster_image_provider.dart';
 import 'package:kimbox_tv/ui/widgets/update_dialog.dart';
 import 'package:kimbox_tv/ui/widgets/vod_detail_dialog.dart';
+import 'package:kimbox_tv/ui/widgets/window_title_bar.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -5125,14 +5127,14 @@ void main() {
       );
       await tester.pump();
 
-      // 非全屏态：视频高度为 720 - 54 = 666，控制条停靠在底部 54px
+      // 非全屏态：顶部 32px 自定义顶栏 + 底部 54px 控制条，视频高度为 720 - 32 - 54 = 634
       final vpWindowed = nativeCalls
           .where((c) => c.method == 'setViewport')
           .last
           .args! as Map;
       expect(vpWindowed['visible'], isTrue);
-      expect(vpWindowed['y'], 0);
-      expect(vpWindowed['h'], 666);
+      expect(vpWindowed['y'], 32);
+      expect(vpWindowed['h'], 634);
 
       final barWindowed = nativeCalls
           .where((c) => c.method == 'setControlsLayout')
@@ -6261,6 +6263,126 @@ void main() {
       expect(r2, greaterThan(r1));
       TvboxDb.clearFavorites();
       expect(TvboxDb.favoriteRevision, greaterThan(r2));
+    });
+  });
+
+  group('Frameless player titlebar', () {
+    testWidgets('KimWindowTitleBar renders player chrome, pin toggle, and hides in fullscreen',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final wmCalls = <MethodCall>[];
+      const wmChannel = MethodChannel('window_manager');
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(wmChannel, (call) async {
+        wmCalls.add(call);
+        if (call.method == 'isMaximized') return false;
+        return true;
+      });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async => true);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(wmChannel, null);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      var backTapped = false;
+      var pinned = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: KimTheme.buildTheme(),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (_, setSt) => KimWindowTitleBar(
+                title: '狂飙 - 第07集',
+                playerStyle: true,
+                alwaysOnTop: pinned,
+                onToggleAlwaysOnTop: () => setSt(() => pinned = !pinned),
+                onBack: () => backTapped = true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('狂飙 - 第07集'), findsOneWidget);
+      expect(find.byTooltip('返回首页 (Esc)'), findsOneWidget);
+      expect(find.byTooltip('窗口置顶'), findsOneWidget);
+      expect(find.byTooltip('最小化'), findsOneWidget);
+      expect(find.byTooltip('最大化'), findsOneWidget);
+      expect(find.byTooltip('关闭'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('返回首页 (Esc)'));
+      await tester.pump();
+      expect(backTapped, true);
+
+      await tester.tap(find.byTooltip('窗口置顶'));
+      await tester.pump();
+      expect(pinned, true);
+      expect(find.byTooltip('取消窗口置顶'), findsOneWidget);
+
+      final ctrl = AppController();
+      ctrl.state = ctrl.state.copyWith(
+        playerOpen: true,
+        isFullscreen: false,
+        currentDetail: VideoDetail(
+          siteKey: 's1',
+          vodId: 'v1',
+          vodName: '狂飙',
+          playSources: const [
+            PlaySource(
+              sourceName: '线路1',
+              episodes: [
+                Episode(title: '第07集', url: 'https://a.example/7.m3u8'),
+              ],
+            ),
+          ],
+        ),
+        currentSourceIdx: 0,
+        currentEpIdx: 0,
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: PlayerView())),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(KimWindowTitleBar), findsOneWidget);
+      expect(find.text('狂飙 - 第07集'), findsOneWidget);
+
+      await ctrl.toggleAlwaysOnTop();
+      await tester.pump();
+      expect(ctrl.state.alwaysOnTop, true);
+      expect(BossKeyService.keepAlwaysOnTop, true);
+      expect(
+        wmCalls.any(
+          (c) =>
+              c.method == 'setAlwaysOnTop' &&
+              (c.arguments as Map)['isAlwaysOnTop'] == true,
+        ),
+        isTrue,
+      );
+      await ctrl.toggleAlwaysOnTop();
+      expect(ctrl.state.alwaysOnTop, false);
+      expect(BossKeyService.keepAlwaysOnTop, false);
+
+      ctrl.state = ctrl.state.copyWith(isFullscreen: true);
+      await tester.pump();
+      expect(find.byType(KimWindowTitleBar), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 4));
     });
   });
 }

@@ -5,6 +5,23 @@
 
 ---
 
+## v3.18.71
+- **版本**：`3.18.71`
+- **日期**：`2026-12-09`
+- **标题**：无系统边框播放器风格自绘顶栏（解决失焦发灰、新增置顶与播放返回）
+- **背景**：Windows 原生深色标题栏在窗口失去焦点（如点击桌面或其他应用）时会自动变灰，紧贴播放器上方黑边时观感割裂；改用无系统边框的自绘顶栏，让桌面端从首页到播放窗口彻底统一为深色播放器视觉风格。
+- **改动**：
+  - **隐藏原生标题栏并保留顶部缩边缩放（`lib/main.dart`、`windows/runner/flutter_window.cpp`）**：启用 `TitleBarStyle.hidden` 隐藏 Windows 原生标题栏，保留 `WS_OVERLAPPEDWINDOW` 贴边分屏与 Win11 圆角；在 `FlutterWindow::MessageHandler` 补充非全屏/非最大化时的 `WM_NCHITTEST` 顶部边缘命中检测（`HTTOP`/`HTTOPLEFT`/`HTTOPRIGHT`），确保窗口顶边依然可直接拖拽调整高度。
+  - **播放器风格自定义顶栏（`lib/ui/widgets/window_title_bar.dart`、`lib/ui/home_view.dart`、`lib/ui/player_view.dart`）**：
+    - 首页采用 `32px` 深黑顶栏（`#0C0F14`）衔接导航区，提供宽松可拖拽区、双击最大化/还原、窗口置顶、最小化/最大化/关闭三键；
+    - 播放窗口采用纯黑影院风顶栏（`#000000`），左侧展示返回首页按钮（`Esc`）与当前影片/剧集名（与 OSD 共用 `PlayerView.formatPlayingTitle`），全屏态自动隐藏，非全屏时原生视频视口顺延至顶栏下方互不遮挡。
+  - **窗口置顶与老板键协同（`lib/core/app_controller.dart`、`lib/core/boss_key_service.dart`）**：新增 `toggleAlwaysOnTop()` 与 `BossKeyService.keepAlwaysOnTop` 状态同步，确保老板键隐藏后唤醒不会误清用户已开启的窗口置顶。
+  - **回归测试（`test/widget_test.dart`）**：更新窗口化播放器视口偏移断言（`y=32, h=634`），并新增 `Frameless player titlebar` 测试覆盖播放顶栏、置顶联动与全屏自动隐藏。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test` 与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：如需恢复系统原生标题栏，移除 `WindowOptions.titleBarStyle` 及 `KimWindowTitleBar` 并回退上一提交即可。
+
+---
+
 ## v3.18.70
 - **版本**：`3.18.70`
 - **日期**：`2026-12-09`
