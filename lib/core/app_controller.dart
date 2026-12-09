@@ -131,7 +131,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.67',
+    this.version = '3.18.68',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -199,7 +199,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.67',
+      current: '3.18.68',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -848,6 +848,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
             _allSearchCache.removeWhere((k, _) => k.startsWith('${row.id}|'));
             _knownSourcesByTitle
                 .removeWhere((k, _) => k.startsWith('${row.id}|'));
+            _sitePingCache.clear();
+            _siteSearchStats.clear();
           }
 
           final nextKey = _resolveNextSiteKey(parsed.sites, row.defaultSite);
@@ -1348,6 +1350,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     }
 
     final siteAtStart = site.key;
+    final catSeqAtStart = _catSeq;
     state = state.copyWith(
       listMode: ListMode.category,
       listLoading: true,
@@ -1362,6 +1365,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
           : await CmsEngine.getHome(site);
       if (!mounted ||
           myHomeSeq != _homeSeq ||
+          catSeqAtStart != _catSeq ||
           siteAtStart != state.activeSiteKey ||
           state.listMode != ListMode.category) {
         return;
@@ -1406,7 +1410,10 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
         footerText: _formatFooter(ListMode.home, '', 1, home.pagecount, home.total),
       );
     } catch (e) {
-      if (!mounted || myHomeSeq != _homeSeq || siteAtStart != state.activeSiteKey) {
+      if (!mounted ||
+          myHomeSeq != _homeSeq ||
+          catSeqAtStart != _catSeq ||
+          siteAtStart != state.activeSiteKey) {
         return;
       }
       state = state.copyWith(
@@ -3510,6 +3517,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       }
     });
   }
+
+  void stopMpvPolling() => _stopMpvPolling();
 
   void _stopMpvPolling() {
     _mpvPollTimer?.cancel();

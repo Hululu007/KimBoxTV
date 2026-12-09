@@ -291,23 +291,32 @@ class CategoryScanner {
     return (nowMs - at) < _failTtl.inMilliseconds;
   }
 
-  static Map<String, dynamic> loadCatCache(int id) {
+  static Map<String, dynamic>? _readCatCacheOrNull(int id) {
     final file = File(_catCachePath(id));
+    if (!file.existsSync()) {
+      return {'version': 1, 'fingerprint': '', 'sites': <String, dynamic>{}};
+    }
     try {
-      if (file.existsSync()) {
-        final obj = jsonDecode(file.readAsStringSync());
-        if (obj is Map && obj['version'] == 1 && obj['sites'] is Map) {
-          return Map<String, dynamic>.from(obj);
-        }
+      final obj = jsonDecode(file.readAsStringSync());
+      if (obj is Map && obj['version'] == 1 && obj['sites'] is Map) {
+        return Map<String, dynamic>.from(obj);
       }
     } catch (_) {}
-    return {'version': 1, 'fingerprint': '', 'sites': <String, dynamic>{}};
+    return null;
+  }
+
+  static Map<String, dynamic> loadCatCache(int id) {
+    return _readCatCacheOrNull(id) ??
+        {'version': 1, 'fingerprint': '', 'sites': <String, dynamic>{}};
   }
 
   static void saveCatCache(int id, Map<String, dynamic> obj) {
     try {
       Directory(AppPaths.cacheDir).createSync(recursive: true);
-      File(_catCachePath(id)).writeAsStringSync(jsonEncode(obj));
+      final target = _catCachePath(id);
+      final tmp = File('$target.tmp');
+      tmp.writeAsStringSync(jsonEncode(obj), flush: true);
+      tmp.renameSync(target);
     } catch (_) {}
   }
 
@@ -369,7 +378,8 @@ class CategoryScanner {
   }
 
   static void invalidateCatCache(int configId, List<SiteInfo> sites) {
-    final cache = loadCatCache(configId);
+    final cache = _readCatCacheOrNull(configId);
+    if (cache == null) return;
     final cacheSites = Map<String, dynamic>.from(cache['sites'] as Map);
     final byKey = {for (final s in sites) s.key: s.fingerprint};
     final keys = cacheSites.keys.toList();

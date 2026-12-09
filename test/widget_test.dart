@@ -5967,6 +5967,176 @@ void main() {
       },
     );
   });
+
+  group('Batch 1 bugfix regressions', () {
+    test('LocalHttpServer.validateProxyTarget blocks encoded IPv4 and private IPv6 SSRF hosts', () {
+      expect(LocalHttpServer.validateProxyTarget('http://2130706433/secret').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('http://0x7f.1/secret').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('http://127.1/secret').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('http://0177.0.0.1/secret').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('http://[::1]:8080/secret').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('http://[::ffff:127.0.0.1]/secret').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('http://[fd00::1]/secret').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('http://[fe80::1]/secret').status, 403);
+      expect(LocalHttpServer.validateProxyTarget('https://8.8.8.8/seg.ts').status, 200);
+      expect(LocalHttpServer.validateProxyTarget('https://cdn.example.com/seg.ts').status, 200);
+    });
+
+    test('HlsAdFilter.analyzeAdRanges aligns multiple mid-roll and tail ranges on full stream timeline', () {
+      String segBlock(int count, double dur, String prefix) {
+        final b = StringBuffer();
+        for (var i = 0; i < count; i++) {
+          b.writeln('#EXTINF:${dur.toStringAsFixed(1)},');
+          b.writeln('$prefix-$i.ts');
+        }
+        return b.toString();
+      }
+
+      final m3u8 = StringBuffer()
+        ..writeln('#EXTM3U')
+        ..write(segBlock(40, 5.0, 'main1/seg')) // 200s (0..200)
+        ..writeln('#EXT-X-DISCONTINUITY')
+        ..write(segBlock(3, 5.0, 'ad/mid')) // 15s (200..215)
+        ..writeln('#EXT-X-DISCONTINUITY')
+        ..write(segBlock(40, 5.0, 'main2/seg')) // 200s (215..415)
+        ..writeln('#EXT-X-DISCONTINUITY')
+        ..write(segBlock(3, 5.0, 'ad/mid')) // 15s (415..430)
+        ..writeln('#EXT-X-DISCONTINUITY')
+        ..write(segBlock(40, 5.0, 'main3/seg')) // 200s (430..630)
+        ..writeln('#EXT-X-DISCONTINUITY')
+        ..write(segBlock(3, 5.0, 'ad/tail')) // 15s (630..645)
+        ..writeln('#EXT-X-ENDLIST');
+
+      final analysis = HlsAdFilter.analyzeAdRanges(m3u8.toString());
+      expect(analysis.ranges.length, 3);
+      expect(analysis.ranges[0].start, 200.0);
+      expect(analysis.ranges[0].end, 215.0);
+      expect(analysis.ranges[1].start, 415.0);
+      expect(analysis.ranges[1].end, 430.0);
+      expect(analysis.ranges[1].target, 430.4);
+      expect(analysis.ranges[2].start, 630.0);
+      expect(analysis.ranges[2].end, 645.0);
+      expect(analysis.ranges[2].isTail, true);
+      expect(analysis.mainDuration, 600.0);
+    });
+
+    test('LocalHttpServer start dedup, probePlaylist variant retry, and resolveMediaUrl query preservation', () async {
+      final prevHttpOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      LocalHttpServer.resetHttpClientForTest();
+      addTearDown(() async {
+        HttpOverrides.global = prevHttpOverrides;
+        LocalHttpServer.resetHttpClientForTest();
+        await LocalHttpServer.stop();
+      });
+      PlaybackNetwork.systemProxyOverride = () => null;
+
+      await LocalHttpServer.stop();
+      await Future.wait([LocalHttpServer.start(), LocalHttpServer.start()]);
+      final boundPort = LocalHttpServer.port;
+      expect(boundPort, greaterThan(0));
+      await LocalHttpServer.start();
+      expect(LocalHttpServer.port, boundPort);
+
+      var failVariantOnce = true;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        if (req.uri.path == '/master.m3u8') {
+          req.response.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
+          req.response.write('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\n/variant.m3u8\n');
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/variant.m3u8') {
+          if (failVariantOnce) {
+            failVariantOnce = false;
+            req.response.statusCode = 500;
+            await req.response.close();
+            return;
+          }
+          req.response.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
+          req.response.write('#EXTM3U\n#EXTINF:5.0,\nseg0.ts\n#EXTINF:5.0,\nseg1.ts\n#EXT-X-ENDLIST\n');
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/play') {
+          req.response.headers.contentType = ContentType.html;
+          req.response.write('<html><body>empty</body></html>');
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/play/index.m3u8' && req.uri.queryParameters['token'] == 'abc') {
+          req.response.headers.contentType = ContentType('application', 'vnd.apple.mpegurl');
+          req.response.write('#EXTM3U\n#EXTINF:5.0,\na.ts\n');
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = 404;
+        await req.response.close();
+      });
+
+      final masterUrl = 'http://127.0.0.1:${server.port}/master.m3u8';
+      final p1 = await LocalHttpServer.probePlaylist(masterUrl);
+      expect(p1.error, isNotNull);
+      final p2 = await LocalHttpServer.probePlaylist(masterUrl);
+      expect(p2.error, isNull);
+      expect(p2.master, isTrue);
+      expect(p2.segments, 2);
+
+      final resolved = await LocalHttpServer.resolveMediaUrl(
+        'http://127.0.0.1:${server.port}/play?token=abc',
+      );
+      expect(resolved, 'http://127.0.0.1:${server.port}/play/index.m3u8?token=abc');
+    });
+
+    test('NativeModalBridge retries failed push, AppPaths matches any bcprov-jdk18on jar, and invalidateCatCache preserves corrupt cache', () async {
+      const channel = MethodChannel('kimbox/overlay_bridge');
+      var pushAttempts = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'pushState') {
+          pushAttempts++;
+          if (pushAttempts == 1) {
+            throw PlatformException(code: 'temp_fail');
+          }
+        }
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final ctrl = AppController();
+      addTearDown(ctrl.dispose);
+      final bridge = NativeModalBridge(controller: ctrl);
+      addTearDown(bridge.dispose);
+      final st = AppState(startedAt: DateTime(2026));
+      await bridge.pushStateNow(st);
+      await bridge.pushStateNow(st);
+      expect(pushAttempts, 2);
+
+      final tmp = Directory.systemTemp.createTempSync('kimbox_b1_');
+      final prevCacheDir = AppPaths.cacheDir;
+      addTearDown(() {
+        AppPaths.cacheDir = prevCacheDir;
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final jvmDir = Directory(p.join(tmp.path, 'jvm'))..createSync();
+      File(p.join(jvmDir.path, 'bcprov-jdk18on-1.79.jar')).writeAsBytesSync(const [1]);
+      expect(AppPaths.hasBouncyCastleJar(jvmDir.path), isTrue);
+
+      AppPaths.cacheDir = p.join(tmp.path, 'cache');
+      Directory(AppPaths.cacheDir).createSync(recursive: true);
+      final catFile = File(p.join(AppPaths.cacheDir, 'cat_scan_77.json'))
+        ..writeAsStringSync('{corrupt_json');
+      CategoryScanner.invalidateCatCache(77, const []);
+      expect(catFile.readAsStringSync(), '{corrupt_json');
+    });
+  });
 }
 
 class _UpdateSpyController extends AppController {

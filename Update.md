@@ -5,6 +5,35 @@
 
 ---
 
+## v3.18.68
+- **版本**：`3.18.68`
+- **日期**：`2026-12-09`
+- **标题**：修复本地代理、HLS 跳过时间轴、状态竞态与缓存鲁棒性等多项稳定性 Bug
+- **背景**：对照代码审查结论实机源码核验后，针对确认存在的第一批安全、播放与状态竞态 Bug 集中修复（同时排除了误报项 `ProcessStartMode.detached` 管道问题与同步 `saveHistory` 假阳性项）。
+- **改动**：
+  - **本地 HTTP 代理加固与修复（`lib/core/local_http_server.dart`）**：
+    - 增强 `_isPrivateHost` 并新增 `_ensureSafeResolvedHost`，拦截十进制/十六进制/短写 IPv4（如 `2130706433`、`0x7f.1`、`127.1`）、IPv6 回环/内网映射地址及 DNS 解析落入私网的域名（防 SSRF/DNS 重绑定）；
+    - 为 `_dio` 的 `BaseOptions` 补充 `connectTimeout`（10s），防止黑洞主机 TCP 建连挂起；
+    - 为 `start()` / `stop()` 补充共享 `_starting` Future 与 `_serverEpoch` 去重，避免并发绑定孤儿端口；
+    - 修复 `probePlaylist` 变体探测失败时未早退而将全零结果写入 `_probeCache` 的问题；
+    - 修复 `resolveMediaUrl` 兜底拼接 `/index.m3u8` 时破坏原有 query 参数的问题。
+  - **HLS `skip` 模式多中插广告时间轴修正（`lib/core/hls_ad_filter.dart`）**：`analyzeAdRanges` 计算 `chunkPtsStarts` 改用含全部片段的完整流时间轴（保留 `mainDuration` 净正片时长不变），修复第 2 个及后续中插/尾插广告跳过区间前移错位的问题。
+  - **状态竞态与关闭链路（`lib/core/overlay_bridge.dart`、`lib/core/app_controller.dart`、`lib/main.dart`、`lib/core/mpv_player_service.dart`）**：
+    - `NativeModalBridge.pushStateNow` 改为 `invokeMethod` 成功后才更新去重缓存并附带序号防护；
+    - `loadHome` 增加 `catSeqAtStart != _catSeq` 守卫，防止慢切站后覆盖用户已切换的分类；配置指纹变更时同步清理 `_sitePingCache` 与 `_siteSearchStats`；
+    - 关窗路径在 `saveHistory` / `TvboxDb.close()` 前先调用 `stopMpvPolling()`；
+    - `MpvPlayerService.open` 并发竞态下失败时补发原生 `stop` 并隔离过期 op，`dispose` 解绑通道且加异常保护；
+  - **插件/弹窗/缓存细节修复（`lib/core/spider_jar_resolver.dart`、`lib/core/category_filter.dart`、`lib/core/boss_key_service.dart`、`lib/ui/widgets/modals.dart`、`lib/core/paths.dart`、`lib/core/jvm_bridge.dart`）**：
+    - 虫包重试 `Referer` 改用 `uri.origin` 保留非默认端口；
+    - 分类扫描缓存改用 `.tmp` 原子替换且损坏时拒绝被空缓存覆盖；
+    - 摸鱼键弹窗使用 `try/finally` 并依据 `register` 返回值回写 `enabled`；
+    - BouncyCastle Jar 校验改用 `bcprov-jdk18on-*.jar` 前缀匹配（同步修复 `AppPaths` 与 `JvmBridge` 两处）。
+  - **回归测试（`test/widget_test.dart`）**：新增 SSRF 编码绕过拦截、多中插 `skip` 时间轴对齐、`start()` 并发去重、`probePlaylist` 失败不误缓存、`resolveMediaUrl` query 保留、弹层重推、Jar 匹配及损坏缓存保护测试。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test` 与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：本批仅包含稳定性与正确性修复，P2 轻量性能优化待本批验收通过后再推进；如需回退可恢复上一提交。
+
+---
+
 ## v3.18.67
 - **版本**：`3.18.67`
 - **日期**：`2026-12-09`

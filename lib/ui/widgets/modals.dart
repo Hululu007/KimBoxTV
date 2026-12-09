@@ -1686,14 +1686,17 @@ class _BackupDialogState extends ConsumerState<_BackupDialog> {
 
 Future<void> showBossKeyDialog(BuildContext context) async {
   await BossKeyService.setEnabledTemporary(false);
-  if (context.mounted) {
-    await showDialog<void>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.72),
-      builder: (_) => const _BossKeyDialog(),
-    );
+  try {
+    if (context.mounted) {
+      await showDialog<void>(
+        context: context,
+        barrierColor: Colors.black.withValues(alpha: 0.72),
+        builder: (_) => const _BossKeyDialog(),
+      );
+    }
+  } finally {
+    await BossKeyService.setEnabledTemporary(true);
   }
-  await BossKeyService.setEnabledTemporary(true);
 }
 
 class _BossKeyDialog extends ConsumerStatefulWidget {

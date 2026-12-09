@@ -17,6 +17,8 @@ class LocalHttpServer {
 
   static HttpServer? _server;
   static int port = 0;
+  static Future<void>? _starting;
+  static int _serverEpoch = 0;
 
   static final Map<String, ({String text, DateTime ts, String url})> _hlsCache =
       {};
@@ -58,6 +60,7 @@ class LocalHttpServer {
   static final Dio _dio = () {
     final dio = Dio(
       BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
         followRedirects: true,
         maxRedirects: 5,
         validateStatus: (_) => true,
@@ -97,6 +100,7 @@ class LocalHttpServer {
           _isPrivateHost(curUri.host)) {
         throw HttpException('Blocked unsafe URL host', uri: curUri);
       }
+      await _ensureSafeResolvedHost(curUri.host, uri: curUri);
       final resp = await _dio.get<T>(
         currentUrl,
         options: Options(
@@ -124,6 +128,7 @@ class LocalHttpServer {
             _isPrivateHost(nextUri.host)) {
           throw HttpException('Blocked redirect host', uri: nextUri);
         }
+        await _ensureSafeResolvedHost(nextUri.host, uri: nextUri);
         if (!_isSameOrSubHost(curUri.host, nextUri.host)) {
           reqHeaders = Map<String, String>.fromEntries(
             reqHeaders.entries.where((e) {
@@ -142,13 +147,30 @@ class LocalHttpServer {
 
   static Future<void> start() async {
     if (_server != null) return;
-    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    _server!.autoCompress = false;
-    port = _server!.port;
-    _server!.listen(_handleRequest);
+    final pending = _starting;
+    if (pending != null) return pending;
+    final myEpoch = _serverEpoch;
+    final future = () async {
+      final srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      if (myEpoch != _serverEpoch) {
+        await srv.close(force: true);
+        return;
+      }
+      srv.autoCompress = false;
+      _server = srv;
+      port = srv.port;
+      srv.listen(_handleRequest);
+    }();
+    _starting = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_starting, future)) _starting = null;
+    }
   }
 
   static Future<void> stop() async {
+    _serverEpoch++;
     await _server?.close(force: true);
     _server = null;
     port = 0;
@@ -351,25 +373,92 @@ class LocalHttpServer {
     }
   }
 
-  static bool _isPrivateHost(String host) {
-    final h = host.toLowerCase();
-    if (h.isEmpty) return true;
-    if (h == 'localhost' ||
-        h.endsWith('.localhost') ||
-        h.endsWith('.local') ||
-        h == '::1' ||
-        h == '0.0.0.0') {
-      return true;
+  static final RegExp _nonCanonicalNumericHostRe = RegExp(
+    r'^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}$',
+    caseSensitive: false,
+  );
+
+  static String _normalizeHost(String host) {
+    var h = host.trim().toLowerCase();
+    if (h.startsWith('[') && h.endsWith(']') && h.length >= 2) {
+      h = h.substring(1, h.length - 1);
     }
-    final m = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$')
-        .firstMatch(h);
-    if (m == null) return false;
-    final a = int.parse(m.group(1)!);
-    final b = int.parse(m.group(2)!);
+    final zoneIdx = h.indexOf('%');
+    if (zoneIdx >= 0) h = h.substring(0, zoneIdx);
+    while (h.endsWith('.')) {
+      h = h.substring(0, h.length - 1);
+    }
+    return h;
+  }
+
+  static bool _isPrivateIpv4Bytes(int a, int b, int c, int d) {
     if (a == 10 || a == 127 || a == 0) return true;
     if (a == 169 && b == 254) return true;
     if (a == 192 && b == 168) return true;
     if (a == 172 && b >= 16 && b <= 31) return true;
+    return false;
+  }
+
+  static bool _isPrivateAddress(InternetAddress addr) {
+    if (addr.isLoopback || addr.isLinkLocal || addr.isMulticast) return true;
+    final b = addr.rawAddress;
+    if (b.length == 4) {
+      return _isPrivateIpv4Bytes(b[0], b[1], b[2], b[3]);
+    }
+    if (b.length == 16) {
+      if (b.every((x) => x == 0)) return true; // ::
+      if ((b[0] & 0xfe) == 0xfc) return true; // fc00::/7 ULA
+      if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) return true; // fe80::/10
+      final isV4PrefixZero = b.sublist(0, 10).every((x) => x == 0);
+      final isV4Mapped = isV4PrefixZero && b[10] == 0xff && b[11] == 0xff;
+      final isV4Compat = isV4PrefixZero && b[10] == 0x00 && b[11] == 0x00;
+      if (isV4Mapped || isV4Compat) {
+        return _isPrivateIpv4Bytes(b[12], b[13], b[14], b[15]);
+      }
+    }
+    return false;
+  }
+
+  static Future<void> _ensureSafeResolvedHost(
+    String host, {
+    Uri? uri,
+  }) async {
+    final h = _normalizeHost(host);
+    if (h.isEmpty || _isPrivateHost(h)) {
+      throw HttpException('Blocked unsafe URL host', uri: uri);
+    }
+    if (InternetAddress.tryParse(h) != null) return;
+    List<InternetAddress> addrs;
+    try {
+      addrs = await InternetAddress.lookup(h)
+          .timeout(const Duration(seconds: 3));
+    } catch (_) {
+      return;
+    }
+    if (addrs.any(_isPrivateAddress)) {
+      throw HttpException('Blocked private DNS target', uri: uri);
+    }
+  }
+
+  static bool _isPrivateHost(String host) {
+    final h = _normalizeHost(host);
+    if (h.isEmpty) return true;
+    if (h == 'localhost' ||
+        h.endsWith('.localhost') ||
+        h.endsWith('.local') ||
+        h.endsWith('.internal') ||
+        h == '::1' ||
+        h == '::' ||
+        h == '0.0.0.0') {
+      return true;
+    }
+    final parsed = InternetAddress.tryParse(h);
+    if (parsed != null) {
+      return _isPrivateAddress(parsed);
+    }
+    if (_nonCanonicalNumericHostRe.hasMatch(h)) {
+      return true;
+    }
     return false;
   }
 
@@ -608,6 +697,9 @@ class LocalHttpServer {
           (!initialPrivate && _isPrivateHost(curUri.host))) {
         throw HttpException('Blocked unsafe playlist URL host', uri: curUri);
       }
+      if (!initialPrivate) {
+        await _ensureSafeResolvedHost(curUri.host, uri: curUri);
+      }
       final resp = await _dio.get<String>(
         currentUrl,
         options: Options(
@@ -629,6 +721,9 @@ class LocalHttpServer {
             (!initialPrivate && _isPrivateHost(nextUri.host))) {
           throw HttpException('Blocked unsafe playlist redirect host',
               uri: nextUri);
+        }
+        if (!initialPrivate) {
+          await _ensureSafeResolvedHost(nextUri.host, uri: nextUri);
         }
         if (!_isSameOrSubHost(curUri.host, nextUri.host)) {
           reqHeaders = Map<String, String>.fromEntries(
@@ -822,31 +917,40 @@ class LocalHttpServer {
       }
       final t = resp.data ?? '';
 
-      if (depth < 3 &&
-          RegExp(r'#EXT-X-STREAM-INF', caseSensitive: false).hasMatch(t) &&
+      if (RegExp(r'#EXT-X-STREAM-INF', caseSensitive: false).hasMatch(t) &&
           !RegExp(r'#EXTINF', caseSensitive: false).hasMatch(t)) {
+        if (depth >= 3) {
+          return const ProbeResult(error: 'Master playlist exceeded max depth');
+        }
         final variant = _pickBestVariant(t);
-        if (variant.isNotEmpty) {
-          try {
-            final abs = Uri.parse(url).resolve(variant).toString();
-            final sub = await probePlaylist(
-              abs,
-              headers: headers,
-              depth: depth + 1,
-              forceHls: true,
+        if (variant.isEmpty) {
+          return const ProbeResult(error: 'Master playlist has no variant');
+        }
+        try {
+          final abs = Uri.parse(url).resolve(variant).toString();
+          final sub = await probePlaylist(
+            abs,
+            headers: headers,
+            depth: depth + 1,
+            forceHls: true,
+          );
+          if (sub.error == null) {
+            final res = ProbeResult(
+              disc: sub.disc,
+              segments: sub.segments,
+              duration: sub.duration,
+              multiAudio: sub.multiAudio,
+              master: true,
             );
-            if (sub.error == null) {
-              final res = ProbeResult(
-                disc: sub.disc,
-                segments: sub.segments,
-                duration: sub.duration,
-                multiAudio: sub.multiAudio,
-                master: true,
-              );
-              _probeCache[cacheKey] = res;
-              return res;
+            if (_probeCache.length > 500) {
+              _probeCache.remove(_probeCache.keys.first);
             }
-          } catch (_) {}
+            _probeCache[cacheKey] = res;
+            return res;
+          }
+          return ProbeResult(error: sub.error);
+        } catch (e) {
+          return ProbeResult(error: e.toString());
         }
       }
 
@@ -969,7 +1073,18 @@ class LocalHttpServer {
         .toList();
 
     if (matches.isEmpty) {
-      matches.add('${url.replaceAll(RegExp(r'/+$'), '')}/index.m3u8');
+      final parsed = Uri.tryParse(url);
+      if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
+        final trimmedPath = parsed.path.replaceAll(RegExp(r'/+$'), '');
+        matches.add(
+          parsed
+              .removeFragment()
+              .replace(path: '$trimmedPath/index.m3u8')
+              .toString(),
+        );
+      } else {
+        matches.add('${url.replaceAll(RegExp(r'/+$'), '')}/index.m3u8');
+      }
     }
 
     var sawForbidden = false;

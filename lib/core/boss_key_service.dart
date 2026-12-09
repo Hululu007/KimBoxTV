@@ -153,14 +153,17 @@ class BossKeyService {
     }
   }
 
-  static Future<void> setEnabledTemporary(bool value) async {
-    enabled = value;
-    if (enabled) {
-      await register(currentShortcut);
+  static Future<bool> setEnabledTemporary(bool value) async {
+    if (value) {
+      final ok = await register(currentShortcut);
+      enabled = ok;
+      return ok;
     } else {
+      enabled = false;
       try {
         await _channel.invokeMethod('unregister');
       } catch (_) {}
+      return true;
     }
   }
 

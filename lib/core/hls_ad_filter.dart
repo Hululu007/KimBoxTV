@@ -416,22 +416,17 @@ class HlsAdFilter {
       }
     }
 
-    var dramaAcc = 0.0;
+    var streamAcc = 0.0;
     var allAdDur = 0.0;
     final firstNonEmptyIdx = nonEmpty.first;
     final lastNonEmptyIdx = nonEmpty.last;
     final chunkPtsStarts = List<double>.filled(chunks.length, 0.0);
     for (var i = 0; i < chunks.length; i++) {
-      chunkPtsStarts[i] = dramaAcc;
-      final isMidAd = adIdxAll.contains(i) &&
-          i != firstNonEmptyIdx &&
-          i != lastNonEmptyIdx;
+      chunkPtsStarts[i] = streamAcc;
       if (adIdxAll.contains(i)) {
         allAdDur += metas[i].dur;
       }
-      if (!isMidAd) {
-        dramaAcc += metas[i].dur;
-      }
+      streamAcc += metas[i].dur;
     }
 
     final sortedAds = adIdxAll.toList()..sort();

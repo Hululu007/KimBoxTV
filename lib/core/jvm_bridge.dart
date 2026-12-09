@@ -99,7 +99,7 @@ class JvmBridge {
     final dir = AppPaths.jvmDir;
     if (dir == null) return false;
     return File(p.join(dir, 'companion-service.jar')).existsSync() &&
-        File(p.join(dir, 'bcprov-jdk18on-1.78.1.jar')).existsSync();
+        AppPaths.hasBouncyCastleJar(dir);
   }
 
   static String resolveJava() {

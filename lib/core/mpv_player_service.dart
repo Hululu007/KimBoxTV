@@ -287,35 +287,39 @@ class MpvPlayerService {
   }
 
   void _ensureNativeHandler() {
-    if (_nativeChannelBound) return;
+    if (_nativeChannelBound || _disposed) return;
     _nativeChannelBound = true;
     _nativeChannel.setMethodCallHandler((call) async {
-      switch (call.method) {
-        case 'onTap':
-          onNativeTap?.call();
-        case 'onDoubleTap':
-          onNativeDoubleTap?.call();
-        case 'onMouseMove':
-          onNativeMouseMove?.call();
-        case 'onVideoReady':
-          _videoReady = true;
-          onVideoReady?.call();
-        case 'onControlAction':
-          if (call.arguments is Map) {
-            final args = Map<String, dynamic>.from(call.arguments as Map);
-            final action = (args['action'] ?? '').toString();
-            final value = (args['value'] as num?)?.toDouble() ?? 0.0;
-            onControlAction?.call(action, value);
-          }
-        case 'onEndFile':
-          _nativeEndSignaled = true;
-          _nativeEndReason = (call.arguments as num?)?.toInt();
-        case 'onMenuSelected':
-          final idx = (call.arguments as Map?)?['index'];
-          _completeNativeMenu(idx is num ? idx.toInt() : null);
-        case 'onMenuDismissed':
-          _completeNativeMenu(null);
-      }
+      if (_disposed) return null;
+      try {
+        switch (call.method) {
+          case 'onTap':
+            onNativeTap?.call();
+          case 'onDoubleTap':
+            onNativeDoubleTap?.call();
+          case 'onMouseMove':
+            onNativeMouseMove?.call();
+          case 'onVideoReady':
+            _videoReady = true;
+            onVideoReady?.call();
+          case 'onControlAction':
+            if (call.arguments is Map) {
+              final args = Map<String, dynamic>.from(call.arguments as Map);
+              final action = (args['action'] ?? '').toString();
+              final value = (args['value'] as num?)?.toDouble() ?? 0.0;
+              onControlAction?.call(action, value);
+            }
+          case 'onEndFile':
+            _nativeEndSignaled = true;
+            _nativeEndReason = (call.arguments as num?)?.toInt();
+          case 'onMenuSelected':
+            final args = call.arguments;
+            final idx = args is Map ? args['index'] : null;
+            _completeNativeMenu(idx is num ? idx.toInt() : null);
+          case 'onMenuDismissed':
+            _completeNativeMenu(null);
+        }
+      } catch (_) {}
       return null;
     });
   }
@@ -618,13 +622,6 @@ class MpvPlayerService {
     };
     final ok =
         await _nativeChannel.invokeMethod<bool>('open', payload) ?? false;
-    if (!ok) {
-      if (op == _opSeq) {
-        _playbackStarted = false;
-        _videoReady = false;
-      }
-      throw Exception('原生 libmpv 初始化或打开流失败');
-    }
     if (op != _opSeq) {
       if (!_playbackStarted) {
         try {
@@ -632,6 +629,14 @@ class MpvPlayerService {
         } catch (_) {}
       }
       return;
+    }
+    if (!ok) {
+      _playbackStarted = false;
+      _videoReady = false;
+      try {
+        await _nativeChannel.invokeMethod('stop');
+      } catch (_) {}
+      throw Exception('原生 libmpv 初始化或打开流失败');
     }
     if (_muted) {
       await _nativeChannel.invokeMethod('setMute', {'muted': true});
@@ -962,9 +967,17 @@ class MpvPlayerService {
     } catch (_) {}
   }
 
+  bool _disposed = false;
+
   Future<void> dispose() async {
+    _disposed = true;
+    _completeNativeMenu(null);
     await hideControls();
     await setNativeViewport(visible: false);
+    if (_nativeChannelBound) {
+      _nativeChannel.setMethodCallHandler(null);
+      _nativeChannelBound = false;
+    }
     try {
       await _nativeChannel.invokeMethod('disposeEngine');
     } catch (_) {}

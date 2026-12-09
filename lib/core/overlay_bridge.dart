@@ -744,6 +744,7 @@ class NativeModalBridge {
   bool _disposed = false;
   bool _modalOpen = false;
   int _openSeq = 0;
+  int _pushSeq = 0;
   String? _lastPushedJson;
   Timer? _syncTimer;
   Completer<void>? _closeCompleter;
@@ -794,10 +795,17 @@ class NativeModalBridge {
     ensureBound();
     final jsonStr = jsonEncode(OverlayBridgeCodec.encodeState(st));
     if (jsonStr == _lastPushedJson) return;
-    _lastPushedJson = jsonStr;
+    final mySeq = ++_pushSeq;
     try {
       await _channel.invokeMethod('pushState', {'json': jsonStr});
-    } catch (_) {}
+      if (!_disposed && mySeq == _pushSeq) {
+        _lastPushedJson = jsonStr;
+      }
+    } catch (_) {
+      if (mySeq == _pushSeq) {
+        _lastPushedJson = null;
+      }
+    }
   }
 
   void scheduleStateSync(AppState st) {

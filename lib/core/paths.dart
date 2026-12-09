@@ -63,6 +63,21 @@ class AppPaths {
     return exeDir;
   }
 
+  static bool hasBouncyCastleJar(String dirPath) {
+    try {
+      final dir = Directory(dirPath);
+      if (!dir.existsSync()) return false;
+      for (final ent in dir.listSync(followLinks: false)) {
+        if (ent is! File) continue;
+        final name = p.basename(ent.path).toLowerCase();
+        if (name.startsWith('bcprov-jdk18on-') && name.endsWith('.jar')) {
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
   static String? _resolveJvmDir() {
     final candidates = <String>[
       p.join(appRoot, 'jvm'),
@@ -82,8 +97,7 @@ class AppPaths {
     }
     for (final c in candidates) {
       final jar = p.join(c, 'companion-service.jar');
-      final bc = p.join(c, 'bcprov-jdk18on-1.78.1.jar');
-      if (File(jar).existsSync() && File(bc).existsSync()) {
+      if (File(jar).existsSync() && hasBouncyCastleJar(c)) {
         return c;
       }
     }

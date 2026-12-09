@@ -63,7 +63,7 @@ Future<void> main() async {
     await windowManager.focus();
   });
 
-  var appVersion = '3.18.67';
+  var appVersion = '3.18.68';
   try {
     final pkg = await PackageInfo.fromPlatform();
     if (pkg.version.isNotEmpty) appVersion = pkg.version;
@@ -123,6 +123,7 @@ class _KimBoxAppState extends ConsumerState<KimBoxApp> with WindowListener {
     _closing = true;
     try {
       final ctrl = mounted ? ref.read(appControllerProvider.notifier) : null;
+      ctrl?.stopMpvPolling();
       ctrl?.saveHistory(force: true);
       await WindowStateService.saveNow();
       if (ctrl != null) {

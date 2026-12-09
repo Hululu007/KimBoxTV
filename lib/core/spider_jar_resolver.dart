@@ -217,7 +217,7 @@ class SpiderJarResolver {
 
       final uri = Uri.tryParse(target);
       final origin = (uri != null && uri.host.isNotEmpty)
-          ? '${uri.scheme}://${uri.host}/'
+          ? '${uri.origin}/'
           : '';
       final resp2 = await _dio.get<List<int>>(
         target,
