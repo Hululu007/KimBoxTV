@@ -5,6 +5,23 @@
 
 ---
 
+## v3.18.70
+- **版本**：`3.18.70`
+- **日期**：`2026-12-09`
+- **标题**：第二批轻量性能优化（减少无效全树刷新、收藏全表扫描与同步阻塞）
+- **背景**：在 `v3.18.69` 修复第一批稳定性 Bug 并确认实机正常后，落地方案中低风险、高收益的轻量性能优化项，避免高开销架构大改带来的状态漂移风险。
+- **改动**：
+  - **消除冗余状态通知（`lib/core/updater.dart`、`lib/core/mpv_player_service.dart`、`lib/core/app_controller.dart`）**：为 `UpdateStatusSnapshot`/`ReleaseInfo`/`UpdateAsset` 及 `MpvTrackItem` 实现值相等判断；下载更新 300ms 轮询与起播 `refreshTracks()` 仅在快照实际变化时触发 `state` 更新。
+  - **收藏集合进程内缓存（`lib/core/db/tvbox_db.dart`、`lib/core/app_controller.dart`）**：`TvboxDb` 维护 `favoriteRevision` 并在 `open`/`addFavorite`/`removeFavorite`/`clearFavorites` 时递增，`AppController._favoriteKeySet()` 按版本号复用内存 `Set`，消除每次分类翻页/搜索时的同步 SQLite 全表扫描。
+  - **HLS 过滤正则提升（`lib/core/hls_ad_filter.dart`）**：将 `splitByDiscontinuity`、`absolutizePlaylist`、`buildCutPlaylist`、`proxyUris` 循环内反复构造的 `RegExp` 全部提升为 `static final` 复用。
+  - **开播代理与 JVM 探测去阻塞（`lib/core/playback_network.dart`、`lib/core/app_controller.dart`、`lib/core/jvm_bridge.dart`）**：启动时异步预热 Windows 系统代理且过期后后台刷新，`open()` 读取代理不再阻塞 UI isolate；`JvmBridge.ensureStarted()` 改用异步 `resolveJavaAsync()`。
+  - **图片缓存精准淘汰（`lib/core/local_http_server.dart`）**：`_imgCache` 写入前先清理过期条目，且仅在键不存在且满额时按队列头淘汰，避免刷新已存在图片时误逐有效缓存。
+  - **回归测试（`test/widget_test.dart`）**：新增值相等、音轨防重通知及 `favoriteRevision` 增量失效测试。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test` 与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：模态窗口差分推送与 `HomeView` 粒度拆分涉及跨 isolate 编解码协议暂保留原样；如需回退可恢复上一提交。
+
+---
+
 ## v3.18.69
 - **版本**：`3.18.69`
 - **日期**：`2026-12-09`

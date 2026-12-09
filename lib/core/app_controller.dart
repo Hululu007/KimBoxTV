@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -131,7 +132,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.69',
+    this.version = '3.18.70',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -199,7 +200,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.69',
+      current: '3.18.70',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -570,6 +571,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
 
     modalBridge.ensureBound();
     mpvService.ensureInitialized();
+    unawaited(PlaybackNetwork.warmSystemProxyAsync());
     if (adDebugVisible) _startMpvMetaTimer();
 
     // 启动后延迟在后台静默执行一次海报过期/超限自动清理，不阻塞首帧
@@ -2253,10 +2255,21 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
 
   /* ==================== 收藏 / 历史 ==================== */
 
+  Set<String>? _favoriteKeysCache;
+  int _favoriteKeysRev = -1;
+
   Set<String> _favoriteKeySet() {
-    return TvboxDb.listFavorites()
+    final rev = TvboxDb.favoriteRevision;
+    final cached = _favoriteKeysCache;
+    if (cached != null && _favoriteKeysRev == rev) {
+      return cached;
+    }
+    final next = TvboxDb.listFavorites()
         .map((f) => '${f.siteKey}|${f.vodId}')
         .toSet();
+    _favoriteKeysCache = next;
+    _favoriteKeysRev = rev;
+    return next;
   }
 
   String siteNameOf(String key) {
@@ -4648,6 +4661,11 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
   Future<void> refreshTracks() async {
     final res = await mpvService.getTracks();
     if (!mounted) return;
+    if (listEquals(state.tracks, res.list) &&
+        state.currentSubId == res.sid &&
+        state.currentAudioId == res.aid) {
+      return;
+    }
     state = state.copyWith(
       tracks: res.list,
       currentSubId: res.sid,
@@ -4835,7 +4853,9 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
         return;
       }
       final s = AppUpdater.status();
-      state = state.copyWith(updateStatus: s);
+      if (s != state.updateStatus) {
+        state = state.copyWith(updateStatus: s);
+      }
       if (!s.downloading) t.cancel();
     });
   }

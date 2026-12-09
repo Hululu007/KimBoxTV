@@ -132,6 +132,37 @@ class JvmBridge {
     }
   }
 
+  static Future<String> resolveJavaAsync() async {
+    if (_java.isNotEmpty && File(_java).existsSync()) return _java;
+    for (final c in AppPaths.jreCandidates()) {
+      if (!File(c).existsSync()) continue;
+      if (await _javaMajorAsync(c) >= _minJava) {
+        _java = c;
+        return c;
+      }
+    }
+    final exe = Platform.isWindows ? 'java.exe' : 'java';
+    if (await _javaMajorAsync(exe) >= _minJava) {
+      _java = exe;
+      return exe;
+    }
+    return '';
+  }
+
+  static Future<int> _javaMajorAsync(String exe) async {
+    try {
+      final r = await Process.run(exe, ['-version'], runInShell: false)
+          .timeout(const Duration(seconds: 5));
+      final text = '${r.stderr}\n${r.stdout}';
+      final m = RegExp(r'version\s+"(\d+)(?:\.(\d+))?').firstMatch(text);
+      if (m == null) return 0;
+      final first = int.tryParse(m.group(1) ?? '0') ?? 0;
+      return first == 1 ? (int.tryParse(m.group(2) ?? '0') ?? 0) : first;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   static void _touchIdle() {
     _idleTimer?.cancel();
     _idleTimer = Timer(_idleStop, () {
@@ -151,7 +182,7 @@ class JvmBridge {
     if (!installed()) {
       throw JvmException('JVM 运行时缺失（需将 jvm/ 与 runtime/jre/ 放到程序目录）');
     }
-    final java = resolveJava();
+    final java = await resolveJavaAsync();
     if (java.isEmpty) throw JvmException('未找到 Java 21+ 运行时');
 
     final jvmDir = AppPaths.jvmDir!;

@@ -9,6 +9,7 @@ class TvboxDb {
 
   static Database? _db;
   static const int autoKeep = 5;
+  static int favoriteRevision = 0;
 
   static Database get db {
     if (_db == null) {
@@ -77,6 +78,7 @@ class TvboxDb {
       d.execute('DROP TABLE IF EXISTS episode_history');
     } catch (_) {}
     _db = d;
+    favoriteRevision++;
   }
 
   static void _migrate(Database d) {
@@ -309,6 +311,7 @@ class TvboxDb {
       'INSERT OR REPLACE INTO favorite (site_key, vod_id, vod_name, vod_pic, vod_year, remarks, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [siteKey, vodId, vodName, vodPic, cleanYear, remarks, _now()],
     );
+    favoriteRevision++;
   }
 
   static void removeFavorite(String siteKey, String vodId) {
@@ -316,6 +319,7 @@ class TvboxDb {
       'DELETE FROM favorite WHERE site_key = ? AND vod_id = ?',
       [siteKey, vodId],
     );
+    favoriteRevision++;
   }
 
   static bool toggleFavorite({
@@ -343,6 +347,7 @@ class TvboxDb {
 
   static void clearFavorites() {
     db.execute('DELETE FROM favorite');
+    favoriteRevision++;
   }
 
   /* ---------- 备份与还原 ---------- */

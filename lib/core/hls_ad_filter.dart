@@ -4,13 +4,25 @@ import 'models.dart';
 class HlsAdFilter {
   HlsAdFilter._();
 
+  static final RegExp _lineBreakRe = RegExp(r'\r?\n');
+  static final RegExp _discLineRe =
+      RegExp(r'^#EXT-X-DISCONTINUITY\b', caseSensitive: false);
+  static final RegExp _endListLineRe =
+      RegExp(r'^#EXT-X-ENDLIST', caseSensitive: false);
+  static final RegExp _httpSchemeRe =
+      RegExp(r'^https?://', caseSensitive: false);
+  static final RegExp _dataSchemeRe = RegExp(r'^data:', caseSensitive: false);
+  static final RegExp _attrUriAnyRe = RegExp(r'URI="([^"]*)"');
+  static final RegExp _attrUriNonEmptyRe = RegExp(r'URI="([^"]+)"');
+  static final RegExp _proxyTargetRe =
+      RegExp(r'^(?:https?:)?//', caseSensitive: false);
+
   static List<List<String>> splitByDiscontinuity(String text) {
-    final lines = text.split(RegExp(r'\r?\n'));
+    final lines = text.split(_lineBreakRe);
     final chunks = <List<String>>[];
     var cur = <String>[];
     for (final ln in lines) {
-      if (RegExp(r'^#EXT-X-DISCONTINUITY\b', caseSensitive: false)
-          .hasMatch(ln.trim())) {
+      if (_discLineRe.hasMatch(ln.trim())) {
         chunks.add(cur);
         cur = <String>[];
       } else {
@@ -461,8 +473,7 @@ class HlsAdFilter {
     final base = Uri.tryParse(baseUrl);
     String toAbs(String u) {
       if (u.isEmpty) return u;
-      if (RegExp(r'^https?://', caseSensitive: false).hasMatch(u) ||
-          RegExp(r'^data:', caseSensitive: false).hasMatch(u)) {
+      if (_httpSchemeRe.hasMatch(u) || _dataSchemeRe.hasMatch(u)) {
         return u;
       }
       if (u.startsWith('//') && (base == null || base.scheme.isEmpty)) {
@@ -476,12 +487,12 @@ class HlsAdFilter {
       }
     }
 
-    return text.split(RegExp(r'\r?\n')).map((line) {
+    return text.split(_lineBreakRe).map((line) {
       final s = line.trim();
       if (s.isEmpty) return '';
       if (s.startsWith('#')) {
         return line.replaceAllMapped(
-          RegExp(r'URI="([^"]*)"'),
+          _attrUriAnyRe,
           (m) => 'URI="${toAbs(m.group(1) ?? '')}"',
         );
       }
@@ -496,12 +507,11 @@ class HlsAdFilter {
 
   static ({String text, List<AdCutRange> cuts, double removed, int kept})
       buildCutPlaylist(String text, AdAnalysisResult analysis) {
-    final lines = text.split(RegExp(r'\r?\n'));
+    final lines = text.split(_lineBreakRe);
     final blocks = <({int a, int b})>[];
     var startLine = 0;
     for (var i = 0; i < lines.length; i++) {
-      if (RegExp(r'^#EXT-X-DISCONTINUITY\b', caseSensitive: false)
-          .hasMatch(lines[i].trim())) {
+      if (_discLineRe.hasMatch(lines[i].trim())) {
         blocks.add((a: startLine, b: i));
         startLine = i + 1;
       }
@@ -512,8 +522,7 @@ class HlsAdFilter {
         c != null && c.ad && c.d >= 5 && c.d <= 120 && c.n <= 40;
 
     final hadEndList = lines.any(
-      (l) => RegExp(r'^#EXT-X-ENDLIST', caseSensitive: false)
-          .hasMatch(l.trim()),
+      (l) => _endListLineRe.hasMatch(l.trim()),
     );
 
     final out = <String>[];
@@ -562,8 +571,7 @@ class HlsAdFilter {
         if (idx == 0) {
           for (var i = blk.a; i < blk.b; i++) {
             final t = lines[i].trim();
-            if (t.isNotEmpty &&
-                !RegExp(r'^#EXT-X-ENDLIST', caseSensitive: false).hasMatch(t)) {
+            if (t.isNotEmpty && !_endListLineRe.hasMatch(t)) {
               out.add(lines[i]);
             }
           }
@@ -573,8 +581,7 @@ class HlsAdFilter {
 
       if (kept > 0) out.add('#EXT-X-DISCONTINUITY');
       for (var i = blk.a; i < blk.b; i++) {
-        if (!RegExp(r'^#EXT-X-ENDLIST', caseSensitive: false)
-            .hasMatch(lines[i].trim())) {
+        if (!_endListLineRe.hasMatch(lines[i].trim())) {
           out.add(lines[i]);
         }
       }
@@ -632,25 +639,22 @@ class HlsAdFilter {
       return 'http://127.0.0.1:$port/api/seg?u=${Uri.encodeQueryComponent(u)}$hParam';
     }
 
-    return text.split(RegExp(r'\r?\n')).map((line) {
+    return text.split(_lineBreakRe).map((line) {
       final s = line.trim();
       if (s.isEmpty) return line;
       if (s.startsWith('#')) {
         return line.replaceAllMapped(
-          RegExp(r'URI="([^"]+)"'),
+          _attrUriNonEmptyRe,
           (m) {
             final uriVal = m.group(1) ?? '';
-            if (!RegExp(r'^(?:https?:)?//', caseSensitive: false)
-                .hasMatch(uriVal)) {
+            if (!_proxyTargetRe.hasMatch(uriVal)) {
               return m.group(0)!;
             }
             return 'URI="${enc(uriVal)}"';
           },
         );
       }
-      return RegExp(r'^(?:https?:)?//', caseSensitive: false).hasMatch(s)
-          ? enc(s)
-          : line;
+      return _proxyTargetRe.hasMatch(s) ? enc(s) : line;
     }).join('\n');
   }
 }

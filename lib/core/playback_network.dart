@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -31,11 +32,13 @@ class PlaybackNetwork {
 
   static String? _proxyCache;
   static DateTime? _proxyCachedAt;
+  static Future<void>? _proxyWarmFuture;
 
   @visibleForTesting
   static void clearSystemProxyCacheForTest() {
     _proxyCache = null;
     _proxyCachedAt = null;
+    _proxyWarmFuture = null;
   }
 
   static bool isLoopbackHost(String host) {
@@ -105,19 +108,61 @@ class PlaybackNetwork {
     return client;
   }
 
+  static Future<void> warmSystemProxyAsync() async {
+    if (!Platform.isWindows || systemProxyOverride != null) return;
+    final pending = _proxyWarmFuture;
+    if (pending != null) return pending;
+    final future = () async {
+      final val = await _readWindowsProxyAsync();
+      _proxyCache = val;
+      _proxyCachedAt = DateTime.now();
+    }();
+    _proxyWarmFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_proxyWarmFuture, future)) {
+        _proxyWarmFuture = null;
+      }
+    }
+  }
+
   /// Reads the active Windows system HTTP/HTTPS proxy (`ProxyEnable=1`),
-  /// cached for 60 seconds.
+  /// cached for 60 seconds. Once warmed, expired refreshes run asynchronously
+  /// in the background so `open()` never stalls the UI isolate.
   static String? systemProxy() {
     final override = systemProxyOverride;
     if (override != null) return override();
     final now = DateTime.now();
-    if (_proxyCachedAt != null &&
-        now.difference(_proxyCachedAt!) < const Duration(seconds: 60)) {
+    if (_proxyCachedAt != null) {
+      if (now.difference(_proxyCachedAt!) >= const Duration(seconds: 60)) {
+        unawaited(warmSystemProxyAsync());
+      }
       return _proxyCache;
     }
     _proxyCachedAt = now;
     _proxyCache = Platform.isWindows ? _readWindowsProxy() : null;
     return _proxyCache;
+  }
+
+  static Future<String?> _readWindowsProxyAsync() async {
+    try {
+      const key =
+          r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+      final enable =
+          await Process.run('reg', ['query', key, '/v', 'ProxyEnable']);
+      if (!RegExp(r'ProxyEnable\s+REG_DWORD\s+0x0*1\b')
+          .hasMatch('${enable.stdout}')) {
+        return null;
+      }
+      final server =
+          await Process.run('reg', ['query', key, '/v', 'ProxyServer']);
+      final match =
+          RegExp(r'ProxyServer\s+REG_SZ\s+(\S+)').firstMatch('${server.stdout}');
+      return match == null ? null : parseProxyServer(match.group(1)!);
+    } catch (_) {
+      return null;
+    }
   }
 
   static String? _readWindowsProxy() {

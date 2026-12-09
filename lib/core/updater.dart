@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:path/path.dart' as p;
 import 'paths.dart';
 import 'playback_network.dart';
@@ -34,6 +35,18 @@ class UpdateAsset {
         size: (m['size'] as num?)?.toInt() ?? 0,
         digest: (m['digest'] ?? '').toString(),
       );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpdateAsset &&
+          name == other.name &&
+          url == other.url &&
+          size == other.size &&
+          digest == other.digest;
+
+  @override
+  int get hashCode => Object.hash(name, url, size, digest);
 }
 
 class ReleaseInfo {
@@ -73,6 +86,27 @@ class ReleaseInfo {
             .map((e) => UpdateAsset.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
       );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReleaseInfo &&
+          version == other.version &&
+          tag == other.tag &&
+          notes == other.notes &&
+          htmlUrl == other.htmlUrl &&
+          publishedAt == other.publishedAt &&
+          listEquals(assets, other.assets);
+
+  @override
+  int get hashCode => Object.hash(
+        version,
+        tag,
+        notes,
+        htmlUrl,
+        publishedAt,
+        Object.hashAll(assets),
+      );
 }
 
 class UpdateStatusSnapshot {
@@ -101,6 +135,37 @@ class UpdateStatusSnapshot {
     this.downloaded,
     required this.error,
   });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpdateStatusSnapshot &&
+          current == other.current &&
+          mode == other.mode &&
+          checking == other.checking &&
+          lastCheck == other.lastCheck &&
+          hasUpdate == other.hasUpdate &&
+          latest == other.latest &&
+          asset == other.asset &&
+          downloading == other.downloading &&
+          progress == other.progress &&
+          downloaded == other.downloaded &&
+          error == other.error;
+
+  @override
+  int get hashCode => Object.hash(
+        current,
+        mode,
+        checking,
+        lastCheck,
+        hasUpdate,
+        latest,
+        asset,
+        downloading,
+        progress,
+        downloaded,
+        error,
+      );
 }
 
 class AppUpdater {
@@ -113,7 +178,7 @@ class AppUpdater {
   static const String _ua = 'KimBoxTV-Updater';
   static const int _checkIntervalMs = 15 * 60 * 1000;
 
-  static String currentVersion = '3.18.69';
+  static String currentVersion = '3.18.70';
   static bool _checking = false;
   static int _lastCheck = 0;
   static ReleaseInfo? _latest;

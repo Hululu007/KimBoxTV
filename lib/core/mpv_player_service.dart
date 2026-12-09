@@ -21,6 +21,20 @@ class MpvTrackItem {
     required this.codec,
     required this.external,
   });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MpvTrackItem &&
+          type == other.type &&
+          id == other.id &&
+          title == other.title &&
+          lang == other.lang &&
+          codec == other.codec &&
+          external == other.external;
+
+  @override
+  int get hashCode => Object.hash(type, id, title, lang, codec, external);
 }
 
 class MpvMetaSnapshot {

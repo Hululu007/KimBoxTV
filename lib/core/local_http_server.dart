@@ -605,10 +605,13 @@ class LocalHttpServer {
               continue;
             }
           }
-          if (_imgCache.length >= _imgCacheMax) {
+          final now = DateTime.now();
+          _imgCache.removeWhere((_, v) => now.difference(v.ts) >= _imgTtl);
+          while (!_imgCache.containsKey(url) &&
+              _imgCache.length >= _imgCacheMax) {
             _imgCache.remove(_imgCache.keys.first);
           }
-          _imgCache[url] = (buf: bytes, type: type, ts: DateTime.now());
+          _imgCache[url] = (buf: bytes, type: type, ts: now);
           req.response.headers.set('Content-Type', type);
           req.response.headers.set('Cache-Control', 'public, max-age=86400');
           req.response.add(bytes);

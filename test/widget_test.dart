@@ -6137,6 +6137,132 @@ void main() {
       expect(catFile.readAsStringSync(), '{corrupt_json');
     });
   });
+
+  group('Batch 2 lightweight performance optimizations', () {
+    test('UpdateStatusSnapshot and MpvTrackItem implement value equality', () {
+      const a1 = UpdateAsset(name: 'setup.exe', url: 'https://x/s.exe', size: 10);
+      const a2 = UpdateAsset(name: 'setup.exe', url: 'https://x/s.exe', size: 10);
+      const r1 = ReleaseInfo(
+        version: '3.18.70',
+        tag: 'v3.18.70',
+        notes: 'ok',
+        htmlUrl: '',
+        publishedAt: '2026-12-09',
+        assets: [a1],
+      );
+      const r2 = ReleaseInfo(
+        version: '3.18.70',
+        tag: 'v3.18.70',
+        notes: 'ok',
+        htmlUrl: '',
+        publishedAt: '2026-12-09',
+        assets: [a2],
+      );
+      const s1 = UpdateStatusSnapshot(
+        current: '3.18.70',
+        mode: 'portable',
+        checking: false,
+        lastCheck: 1,
+        hasUpdate: true,
+        latest: r1,
+        asset: a1,
+        downloading: true,
+        progress: 42,
+        error: '',
+      );
+      const s2 = UpdateStatusSnapshot(
+        current: '3.18.70',
+        mode: 'portable',
+        checking: false,
+        lastCheck: 1,
+        hasUpdate: true,
+        latest: r2,
+        asset: a2,
+        downloading: true,
+        progress: 42,
+        error: '',
+      );
+      expect(s1, equals(s2));
+      expect(s1.hashCode, equals(s2.hashCode));
+
+      const t1 = MpvTrackItem(
+        type: 'audio',
+        id: '1',
+        title: '国语',
+        lang: 'zh',
+        codec: 'aac',
+        external: false,
+      );
+      const t2 = MpvTrackItem(
+        type: 'audio',
+        id: '1',
+        title: '国语',
+        lang: 'zh',
+        codec: 'aac',
+        external: false,
+      );
+      expect(t1, equals(t2));
+      expect(t1.hashCode, equals(t2.hashCode));
+    });
+
+    test('AppController.refreshTracks skips redundant state notifications', () async {
+      const nativeChannel = MethodChannel('kimbox/native_mpv');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nativeChannel, (call) async {
+        if (call.method == 'getTracks') {
+          return {
+            'tracks': [
+              {
+                'type': 'audio',
+                'id': '1',
+                'title': '国语',
+                'lang': 'zh',
+                'codec': 'aac',
+                'external': false,
+              },
+            ],
+            'sid': 'no',
+            'aid': '1',
+          };
+        }
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(nativeChannel, null);
+      });
+
+      final ctrl = AppController();
+      addTearDown(ctrl.dispose);
+      var notifications = 0;
+      final sub = ctrl.addListener((_) => notifications++, fireImmediately: false);
+      addTearDown(sub);
+
+      await ctrl.refreshTracks();
+      await ctrl.refreshTracks();
+      expect(notifications, 1);
+    });
+
+    test('TvboxDb.favoriteRevision tracks mutations for cache invalidation', () {
+      final tmp = Directory.systemTemp.createTempSync('kimbox_fav_rev_');
+      addTearDown(() {
+        TvboxDb.close();
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      TvboxDb.open(p.join(tmp.path, 'tvbox.db'));
+      final r0 = TvboxDb.favoriteRevision;
+      TvboxDb.addFavorite(siteKey: 's1', vodId: 'v1', vodName: '测试片');
+      final r1 = TvboxDb.favoriteRevision;
+      expect(r1, greaterThan(r0));
+      TvboxDb.removeFavorite('s1', 'v1');
+      final r2 = TvboxDb.favoriteRevision;
+      expect(r2, greaterThan(r1));
+      TvboxDb.clearFavorites();
+      expect(TvboxDb.favoriteRevision, greaterThan(r2));
+    });
+  });
 }
 
 class _UpdateSpyController extends AppController {
