@@ -5982,7 +5982,7 @@ void main() {
       expect(LocalHttpServer.validateProxyTarget('https://cdn.example.com/seg.ts').status, 200);
     });
 
-    test('HlsAdFilter.analyzeAdRanges aligns multiple mid-roll and tail ranges on full stream timeline', () {
+    test('HlsAdFilter.analyzeAdRanges excludes mid-roll durations from skip triggers for spliced-PTS streams', () {
       String segBlock(int count, double dur, String prefix) {
         final b = StringBuffer();
         for (var i = 0; i < count; i++) {
@@ -5996,26 +5996,26 @@ void main() {
         ..writeln('#EXTM3U')
         ..write(segBlock(40, 5.0, 'main1/seg')) // 200s (0..200)
         ..writeln('#EXT-X-DISCONTINUITY')
-        ..write(segBlock(3, 5.0, 'ad/mid')) // 15s (200..215)
+        ..write(segBlock(3, 5.0, 'ad/mid')) // 15s (trigger at 200)
         ..writeln('#EXT-X-DISCONTINUITY')
-        ..write(segBlock(40, 5.0, 'main2/seg')) // 200s (215..415)
+        ..write(segBlock(40, 5.0, 'main2/seg')) // 200s (PTS 200..400)
         ..writeln('#EXT-X-DISCONTINUITY')
-        ..write(segBlock(3, 5.0, 'ad/mid')) // 15s (415..430)
+        ..write(segBlock(3, 5.0, 'ad/mid')) // 15s (trigger at 400)
         ..writeln('#EXT-X-DISCONTINUITY')
-        ..write(segBlock(40, 5.0, 'main3/seg')) // 200s (430..630)
+        ..write(segBlock(40, 5.0, 'main3/seg')) // 200s (PTS 400..600)
         ..writeln('#EXT-X-DISCONTINUITY')
-        ..write(segBlock(3, 5.0, 'ad/tail')) // 15s (630..645)
+        ..write(segBlock(3, 5.0, 'ad/tail')) // 15s (trigger at 600)
         ..writeln('#EXT-X-ENDLIST');
 
       final analysis = HlsAdFilter.analyzeAdRanges(m3u8.toString());
       expect(analysis.ranges.length, 3);
       expect(analysis.ranges[0].start, 200.0);
       expect(analysis.ranges[0].end, 215.0);
-      expect(analysis.ranges[1].start, 415.0);
-      expect(analysis.ranges[1].end, 430.0);
-      expect(analysis.ranges[1].target, 430.4);
-      expect(analysis.ranges[2].start, 630.0);
-      expect(analysis.ranges[2].end, 645.0);
+      expect(analysis.ranges[1].start, 400.0);
+      expect(analysis.ranges[1].end, 415.0);
+      expect(analysis.ranges[1].target, 415.4);
+      expect(analysis.ranges[2].start, 600.0);
+      expect(analysis.ranges[2].end, 615.0);
       expect(analysis.ranges[2].isTail, true);
       expect(analysis.mainDuration, 600.0);
     });
