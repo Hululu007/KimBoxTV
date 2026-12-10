@@ -31,7 +31,7 @@ KimBoxTV 本身采用 **GNU General Public License v3.0（[LICENSE](LICENSE)）*
 
 | 组件 | 许可证 | 说明 |
 | :--- | :--- | :--- |
-| **companion-service.jar** | GNU GPL v3 | 参考自 `xiugou-tv`（<https://github.com/qfw66/xiugou-tv> / <https://github.com/KuekHaoYang/xiugou-tv>），提供 CatVod / `csp_` 站点解析服务（全文见随包 `jvm/LICENSE-GPLv3.txt` 与 `jvm/NOTICE.txt`） |
+| **companion-service.jar** | GNU GPL v3 | 参考自 `xiugou-tv`（<https://github.com/qfw66/xiugou-tv>），提供 CatVod / `csp_` 站点解析服务（全文见随包 `jvm/LICENSE-GPLv3.txt` 与 `jvm/NOTICE.txt`） |
 | **BouncyCastle (`bcprov-jdk18on-1.78.1.jar`)** | MIT-style（Bouncy Castle License） | 加密与安全算法对齐 |
 | **unidbg (`unidbg-android`, `unidbg-api`) 及相关依赖 (`unicorn`, `capstone`, `keystone`, `jna`, `apk-parser`, `commons-*`, `fastjson`, `slf4j`)** | GPL / LGPL / Apache-2.0 / MIT | ARM 原生模拟与壳解析辅助依赖 |
 | **OpenJDK 21 (`runtime/jre`, JAVA_VERSION="21.0.13")** | GPL v2 with Classpath Exception | `jlink` 裁剪便携 Java 运行时（完整声明见 `runtime/jre/legal/`） |
