@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,6 +30,7 @@ import 'package:kimbox_tv/core/search_suggest_service.dart';
 import 'package:kimbox_tv/core/settings_store.dart';
 import 'package:kimbox_tv/core/spider_jar_resolver.dart';
 import 'package:kimbox_tv/core/updater.dart';
+import 'package:kimbox_tv/core/windows_tls_trust.dart';
 import 'package:kimbox_tv/overlay_main.dart';
 import 'package:kimbox_tv/ui/home_view.dart';
 import 'package:kimbox_tv/ui/player_view.dart';
@@ -6385,6 +6388,170 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
   });
+
+  group('WindowsTlsTrust & WinHTTP fallback', () {
+    const validTestPem = '-----BEGIN CERTIFICATE-----\n'
+        'MIICrzCCAZegAwIBAgIJAIW4AedBiOXrMA0GCSqGSIb3DQEBCwUAMBcxFTATBgNV\n'
+        'BAMTDEtpbUJveFRlc3RDQTAeFw0yNjEyMDkxMDIyMTJaFw0zNjEyMTAxMDIyMTJa\n'
+        'MBcxFTATBgNVBAMTDEtpbUJveFRlc3RDQTCCASIwDQYJKoZIhvcNAQEBBQADggEP\n'
+        'ADCCAQoCggEBAMv6r+VuRIbtQtaRE8ZbfrE1VLzTLRXfVZhnPynmF/xXrDeglX5\n'
+        'ntpdFtJUbfltWue23nFKLYpgl13C6cAMROfvcqQH/6ygs7KTDDlbALVbPVSMjwOP\n'
+        '6d3hLQd6ZDE8R1Vv5ig/PFzg/Emnh4z9Wz0jeySfoG9yEj0+6BTAZVsjIz3kXT7k\n'
+        'vuNG0ru9p11hOmZ1bzMK/eVvd9WH6zwgcr+nsvgm73KGiVvbxNn5n2v6cMUISu5j\n'
+        'MIric+ue/TQFZAI9mXkWhinHUl2eFGRAS1n2pEsOL02bQ6FyWwRhUfrinqxCQb4p\n'
+        'aGonjk5qsn0GCZYMyJHd80sTAxAiqq1BiDikCAwEAATANBgkqhkiG9w0BAQsFAAOC\n'
+        'AQEAWyTtw5eCZ81+7wM0HWo+3jefba6rw1nNy7PuEr7Ck8GlIwJWvWpN7wx/TRob\n'
+        'C2PQ+jT0YZYmci+97lYLPPdJC/hDt4T5zedMTSbJV6PJOuPP8a7o06zlM6M9bQCy\n'
+        'B6Vrv9ZhmdkV9dUuLu6Xp4lbtNhZ/0DnX1yfuRdRJZZt7dCPU7PUYZQzcRh4VcPg\n'
+        'qLtf8aa2byTo/8jMQCKWgCzhuYmVwgx1py0Y+DBJuFPOF5p1FsB9wUisosV9YwPj\n'
+        'L6c7j1io/Kdwd87yKCe7/RcszZNcs4Tg8truIgTO+KoFn4x8LFLouRQvaz7wzbWs\n'
+        'yaUFctwe/To1nkDnrx1S85imMQ==\n'
+        '-----END CERTIFICATE-----\n';
+
+    test('applyRootCertificatesPem skips malformed certs without dropping valid ones',
+        () {
+      final ctx = SecurityContext(withTrustedRoots: true);
+      final loaded = WindowsTlsTrust.applyRootCertificatesPem(
+        [
+          '-----BEGIN CERTIFICATE-----\nNOT_VALID_BASE64\n-----END CERTIFICATE-----\n',
+          validTestPem,
+          '',
+        ],
+        ctx,
+      );
+      expect(loaded, 1);
+    });
+
+    test('ensureInitialized loads root certs via override cleanly', () async {
+      WindowsTlsTrust.resetForTest();
+      addTearDown(WindowsTlsTrust.resetForTest);
+      WindowsTlsTrust.rootPemsLoaderOverride = () async => [validTestPem];
+      await WindowsTlsTrust.ensureInitialized();
+      expect(WindowsTlsTrust.loadedRootCount, 1);
+    });
+
+    test('detects TLS handshake errors and formats friendly summary', () {
+      const tlsErr = HandshakeException(
+        'Handshake error in client',
+        OSError(
+          'CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate(../../../flutter/third_party/boringssl/src/ssl/handshake.cc:320)',
+          0,
+        ),
+      );
+      final dioErr = DioException(
+        requestOptions: RequestOptions(path: AppUpdater.apiUrl),
+        type: DioExceptionType.unknown,
+        error: tlsErr,
+      );
+      expect(WindowsTlsTrust.isTlsOrTransportFailure(tlsErr), true);
+      expect(WindowsTlsTrust.isTlsOrTransportFailure(dioErr), true);
+      final msg = WindowsTlsTrust.formatTlsFriendlyError(dioErr);
+      expect(msg, contains('TLS 证书校验失败'));
+      expect(msg, isNot(contains('handshake.cc')));
+    });
+
+    test('AppUpdater.check and download fall back to WinHTTP on TLS handshake error',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('kimbox_updater_tls_');
+      addTearDown(() {
+        AppUpdater.resetForTest();
+        WindowsTlsTrust.resetForTest();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      AppUpdater.resetForTest();
+      WindowsTlsTrust.resetForTest();
+      AppPaths.appRoot = tmp.path;
+      AppPaths.dataDir = p.join(tmp.path, 'data');
+      AppPaths.updatesDir = p.join(AppPaths.dataDir, 'updates');
+      Directory(AppPaths.updatesDir).createSync(recursive: true);
+
+      final fakeDio = Dio()
+        ..httpClientAdapter = _FailingTlsDioAdapter(
+          const HandshakeException(
+            'Handshake error in client',
+            OSError('CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate', 0),
+          ),
+        );
+      AppUpdater.dioOverride = fakeDio;
+
+      final payloadBytes = utf8.encode('fake-portable-zip-bytes');
+      final payloadSha = sha256.convert(payloadBytes).toString();
+      final releaseJson = jsonEncode({
+        'tag_name': 'v99.0.0',
+        'body': 'TLS test release',
+        'html_url': 'https://github.com/jacurtwong/KimBoxTV/releases/tag/v99.0.0',
+        'published_at': '2026-12-10T10:00:00Z',
+        'assets': [
+          {
+            'name': 'KimBoxTV_v99.0.0.zip',
+            'browser_download_url':
+                'https://github.com/jacurtwong/KimBoxTV/releases/download/v99.0.0/KimBoxTV_v99.0.0.zip',
+            'size': payloadBytes.length,
+            'digest': 'sha256:$payloadSha',
+          },
+        ],
+      });
+
+      var winGetCalls = 0;
+      WindowsTlsTrust.winHttpGetOverride = (url, headers, timeoutMs) async {
+        winGetCalls++;
+        return (
+          statusCode: 200,
+          body: Uint8List.fromList(utf8.encode(releaseJson)),
+        );
+      };
+
+      var winDlCalls = 0;
+      WindowsTlsTrust.winHttpDownloadOverride =
+          (url, savePath, headers, timeoutMs) async {
+        winDlCalls++;
+        File(savePath).writeAsBytesSync(payloadBytes);
+        return (statusCode: 200, bytesWritten: payloadBytes.length);
+      };
+
+      final checked = await AppUpdater.check(force: true);
+      expect(winGetCalls, 1);
+      expect(checked.error, isEmpty);
+      expect(checked.hasUpdate, true);
+      expect(checked.latest?.version, '99.0.0');
+      expect(checked.asset?.name, 'KimBoxTV_v99.0.0.zip');
+
+      final dl = await AppUpdater.download(force: true);
+      expect(winDlCalls, 1);
+      expect(dl.error, isEmpty);
+      expect(dl.progress, 100);
+      expect(dl.downloaded?.name, 'KimBoxTV_v99.0.0.zip');
+      expect(File(dl.downloaded!.path).readAsBytesSync(), payloadBytes);
+    });
+
+    test('ConfigParser.load falls back to WinHTTP on TLS handshake error',
+        () async {
+      addTearDown(() {
+        ConfigParser.dioOverride = null;
+        WindowsTlsTrust.resetForTest();
+      });
+
+      WindowsTlsTrust.resetForTest();
+      ConfigParser.dioOverride = Dio()
+        ..httpClientAdapter = _FailingTlsDioAdapter(
+          const HandshakeException(
+            'Handshake error in client',
+            OSError('CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate', 0),
+          ),
+        );
+
+      const cfgJson = '{"sites":[{"key":"s1","name":"测试站","type":1,"api":"https://a.example/vod"}]}';
+      WindowsTlsTrust.winHttpGetOverride = (url, headers, timeoutMs) async => (
+            statusCode: 200,
+            body: Uint8List.fromList(utf8.encode(cfgJson)),
+          );
+
+      final parsed = await ConfigParser.load('https://oktv.example/my.json');
+      expect(parsed.sites.length, 1);
+      expect(parsed.sites.first.name, '测试站');
+    });
+  });
 }
 
 class _UpdateSpyController extends AppController {
@@ -6694,4 +6861,25 @@ class _CategoryFillTestController extends AppController {
 
   @override
   Future<void> loadHome({bool forceRefresh = false}) async {}
+}
+
+class _FailingTlsDioAdapter implements HttpClientAdapter {
+  final Object error;
+  _FailingTlsDioAdapter(this.error);
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    throw DioException(
+      requestOptions: options,
+      type: DioExceptionType.unknown,
+      error: error,
+    );
+  }
 }

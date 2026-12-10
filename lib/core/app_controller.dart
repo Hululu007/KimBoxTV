@@ -133,7 +133,7 @@ class AppState {
   final String bossKeyShortcut;
 
   const AppState({
-    this.version = '3.18.71',
+    this.version = '3.18.72',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -202,7 +202,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.71',
+      current: '3.18.72',
       mode: 'portable',
       checking: false,
       lastCheck: 0,

@@ -5,6 +5,25 @@
 
 ---
 
+## v3.18.72
+- **版本**：`3.18.72`
+- **日期**：`2026-12-10`
+- **标题**：同步 Windows 系统根证书库并新增 WinHTTP Schannel 更新回退，兼容各类代理/杀软 HTTPS 环境
+- **背景**：部分 Win10 机器在开启代理工具、企业网关或杀毒软件 HTTPS 扫描时，会把自签根证书写入 Windows 系统根证书库，而 Dart `HttpClient` 默认仅信任 BoringSSL 内置 Mozilla 根证书库且不支持 Schannel 的 CTL 自动补全与 AIA 中间证书拉取，导致检查更新报 `CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`。
+- **改动**：
+  - **Windows 根证书与 WinHTTP 原生通道（`windows/runner/windows_tls_channel.h` / `.cpp`、`windows/runner/CMakeLists.txt`、`windows/runner/flutter_window.h` / `.cpp`）**：
+    - 链接 `crypt32.lib` 与 `winhttp.lib` 并注册 `kimbox/windows_tls` 通道；
+    - 启动时通过 CryptoAPI（`CertOpenSystemStoreW` 合并读取当前用户与本机 `ROOT` 存储，过滤过期并去重）导出系统受信任根证书 PEM 列表；
+    - 实现异步非阻塞的 `winHttpGet` 与 `winHttpDownload`（`WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY` 支持手动/PAC/WPAD 代理，原生 Schannel 严格校验证书链与域名，工作线程完成后通过 `PostMessageW` 安全回传平台线程）。
+  - **全局系统根信任注入与平滑回退（`lib/core/windows_tls_trust.dart`、`lib/main.dart`、`lib/core/updater.dart`、`lib/core/config_parser.dart`）**：
+    - 在 `main()` 启动初始化阶段调用 `WindowsTlsTrust.ensureInitialized()`，将 Windows `ROOT` 证书合并写入 `SecurityContext.defaultContext`（保留内置 Mozilla 根证书，单条异常证书自动跳过），使全应用 `Dio` / `HttpClient`（配置拉取、站源请求、更新检查、海报加载等）均直接兼容系统信任根；
+    - 当 `AppUpdater.check()`、`AppUpdater.download()` 或 `ConfigParser.load()` 的 `Dio` 请求仍遇到 TLS 握手/代理传输异常（如缺失 AIA 中间证书、未同步 CTL 根或 PAC 代理）时，自动无缝回退至 WinHTTP（Schannel）完成请求，下载继续执行大小与 SHA-256 校验并实时轮询进度；若双重路径均失败，则保留原始日志并向界面展示精简中文诊断提示。
+  - **回归测试（`test/widget_test.dart`）**：新增 5 项单测验证系统根证书容错加载、TLS 异常识别与友好提示格式化，以及 `AppUpdater` 检查/下载和 `ConfigParser.load` 的 WinHTTP 回退链路。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test`（113 项全部通过）与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：全程保留严格的证书与域名校验，未绕过 TLS 安全检查；若远端根证书既不在 Mozilla 内置库也不在 Windows 受信任根证书库中（如未安装根证书的抓包代理），仍会拒绝连接并提示检查代理/杀软设置；回退本提交即可恢复。
+
+---
+
 ## v3.18.71
 - **版本**：`3.18.71`
 - **日期**：`2026-12-09`

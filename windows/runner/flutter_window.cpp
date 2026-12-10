@@ -32,6 +32,7 @@ bool FlutterWindow::OnCreate() {
       RegisterWindowFullscreenChannel(messenger, fullscreen_.get());
   boss_key_ = std::make_unique<BossKeyHandler>(GetHandle());
   boss_key_channel_ = RegisterBossKeyChannel(messenger, boss_key_.get());
+  windows_tls_handler_ = RegisterWindowsTlsChannel(messenger, GetHandle());
 
   HWND flutter_hwnd = flutter_controller_->view()->GetNativeWindow();
   SetChildContent(flutter_hwnd);
@@ -54,6 +55,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (windows_tls_handler_) {
+    windows_tls_handler_->Detach();
+    windows_tls_handler_.reset();
+  }
   if (native_modal_host_) {
     native_modal_host_->DetachAndDispose();
     native_modal_host_.reset();
@@ -80,6 +85,13 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (windows_tls_handler_) {
+    if (auto handled =
+            windows_tls_handler_->HandleMessage(message, wparam, lparam)) {
+      return *handled;
+    }
+  }
+
   if (fullscreen_) {
     if (auto handled = fullscreen_->HandleMessage(message, wparam, lparam)) {
       return *handled;
@@ -139,11 +151,19 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           native_mpv_host_->HideMenu(true);
           native_mpv_host_->HideControls();
         }
-        if (native_modal_host_) {
+        if (windows_tls_handler_) {
+    windows_tls_handler_->Detach();
+    windows_tls_handler_.reset();
+  }
+  if (native_modal_host_) {
           native_modal_host_->SetParentHidden(true);
         }
       } else {
-        if (native_modal_host_) {
+        if (windows_tls_handler_) {
+    windows_tls_handler_->Detach();
+    windows_tls_handler_.reset();
+  }
+  if (native_modal_host_) {
           native_modal_host_->SetParentHidden(false);
         }
         if (native_mpv_host_) {
@@ -158,11 +178,19 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           native_mpv_host_->HideMenu(true);
           native_mpv_host_->HideControls();
         }
-        if (native_modal_host_) {
+        if (windows_tls_handler_) {
+    windows_tls_handler_->Detach();
+    windows_tls_handler_.reset();
+  }
+  if (native_modal_host_) {
           native_modal_host_->SetParentHidden(true);
         }
       } else if (!::IsIconic(hwnd) && ::IsWindowVisible(hwnd)) {
-        if (native_modal_host_) {
+        if (windows_tls_handler_) {
+    windows_tls_handler_->Detach();
+    windows_tls_handler_.reset();
+  }
+  if (native_modal_host_) {
           native_modal_host_->SetParentHidden(false);
           native_modal_host_->UpdateBounds(false);
         }

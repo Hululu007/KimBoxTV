@@ -4,10 +4,12 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'paths.dart';
 import 'playback_network.dart';
+import 'windows_tls_trust.dart';
 
 class UpdateAsset {
   final String name;
@@ -178,7 +180,7 @@ class AppUpdater {
   static const String _ua = 'KimBoxTV-Updater';
   static const int _checkIntervalMs = 15 * 60 * 1000;
 
-  static String currentVersion = '3.18.71';
+  static String currentVersion = '3.18.72';
   static bool _checking = false;
   static int _lastCheck = 0;
   static ReleaseInfo? _latest;
@@ -187,6 +189,24 @@ class AppUpdater {
   static ({String name, String path, int size})? _downloaded;
   static int _progress = 0;
   static Map<String, dynamic>? _applied;
+
+  @visibleForTesting
+  static Dio? dioOverride;
+
+  @visibleForTesting
+  static void resetForTest() {
+    dioOverride = null;
+    _checking = false;
+    _lastCheck = 0;
+    _latest = null;
+    _error = '';
+    _downloading = false;
+    _downloaded = null;
+    _progress = 0;
+    _applied = null;
+  }
+
+  static Dio get _activeDio => dioOverride ?? _dio;
 
   static final Dio _dio = () {
     final dio = Dio(
@@ -321,22 +341,46 @@ class AppUpdater {
     }
     _checking = true;
     try {
-      final resp = await _dio.get<dynamic>(
-        apiUrl,
-        options: Options(
-          receiveTimeout: const Duration(seconds: 20),
-          headers: const {
-            'User-Agent': _ua,
-            'Accept': 'application/vnd.github+json',
-          },
-        ),
-      );
-      if (resp.statusCode == 404) throw Exception('仓库还没有发布任何 Release');
-      if (resp.statusCode == 403) throw Exception('请求过于频繁（GitHub 限流），稍后再试');
-      if (resp.statusCode != 200) throw Exception('GitHub 返回 ${resp.statusCode}');
-      final d = resp.data is Map
-          ? Map<String, dynamic>.from(resp.data as Map)
-          : jsonDecode(resp.data.toString()) as Map<String, dynamic>;
+      const headers = <String, String>{
+        'User-Agent': _ua,
+        'Accept': 'application/vnd.github+json',
+      };
+      int statusCode;
+      dynamic data;
+      try {
+        final resp = await _activeDio.get<dynamic>(
+          apiUrl,
+          options: Options(
+            receiveTimeout: const Duration(seconds: 20),
+            headers: headers,
+          ),
+        );
+        statusCode = resp.statusCode ?? 0;
+        data = resp.data;
+      } catch (e) {
+        if (!WindowsTlsTrust.canUseWinHttp ||
+            !WindowsTlsTrust.isTlsOrTransportFailure(e)) {
+          rethrow;
+        }
+        _log('Dio 检查触发回退，改用 WinHTTP：$e');
+        try {
+          final winResp = await WindowsTlsTrust.winHttpGet(
+            apiUrl,
+            headers: headers,
+            timeoutMs: 20000,
+          );
+          statusCode = winResp.statusCode;
+          data = utf8.decode(winResp.body, allowMalformed: true);
+        } on MissingPluginException {
+          throw e;
+        }
+      }
+      if (statusCode == 404) throw Exception('仓库还没有发布任何 Release');
+      if (statusCode == 403) throw Exception('请求过于频繁（GitHub 限流），稍后再试');
+      if (statusCode != 200) throw Exception('GitHub 返回 $statusCode');
+      final d = data is Map
+          ? Map<String, dynamic>.from(data)
+          : jsonDecode(data.toString()) as Map<String, dynamic>;
       final tag = (d['tag_name'] ?? '').toString();
       final version = tag.replaceFirst(RegExp(r'^v', caseSensitive: false), '');
       final assets = ((d['assets'] as List?) ?? const [])
@@ -362,8 +406,8 @@ class AppUpdater {
       _saveState();
       _log('检查完成：current=$currentVersion latest=$version');
     } catch (e) {
-      _error = e.toString().replaceFirst('Exception: ', '');
-      _log('检查失败：$_error');
+      _log('检查失败：$e');
+      _error = WindowsTlsTrust.formatTlsFriendlyError(e);
     } finally {
       _checking = false;
     }
@@ -457,17 +501,45 @@ class AppUpdater {
 
     final partPath = '$target.part';
     try {
-      final resp = await _dio.download(
-        asset.url,
-        partPath,
-        onReceiveProgress: (rec, total) {
-          final effTotal = total > 0 ? total : asset.size;
-          if (effTotal > 0) {
-            _progress = ((rec / effTotal) * 100).floor().clamp(0, 99);
-          }
-        },
-      );
-      final code = resp.statusCode ?? 0;
+      int code;
+      try {
+        final resp = await _activeDio.download(
+          asset.url,
+          partPath,
+          onReceiveProgress: (rec, total) {
+            final effTotal = total > 0 ? total : asset.size;
+            if (effTotal > 0) {
+              _progress = ((rec / effTotal) * 100).floor().clamp(0, 99);
+            }
+          },
+        );
+        code = resp.statusCode ?? 0;
+      } catch (e) {
+        if (!WindowsTlsTrust.canUseWinHttp ||
+            !WindowsTlsTrust.isTlsOrTransportFailure(e)) {
+          rethrow;
+        }
+        _log('Dio 下载触发回退，改用 WinHTTP：$e');
+        try {
+          if (File(partPath).existsSync()) File(partPath).deleteSync();
+        } catch (_) {}
+        try {
+          final winDl = await WindowsTlsTrust.winHttpDownload(
+            asset.url,
+            partPath,
+            headers: const {'User-Agent': _ua},
+            timeoutMs: 120000,
+            onBytesProgress: (rec) {
+              if (asset.size > 0) {
+                _progress = ((rec / asset.size) * 100).floor().clamp(0, 99);
+              }
+            },
+          );
+          code = winDl.statusCode;
+        } on MissingPluginException {
+          throw e;
+        }
+      }
       if (code < 200 || code >= 300) {
         throw Exception('下载失败（HTTP $code）');
       }
@@ -487,7 +559,8 @@ class AppUpdater {
       _progress = 100;
       _downloaded = (name: asset.name, path: target, size: size);
     } catch (e) {
-      _error = e.toString().replaceFirst('Exception: ', '');
+      _log('下载失败：$e');
+      _error = WindowsTlsTrust.formatTlsFriendlyError(e);
       try {
         if (File(partPath).existsSync()) File(partPath).deleteSync();
       } catch (_) {}

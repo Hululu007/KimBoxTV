@@ -1,34 +1,74 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'models.dart';
+import 'playback_network.dart';
+import 'windows_tls_trust.dart';
 
 class ConfigParser {
   ConfigParser._();
 
-  static final Dio _dio = Dio(
-    BaseOptions(
-      connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 10),
-      responseType: ResponseType.bytes,
-      headers: const {
-        'User-Agent': 'okhttp/4.12.0 FongMi/5.8.7',
-        'Accept': '*/*',
-      },
-      validateStatus: (s) => s != null && s >= 200 && s < 400,
-    ),
-  );
+  static const Map<String, String> _defaultHeaders = {
+    'User-Agent': 'okhttp/4.12.0 FongMi/5.8.7',
+    'Accept': '*/*',
+  };
+
+  @visibleForTesting
+  static Dio? dioOverride;
+
+  static Dio get _activeDio => dioOverride ?? _dio;
+
+  static final Dio _dio = () {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 10),
+        responseType: ResponseType.bytes,
+        headers: _defaultHeaders,
+        validateStatus: (s) => s != null && s >= 200 && s < 400,
+      ),
+    );
+    dio.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () =>
+          PlaybackNetwork.configureHttpClientProxy(HttpClient()),
+    );
+    return dio;
+  }();
 
   static Future<ParsedConfig> load(String url) async {
     var source = url.trim();
     if (!_isHttpUrl(source)) {
       source = _stripWrappingQuotes(source);
     }
-    final List<int> rawBytes;
+    List<int> rawBytes;
     if (_isHttpUrl(source)) {
-      final resp = await _dio.get<List<int>>(source);
-      rawBytes = resp.data ?? const [];
+      try {
+        final resp = await _activeDio.get<List<int>>(source);
+        rawBytes = resp.data ?? const [];
+      } catch (e) {
+        if (!WindowsTlsTrust.canUseWinHttp ||
+            !WindowsTlsTrust.isTlsOrTransportFailure(e)) {
+          rethrow;
+        }
+        try {
+          final winResp = await WindowsTlsTrust.winHttpGet(
+            source,
+            headers: _defaultHeaders,
+            timeoutMs: 12000,
+          );
+          if (winResp.statusCode < 200 || winResp.statusCode >= 400) {
+            throw HttpException('HTTP ${winResp.statusCode}',
+                uri: Uri.tryParse(source));
+          }
+          rawBytes = winResp.body;
+        } on MissingPluginException {
+          throw e;
+        }
+      }
     } else {
       rawBytes = await File(source).readAsBytes();
     }

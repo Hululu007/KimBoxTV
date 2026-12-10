@@ -11,6 +11,7 @@ import 'core/db/tvbox_db.dart';
 import 'core/jvm_bridge.dart';
 import 'core/local_http_server.dart';
 import 'core/paths.dart';
+import 'core/windows_tls_trust.dart';
 import 'overlay_main.dart' show runOverlayApp;
 import 'ui/home_view.dart';
 import 'ui/player_view.dart';
@@ -26,6 +27,7 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
 
   await AppPaths.init();
+  await WindowsTlsTrust.ensureInitialized();
   TvboxDb.open();
   await LocalHttpServer.start();
 
@@ -64,7 +66,7 @@ Future<void> main() async {
     await windowManager.focus();
   });
 
-  var appVersion = '3.18.71';
+  var appVersion = '3.18.72';
   try {
     final pkg = await PackageInfo.fromPlatform();
     if (pkg.version.isNotEmpty) appVersion = pkg.version;
