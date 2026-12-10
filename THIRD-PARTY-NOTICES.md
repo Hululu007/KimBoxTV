@@ -10,7 +10,6 @@ KimBoxTV 本身采用 **GNU General Public License v3.0（[LICENSE](LICENSE)）*
 | 组件 | 许可证 | 说明 |
 | :--- | :--- | :--- |
 | **Flutter SDK & Dart SDK** | BSD-3-Clause | 应用与 UI 渲染框架 |
-| **media_kit / media_kit_video / media_kit_libs_windows_video** | MIT | 桌面音视频播放封装层与 Windows 原生库集成 |
 | **flutter_riverpod** | MIT | 状态管理 |
 | **dio** | MIT | HTTP 网络请求 |
 | **window_manager** | MIT | Windows 桌面窗口管理 |
@@ -23,9 +22,7 @@ KimBoxTV 本身采用 **GNU General Public License v3.0（[LICENSE](LICENSE)）*
 
 | 组件 | 许可证 | 说明 |
 | :--- | :--- | :--- |
-| **libmpv (`libmpv-2.dll`) & FFmpeg** | LGPL v2.1+ / GPL（视构建参数而定） | 音视频解复用与软硬解核心（经由 `media_kit_libs_windows_video` 引入，上游：<https://github.com/media-kit/libmpv-win32-video-build>） |
-| **ANGLE (`libEGL.dll`, `libGLESv2.dll`, `d3dcompiler_47.dll`)** | BSD-3-Clause | OpenGL ES 到 Direct3D 渲染桥接 |
-| **Vulkan Loader (`vulkan-1.dll`) & SwiftShader (`vk_swiftshader.dll`)** | Apache-2.0 | Vulkan 加载与软件光栅回退支持 |
+| **libmpv (`libmpv-2.dll`) & FFmpeg** | LGPL v2.1+ / GPL（视构建参数而定） | 音视频解复用与软硬解核心（独立打包 `libmpv-2.dll`，上游预编译构建：<https://github.com/media-kit/libmpv-win32-video-build>） |
 | **Microsoft Visual C++ / UCRT Redistributable DLLs** | Microsoft Software License Terms | Windows 运行时依赖库 |
 
 ---
