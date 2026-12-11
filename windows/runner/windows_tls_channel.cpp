@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -136,6 +137,7 @@ struct WinHttpRequestSpec {
   bool is_download = false;
   std::wstring url;
   std::wstring save_path;
+  std::wstring user_agent = L"KimBoxTV-WinHTTP/1.0";
   std::wstring headers;
   int timeout_ms = 20000;
 };
@@ -190,12 +192,12 @@ WinHttpResponse ExecuteWinHttp(const WinHttpRequestSpec& spec) {
     path = L"/";
   }
 
-  WinHttpHandle session(::WinHttpOpen(L"KimBoxTV-WinHTTP/1.0",
+  WinHttpHandle session(::WinHttpOpen(spec.user_agent.c_str(),
                                       WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                       WINHTTP_NO_PROXY_NAME,
                                       WINHTTP_NO_PROXY_BYPASS, 0));
   if (!session) {
-    session.handle = ::WinHttpOpen(L"KimBoxTV-WinHTTP/1.0",
+    session.handle = ::WinHttpOpen(spec.user_agent.c_str(),
                                    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                    WINHTTP_NO_PROXY_NAME,
                                    WINHTTP_NO_PROXY_BYPASS, 0);
@@ -345,7 +347,8 @@ WinHttpResponse ExecuteWinHttp(const WinHttpRequestSpec& spec) {
   return resp;
 }
 
-std::wstring BuildHeaderString(const flutter::EncodableMap* args) {
+std::wstring BuildHeaderString(const flutter::EncodableMap* args,
+                               std::wstring* out_user_agent) {
   if (!args) return {};
   auto it = args->find(flutter::EncodableValue("headers"));
   if (it == args->end()) return {};
@@ -356,6 +359,13 @@ std::wstring BuildHeaderString(const flutter::EncodableMap* args) {
     const auto* k = std::get_if<std::string>(&kv.first);
     const auto* v = std::get_if<std::string>(&kv.second);
     if (!k || !v || k->empty()) continue;
+    std::string lower = *k;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lower == "user-agent" && out_user_agent && !v->empty()) {
+      *out_user_agent = Utf8ToWide(*v);
+      continue;
+    }
     out.append(Utf8ToWide(*k));
     out.append(L": ");
     out.append(Utf8ToWide(*v));
@@ -489,7 +499,7 @@ std::unique_ptr<WindowsTlsHandler> RegisterWindowsTlsChannel(
         WinHttpRequestSpec spec;
         spec.is_download = (method == "winHttpDownload");
         spec.url = Utf8ToWide(*url_str);
-        spec.headers = BuildHeaderString(args);
+        spec.headers = BuildHeaderString(args, &spec.user_agent);
 
         if (auto to_it = args->find(flutter::EncodableValue("timeoutMs"));
             to_it != args->end()) {

@@ -5,6 +5,19 @@
 
 ---
 
+## v3.18.73
+- **版本**：`3.18.73`
+- **日期**：`2026-12-11`
+- **标题**：修复 WinHTTP 通道在窗口显示/缩放时被误卸载导致 `window destroyed` 的问题
+- **背景**：在排查另一台 Win10 机器的 `update.log` 时发现，`v3.18.72` 在触发 `Dio 检查触发回退，改用 WinHTTP` 仅 1 毫秒后即报 `PlatformException(shutdown, window destroyed, null, null)`。根因是 `windows/runner/flutter_window.cpp` 中误将 `windows_tls_handler_->Detach(); windows_tls_handler_.reset();` 写入了 `WM_SHOWWINDOW` 与 `WM_SIZE` 分支，导致主窗口首次显示或缩放时就提前销毁了 WinHTTP 通道，后续真正进入 TLS 回退时句柄已不可用。
+- **改动**：
+  - **修复 `FlutterWindow` 生命周期清理位置（`windows/runner/flutter_window.cpp`）**：移除 `WM_SHOWWINDOW` 与 `WM_SIZE` 中误放的 `windows_tls_handler_->Detach(); windows_tls_handler_.reset();`，仅在 `OnDestroy()` 窗口销毁时清理。
+  - **避免 WinHTTP 重复 `User-Agent`（`windows/runner/windows_tls_channel.cpp`）**：从请求头提取 `User-Agent` 传给 `WinHttpOpen`，其余请求头通过 `WinHttpSendRequest` 下发，保持请求头整洁。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test`（113 项全部通过）与 Windows Release 构建验证。
+- **已知边界 / 回滚方式**：如无其他异常，在触发 TLS 回退的机器上 WinHTTP 将正常接管请求；回退本提交即可恢复。
+
+---
+
 ## v3.18.72
 - **版本**：`3.18.72`
 - **日期**：`2026-12-10`

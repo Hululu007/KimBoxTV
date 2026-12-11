@@ -151,19 +151,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           native_mpv_host_->HideMenu(true);
           native_mpv_host_->HideControls();
         }
-        if (windows_tls_handler_) {
-    windows_tls_handler_->Detach();
-    windows_tls_handler_.reset();
-  }
-  if (native_modal_host_) {
+        if (native_modal_host_) {
           native_modal_host_->SetParentHidden(true);
         }
       } else {
-        if (windows_tls_handler_) {
-    windows_tls_handler_->Detach();
-    windows_tls_handler_.reset();
-  }
-  if (native_modal_host_) {
+        if (native_modal_host_) {
           native_modal_host_->SetParentHidden(false);
         }
         if (native_mpv_host_) {
@@ -178,19 +170,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           native_mpv_host_->HideMenu(true);
           native_mpv_host_->HideControls();
         }
-        if (windows_tls_handler_) {
-    windows_tls_handler_->Detach();
-    windows_tls_handler_.reset();
-  }
-  if (native_modal_host_) {
+        if (native_modal_host_) {
           native_modal_host_->SetParentHidden(true);
         }
       } else if (!::IsIconic(hwnd) && ::IsWindowVisible(hwnd)) {
-        if (windows_tls_handler_) {
-    windows_tls_handler_->Detach();
-    windows_tls_handler_.reset();
-  }
-  if (native_modal_host_) {
+        if (native_modal_host_) {
           native_modal_host_->SetParentHidden(false);
           native_modal_host_->UpdateBounds(false);
         }
