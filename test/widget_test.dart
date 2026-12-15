@@ -43,6 +43,7 @@ import 'package:kimbox_tv/ui/widgets/update_dialog.dart';
 import 'package:kimbox_tv/ui/widgets/vod_detail_dialog.dart';
 import 'package:kimbox_tv/ui/widgets/window_title_bar.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   group('ConfigParser', () {
@@ -7142,6 +7143,215 @@ void _registerBossKeyChannelTests() {
 
       expect(wmCalls, contains('show'));
       expect(windowVisible, isTrue);
+    });
+  });
+
+  group('Backup export and import-auto-restore', () {
+    test('exportBackup copies named backup and appends .db extension', () {
+      final tmp = Directory.systemTemp.createTempSync('kimboxtv_export_test_');
+      try {
+        final dbPath = p.join(tmp.path, 'tvbox.db');
+        final bakDir = p.join(tmp.path, 'backups');
+        TvboxDb.open(dbPath);
+        TvboxDb.addConfig('https://example.com/export.json', '导出测试源');
+        final bak = TvboxDb.backup('manual', bakDir);
+        expect(bak.file, isNotNull);
+
+        final exportWithoutExt = p.join(tmp.path, 'exported', 'my-backup');
+        final outPath =
+            TvboxDb.exportBackup(bak.file!, exportWithoutExt, bakDir);
+        expect(outPath, '$exportWithoutExt.db');
+        expect(File(outPath).existsSync(), isTrue);
+        expect(
+          File(outPath).lengthSync(),
+          File(p.join(bakDir, bak.file!)).lengthSync(),
+        );
+
+        expect(
+          () => TvboxDb.exportBackup('missing.db', outPath, bakDir),
+          throwsException,
+        );
+        TvboxDb.close();
+      } finally {
+        TvboxDb.close();
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    });
+
+    test(
+        'importAndRestoreBackup validates file, saves manual copy, creates before-restore, and restores data',
+        () {
+      final tmp = Directory.systemTemp.createTempSync('kimboxtv_import_test_');
+      try {
+        final dbPath = p.join(tmp.path, 'tvbox.db');
+        final bakDir = p.join(tmp.path, 'backups');
+        final externalDir = p.join(tmp.path, 'external');
+        Directory(externalDir).createSync(recursive: true);
+
+        // 1. Create an external backup file from a populated DB.
+        TvboxDb.open(dbPath);
+        TvboxDb.addConfig('https://example.com/old.json', '旧源');
+        TvboxDb.toggleFavorite(
+          siteKey: 's1',
+          vodId: 'v1',
+          vodName: '外部收藏剧',
+        );
+        TvboxDb.saveHistory(
+          siteKey: 's1',
+          vodId: 'v1',
+          vodName: '外部收藏剧',
+          position: 88,
+          duration: 600,
+        );
+        final created = TvboxDb.backup('manual', bakDir);
+        final externalFile = p.join(externalDir, '自定义备份文件.db');
+        TvboxDb.exportBackup(created.file!, externalFile, bakDir);
+        TvboxDb.deleteBackup(created.file!, bakDir);
+        TvboxDb.close();
+
+        // Reset active DB with different current data.
+        File(dbPath).deleteSync();
+        TvboxDb.open(dbPath);
+        TvboxDb.addConfig('https://example.com/cur.json', '当前源');
+
+        // 2. Reject corrupt non-SQLite file without touching active DB.
+        final badFile = p.join(externalDir, 'broken.db');
+        File(badFile).writeAsStringSync('not a sqlite database at all' * 10);
+        expect(
+          () => TvboxDb.importAndRestoreBackup(
+            badFile,
+            backupsDir: bakDir,
+            customDbPath: dbPath,
+          ),
+          throwsException,
+        );
+        expect(TvboxDb.listConfigs().single.name, '当前源');
+
+        // 3. Reject unrelated SQLite DB missing KimBoxTV tables.
+        final unrelatedDbPath = p.join(externalDir, 'unrelated.db');
+        final otherDb = sqlite3.open(unrelatedDbPath);
+        otherDb.execute('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)');
+        otherDb.execute("INSERT INTO notes (body) VALUES ('hello')");
+        otherDb.dispose();
+        expect(
+          () => TvboxDb.importAndRestoreBackup(
+            unrelatedDbPath,
+            backupsDir: bakDir,
+            customDbPath: dbPath,
+          ),
+          throwsException,
+        );
+        expect(TvboxDb.listConfigs().single.name, '当前源');
+
+        // 4. Reject importing active DB itself.
+        expect(
+          () => TvboxDb.importAndRestoreBackup(
+            dbPath,
+            backupsDir: bakDir,
+            customDbPath: dbPath,
+          ),
+          throwsException,
+        );
+
+        // 5. Valid external backup imports as manual backup and auto-restores.
+        final res = TvboxDb.importAndRestoreBackup(
+          externalFile,
+          backupsDir: bakDir,
+          customDbPath: dbPath,
+        );
+        expect(res.backupName.startsWith('tvbox-manual-import-'), isTrue);
+        expect(res.stats['config'], 1);
+        expect(res.stats['favorite'], 1);
+        expect(res.stats['history'], 1);
+        expect(TvboxDb.listConfigs().single.name, '旧源');
+        expect(TvboxDb.hasFavorite('s1', 'v1'), isTrue);
+
+        final backups = TvboxDb.listBackups(bakDir);
+        expect(backups.any((b) => b.name == res.backupName && b.manual), isTrue);
+        expect(
+          backups.any((b) => b.name.contains('before-restore') && !b.manual),
+          isTrue,
+        );
+
+        // 6. Importing a file already inside backupsDir reuses it without duplicating.
+        final countBefore = TvboxDb.listBackups(bakDir).length;
+        final res2 = TvboxDb.importAndRestoreBackup(
+          p.join(bakDir, res.backupName),
+          backupsDir: bakDir,
+          customDbPath: dbPath,
+        );
+        expect(res2.backupName, res.backupName);
+        expect(
+          TvboxDb.listBackups(bakDir).where((b) => b.manual).length,
+          backups.where((b) => b.manual).length,
+        );
+        expect(TvboxDb.listBackups(bakDir).length >= countBefore, isTrue);
+
+        TvboxDb.close();
+      } finally {
+        TvboxDb.close();
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    });
+
+    testWidgets(
+        'showBackupPanelDialog renders backup dir, import, and per-row export buttons',
+        (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('kimboxtv_bak_ui_test_');
+      final dbPath = p.join(tmp.path, 'tvbox.db');
+      final bakDir = p.join(tmp.path, 'backups');
+      AppPaths.dbPath = dbPath;
+      AppPaths.backupsDir = bakDir;
+      TvboxDb.open(dbPath);
+      TvboxDb.addConfig('https://example.com/ui.json', 'UI测试源');
+      final bak = TvboxDb.backup('manual', bakDir);
+      expect(bak.file, isNotNull);
+
+      final ctrl = _BossKeyTestController();
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+      );
+      addTearDown(() {
+        container.dispose();
+        TvboxDb.close();
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () => showBackupPanelDialog(ctx),
+                  child: const Text('打开备份面板'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开备份面板'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('备份与还原'), findsOneWidget);
+      expect(find.text('备份目录'), findsOneWidget);
+      expect(find.text('导入'), findsOneWidget);
+      expect(find.text('＋ 新建备份'), findsOneWidget);
+      expect(find.text('关闭'), findsOneWidget);
+      expect(find.text(bak.file!), findsOneWidget);
+      expect(find.text('导出'), findsOneWidget);
+      expect(find.text('手动'), findsOneWidget);
+      expect(find.text('还原'), findsOneWidget);
+      expect(find.text('删除'), findsOneWidget);
     });
   });
 }

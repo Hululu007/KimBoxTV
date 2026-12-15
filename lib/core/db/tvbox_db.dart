@@ -455,6 +455,127 @@ class TvboxDb {
     File(full).deleteSync();
   }
 
+  /// Opens the backups directory in Windows Explorer, creating it if missing.
+  static Future<void> openBackupsDir([String? backupsDir]) async {
+    final dir = p.normalize(backupsDir ?? AppPaths.backupsDir);
+    Directory(dir).createSync(recursive: true);
+    await Process.start(
+      'explorer.exe',
+      [dir],
+      mode: ProcessStartMode.detached,
+    );
+  }
+
+  /// Exports a named backup file to [destinationPath], returning the saved path.
+  static String exportBackup(String name, String destinationPath,
+      [String? backupsDir]) {
+    final src = _safeBackupPath(name, backupsDir);
+    var dest = destinationPath.trim();
+    if (dest.isEmpty) {
+      throw Exception('导出路径不能为空');
+    }
+    if (!dest.toLowerCase().endsWith('.db')) {
+      dest = '$dest.db';
+    }
+    final normalizedDest = p.normalize(p.absolute(dest));
+    final normalizedSrc = p.normalize(p.absolute(src));
+    if (p.equals(normalizedSrc, normalizedDest)) {
+      return normalizedDest;
+    }
+    final destDir = Directory(p.dirname(normalizedDest));
+    if (!destDir.existsSync()) {
+      destDir.createSync(recursive: true);
+    }
+    File(src).copySync(normalizedDest);
+    return normalizedDest;
+  }
+
+  static void _validateBackupFile(String sourcePath) {
+    final file = File(sourcePath);
+    if (!file.existsSync()) {
+      throw Exception('备份文件不存在: $sourcePath');
+    }
+    if (file.lengthSync() < 100) {
+      throw Exception('无效的备份文件：文件为空或已损坏');
+    }
+    Database? testDb;
+    try {
+      testDb = sqlite3.open(sourcePath, mode: OpenMode.readOnly);
+      final checkRows = testDb.select('PRAGMA quick_check');
+      final checkResult = checkRows.isEmpty
+          ? ''
+          : checkRows.first.values.first?.toString().toLowerCase() ?? '';
+      if (checkResult != 'ok') {
+        throw Exception('无效的备份文件：数据库校验未通过');
+      }
+      final tables = testDb
+          .select("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .map((r) => r['name']?.toString() ?? '')
+          .toSet();
+      const requiredTables = {'config', 'history', 'favorite'};
+      if (!requiredTables.every(tables.contains)) {
+        throw Exception('不是有效的 KimBoxTV 备份文件（缺少核心数据表）');
+      }
+    } on SqliteException {
+      throw Exception('无效的 KimBoxTV 备份文件，请选择有效的 .db 备份');
+    } finally {
+      try {
+        testDb?.dispose();
+      } catch (_) {}
+    }
+  }
+
+  /// Imports an external `.db` backup into [backupsDir] (as a manual backup)
+  /// and immediately restores it into the active database.
+  static ({String backupName, Map<String, int> stats}) importAndRestoreBackup(
+    String sourcePath, {
+    String? backupsDir,
+    String? customDbPath,
+  }) {
+    final cleanSrc = sourcePath.trim();
+    if (cleanSrc.isEmpty) {
+      throw Exception('请选择有效的备份文件');
+    }
+    final targetDb = customDbPath ?? AppPaths.dbPath;
+    if (p.equals(
+        p.normalize(p.absolute(cleanSrc)), p.normalize(p.absolute(targetDb)))) {
+      throw Exception('不能直接导入当前正在使用的数据库文件');
+    }
+
+    _validateBackupFile(cleanSrc);
+
+    final dir = p.normalize(backupsDir ?? AppPaths.backupsDir);
+    Directory(dir).createSync(recursive: true);
+
+    final srcAbs = p.normalize(p.absolute(cleanSrc));
+    final dirAbs = p.normalize(p.absolute(dir));
+    final srcName = p.basename(srcAbs);
+    final isAlreadySafeInDir = p.equals(p.dirname(srcAbs), dirAbs) &&
+        RegExp(r'^tvbox-[A-Za-z0-9._-]+\.db$').hasMatch(srcName);
+
+    late final String backupName;
+    if (isAlreadySafeInDir) {
+      backupName = srcName;
+    } else {
+      final stamp = _stamp();
+      var candidate = 'tvbox-manual-import-$stamp.db';
+      var seq = 1;
+      while (File(p.join(dir, candidate)).existsSync()) {
+        candidate = 'tvbox-manual-import-$stamp-$seq.db';
+        seq++;
+      }
+      File(srcAbs).copySync(p.join(dir, candidate));
+      backupName = candidate;
+    }
+
+    final stats = restoreBackup(
+      backupName,
+      backupsDir: dir,
+      customDbPath: customDbPath,
+    );
+    return (backupName: backupName, stats: stats);
+  }
+
   static Map<String, int> restoreBackup(String name,
       {String? backupsDir, String? customDbPath}) {
     final full = _safeBackupPath(name, backupsDir);

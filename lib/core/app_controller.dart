@@ -135,7 +135,7 @@ class AppState {
   final String? bossKeyError;
 
   const AppState({
-    this.version = '3.18.74',
+    this.version = '3.18.75',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -204,7 +204,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.74',
+      current: '3.18.75',
       mode: 'portable',
       checking: false,
       lastCheck: 0,

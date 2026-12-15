@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1462,6 +1463,7 @@ class _BackupDialog extends ConsumerStatefulWidget {
 
 class _BackupDialogState extends ConsumerState<_BackupDialog> {
   late List<BackupInfo> _list;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -1471,6 +1473,102 @@ class _BackupDialogState extends ConsumerState<_BackupDialog> {
 
   void _reload() {
     _list = TvboxDb.listBackups();
+  }
+
+  Future<void> _applyRestoredStats(
+    AppController ctrl,
+    Map<String, int> stats, {
+    String title = '还原成功',
+    String? prefix,
+  }) async {
+    final saved = TvboxDb.listConfigs();
+    if (saved.isNotEmpty) {
+      await ctrl.activateConfig(saved.first.id);
+    } else {
+      ctrl.resetAll();
+    }
+    if (!mounted) return;
+    final summary =
+        '配置源 ${stats['config']} 条 / 收藏 ${stats['favorite']} 条 / 历史 ${stats['history']} 条';
+    await showKimConfirmDialog(
+      context,
+      title: title,
+      message: prefix == null ? '还原成功！\n$summary' : '$prefix\n$summary',
+      alertOnly: true,
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _handleOpenBackupsDir() async {
+    try {
+      await TvboxDb.openBackupsDir();
+    } catch (e) {
+      if (!mounted) return;
+      await showKimConfirmDialog(
+        context,
+        title: '打开目录失败',
+        message: e.toString().replaceFirst('Exception: ', ''),
+        alertOnly: true,
+      );
+    }
+  }
+
+  Future<void> _handleImportAndRestore(AppController ctrl) async {
+    setState(() => _busy = true);
+    try {
+      final picked = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'KimBoxTV 备份文件', extensions: ['db']),
+        ],
+        confirmButtonText: '导入并还原',
+      );
+      if (picked == null || !mounted) return;
+      final res = TvboxDb.importAndRestoreBackup(picked.path);
+      if (mounted) setState(_reload);
+      await _applyRestoredStats(
+        ctrl,
+        res.stats,
+        title: '导入并还原成功',
+        prefix: '导入并还原成功！已保存为手动备份：${res.backupName}',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      await showKimConfirmDialog(
+        context,
+        title: '导入失败',
+        message: e.toString().replaceFirst('Exception: ', ''),
+        alertOnly: true,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handleExportBackup(BackupInfo b, AppController ctrl) async {
+    setState(() => _busy = true);
+    try {
+      final location = await getSaveLocation(
+        suggestedName: b.name,
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'KimBoxTV 备份文件', extensions: ['db']),
+        ],
+        confirmButtonText: '导出',
+      );
+      if (location == null || !mounted) return;
+      TvboxDb.exportBackup(b.name, location.path);
+      ctrl.showToast('已导出备份文件', 2000);
+    } catch (e) {
+      if (!mounted) return;
+      await showKimConfirmDialog(
+        context,
+        title: '导出失败',
+        message: e.toString().replaceFirst('Exception: ', ''),
+        alertOnly: true,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -1486,7 +1584,7 @@ class _BackupDialogState extends ConsumerState<_BackupDialog> {
         side: const BorderSide(color: KimTheme.border),
       ),
       child: Container(
-        width: 620,
+        width: 640,
         constraints: BoxConstraints(
           maxHeight: MediaQuery.of(context).size.height * 0.74,
         ),
@@ -1502,28 +1600,49 @@ class _BackupDialogState extends ConsumerState<_BackupDialog> {
                         TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 const Spacer(),
                 KimButton(
+                  label: '备份目录',
+                  variant: KimButtonVariant.ghost,
+                  fontSize: 13,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  onPressed: _busy ? null : _handleOpenBackupsDir,
+                ),
+                const SizedBox(width: 8),
+                KimButton(
+                  label: '导入',
+                  variant: KimButtonVariant.ghost,
+                  fontSize: 13,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  onPressed:
+                      _busy ? null : () => _handleImportAndRestore(ctrl),
+                ),
+                const SizedBox(width: 8),
+                KimButton(
                   label: '＋ 新建备份',
                   variant: KimButtonVariant.ghost,
                   fontSize: 13,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  onPressed: () async {
-                    final r = TvboxDb.backup('manual');
-                    if (r.error != null) {
-                      await showKimConfirmDialog(context,
-                          title: '备份失败',
-                          message: r.error!,
-                          alertOnly: true);
-                    } else if (r.skipped) {
-                      await showKimConfirmDialog(context,
-                          title: '提示',
-                          message: '当前数据库为空（没有配置源/收藏/历史），无需备份。',
-                          alertOnly: true);
-                    } else {
-                      setState(_reload);
-                      ctrl.showToast('已创建手动备份', 2000);
-                    }
-                  },
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          final r = TvboxDb.backup('manual');
+                          if (r.error != null) {
+                            await showKimConfirmDialog(context,
+                                title: '备份失败',
+                                message: r.error!,
+                                alertOnly: true);
+                          } else if (r.skipped) {
+                            await showKimConfirmDialog(context,
+                                title: '提示',
+                                message: '当前数据库为空（没有配置源/收藏/历史），无需备份。',
+                                alertOnly: true);
+                          } else {
+                            setState(_reload);
+                            ctrl.showToast('已创建手动备份', 2000);
+                          }
+                        },
                 ),
                 const SizedBox(width: 8),
                 KimButton(
@@ -1588,6 +1707,17 @@ class _BackupDialogState extends ConsumerState<_BackupDialog> {
                             ),
                           ),
                           const SizedBox(width: 10),
+                          KimButton(
+                            label: '导出',
+                            variant: KimButtonVariant.ghost,
+                            fontSize: 12,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 11, vertical: 5),
+                            onPressed: _busy
+                                ? null
+                                : () => _handleExportBackup(b, ctrl),
+                          ),
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 7, vertical: 2),
@@ -1619,42 +1749,37 @@ class _BackupDialogState extends ConsumerState<_BackupDialog> {
                             fontSize: 12,
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 11, vertical: 5),
-                            onPressed: () async {
-                              final ok = await showKimConfirmDialog(
-                                context,
-                                title: '还原备份',
-                                message:
-                                    '确定用这个备份还原吗？\n\n${b.name}\n\n还原前会自动先生成一份「还原前」备份，可再回退。',
-                              );
-                              if (!ok) return;
-                              try {
-                                final stats = TvboxDb.restoreBackup(b.name);
-                                final saved = TvboxDb.listConfigs();
-                                if (saved.isNotEmpty) {
-                                  await ctrl.activateConfig(saved.first.id);
-                                } else {
-                                  ctrl.resetAll();
-                                }
-                                if (!context.mounted) return;
-                                await showKimConfirmDialog(
-                                  context,
-                                  title: '还原成功',
-                                  message:
-                                      '还原成功！\n配置源 ${stats['config']} 条 / 收藏 ${stats['favorite']} 条 / 历史 ${stats['history']} 条',
-                                  alertOnly: true,
-                                );
-                                if (!context.mounted) return;
-                                Navigator.of(context).pop();
-                              } catch (e) {
-                                if (!context.mounted) return;
-                                await showKimConfirmDialog(
-                                  context,
-                                  title: '还原失败',
-                                  message: e.toString(),
-                                  alertOnly: true,
-                                );
-                              }
-                            },
+                            onPressed: _busy
+                                ? null
+                                : () async {
+                                    final ok = await showKimConfirmDialog(
+                                      context,
+                                      title: '还原备份',
+                                      message:
+                                          '确定用这个备份还原吗？\n\n${b.name}\n\n还原前会自动先生成一份「还原前」备份，可再回退。',
+                                    );
+                                    if (!ok || !mounted) return;
+                                    setState(() => _busy = true);
+                                    try {
+                                      final stats =
+                                          TvboxDb.restoreBackup(b.name);
+                                      await _applyRestoredStats(ctrl, stats);
+                                    } catch (e) {
+                                      if (!context.mounted) return;
+                                      await showKimConfirmDialog(
+                                        context,
+                                        title: '还原失败',
+                                        message: e
+                                            .toString()
+                                            .replaceFirst('Exception: ', ''),
+                                        alertOnly: true,
+                                      );
+                                    } finally {
+                                      if (mounted) {
+                                        setState(() => _busy = false);
+                                      }
+                                    }
+                                  },
                           ),
                           const SizedBox(width: 8),
                           KimButton(
@@ -1663,16 +1788,19 @@ class _BackupDialogState extends ConsumerState<_BackupDialog> {
                             fontSize: 12,
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 11, vertical: 5),
-                            onPressed: () async {
-                              final ok = await showKimConfirmDialog(
-                                context,
-                                title: '删除备份',
-                                message: '确定删除这个备份吗？此操作不可恢复。\n\n${b.name}',
-                              );
-                              if (!ok || !mounted) return;
-                              TvboxDb.deleteBackup(b.name);
-                              setState(_reload);
-                            },
+                            onPressed: _busy
+                                ? null
+                                : () async {
+                                    final ok = await showKimConfirmDialog(
+                                      context,
+                                      title: '删除备份',
+                                      message:
+                                          '确定删除这个备份吗？此操作不可恢复。\n\n${b.name}',
+                                    );
+                                    if (!ok || !mounted) return;
+                                    TvboxDb.deleteBackup(b.name);
+                                    setState(_reload);
+                                  },
                           ),
                         ],
                       ),
