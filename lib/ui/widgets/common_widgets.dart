@@ -223,23 +223,40 @@ class KimButton extends StatefulWidget {
 
 class _KimButtonState extends State<KimButton> {
   bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  void didUpdateWidget(covariant KimButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onPressed == null && _pressed) {
+      _pressed = false;
+    }
+  }
 
   Color _bg() {
-    switch (widget.variant) {
-      case KimButtonVariant.primary:
-        return _hovered ? KimTheme.accentHover : KimTheme.accent;
-      case KimButtonVariant.secondary:
-        return _hovered ? KimTheme.secondaryBtnHover : KimTheme.secondaryBtn;
-      case KimButtonVariant.ghost:
-        return _hovered ? KimTheme.ghostBtnHover : KimTheme.ghostBtn;
-      case KimButtonVariant.cyan:
-        return _hovered ? KimTheme.cyanLight : KimTheme.cyan;
+    final base = switch (widget.variant) {
+      KimButtonVariant.primary =>
+        _hovered ? KimTheme.accentHover : KimTheme.accent,
+      KimButtonVariant.secondary =>
+        _hovered ? KimTheme.secondaryBtnHover : KimTheme.secondaryBtn,
+      KimButtonVariant.ghost =>
+        _hovered ? KimTheme.ghostBtnHover : KimTheme.ghostBtn,
+      KimButtonVariant.cyan => _hovered ? KimTheme.cyanLight : KimTheme.cyan,
+    };
+    if (_pressed && widget.onPressed != null) {
+      return Color.lerp(
+        base,
+        Colors.black,
+        widget.variant == KimButtonVariant.cyan ? 0.24 : 0.30,
+      )!;
     }
+    return base;
   }
 
   @override
   Widget build(BuildContext context) {
     final disabled = widget.onPressed == null;
+    final activePressed = !disabled && _pressed;
     final fg = widget.variant == KimButtonVariant.cyan
         ? KimTheme.cyanTextDark
         : Colors.white;
@@ -247,34 +264,56 @@ class _KimButtonState extends State<KimButton> {
       cursor:
           disabled ? SystemMouseCursors.basic : SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: disabled ? null : (_) => setState(() => _pressed = true),
+        onTapUp: disabled ? null : (_) => setState(() => _pressed = false),
+        onTapCancel: disabled ? null : () => setState(() => _pressed = false),
         onTap: widget.onPressed,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            color: disabled ? _bg().withValues(alpha: 0.5) : _bg(),
-            borderRadius: BorderRadius.circular(6),
-            border: widget.variant == KimButtonVariant.cyan
-                ? Border.all(color: KimTheme.cyan)
-                : null,
-            boxShadow:
-                kimHoverBorderShadow(widget.hoverBorderColor, !disabled && _hovered),
-          ),
-          foregroundDecoration: kimHoverBorderForeground(
-            widget.hoverBorderColor,
-            !disabled && _hovered,
-          ),
-          child: widget.child ??
-              Text(
-                widget.label,
-                style: TextStyle(
-                  color: disabled ? fg.withValues(alpha: 0.6) : fg,
-                  fontSize: widget.fontSize,
-                  fontWeight: FontWeight.w600,
-                ),
+        child: AnimatedScale(
+          scale: activePressed ? 0.94 : 1.0,
+          duration: Duration(milliseconds: activePressed ? 65 : 100),
+          curve: Curves.easeOutCubic,
+          child: AnimatedContainer(
+            duration: Duration(milliseconds: activePressed ? 65 : 120),
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              color: disabled ? _bg().withValues(alpha: 0.5) : _bg(),
+              borderRadius: BorderRadius.circular(6),
+              border: widget.variant == KimButtonVariant.cyan
+                  ? Border.all(
+                      color: activePressed
+                          ? Color.lerp(KimTheme.cyan, Colors.black, 0.2)!
+                          : KimTheme.cyan,
+                    )
+                  : null,
+              boxShadow: kimHoverBorderShadow(
+                widget.hoverBorderColor,
+                !disabled && _hovered && !activePressed,
               ),
+            ),
+            foregroundDecoration: kimHoverBorderForeground(
+              widget.hoverBorderColor?.withValues(
+                alpha: activePressed ? 0.72 : 1.0,
+              ),
+              !disabled && _hovered,
+            ),
+            child: widget.child ??
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    color: disabled
+                        ? fg.withValues(alpha: 0.6)
+                        : (activePressed ? fg.withValues(alpha: 0.88) : fg),
+                    fontSize: widget.fontSize,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+          ),
         ),
       ),
     );

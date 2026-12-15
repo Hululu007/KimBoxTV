@@ -6562,11 +6562,13 @@ class _UpdateSpyController extends AppController {
   int skipCalls = 0;
   int applyCalls = 0;
   final bool applyResult;
+  final Future<bool> Function()? onApply;
 
   _UpdateSpyController({
     ({String name, String path, int size})? downloaded,
     String mode = 'installer',
     this.applyResult = true,
+    this.onApply,
   }) {
     state = state.copyWith(
       updateStatus: UpdateStatusSnapshot(
@@ -6604,6 +6606,7 @@ class _UpdateSpyController extends AppController {
   @override
   Future<bool> applyUpdate() async {
     applyCalls++;
+    if (onApply != null) return onApply!();
     return applyResult;
   }
 
@@ -7352,6 +7355,75 @@ void _registerBossKeyChannelTests() {
       expect(find.text('手动'), findsOneWidget);
       expect(find.text('还原'), findsOneWidget);
       expect(find.text('删除'), findsOneWidget);
+    });
+
+    testWidgets(
+        'KimButton shows scale press feedback on pointer down and UpdateAvailableCard shows launching state',
+        (tester) async {
+      var tapped = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: KimButton(
+                label: '测试按钮',
+                variant: KimButtonVariant.cyan,
+                onPressed: () => tapped++,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final scaleFinder = find.descendant(
+        of: find.byType(KimButton),
+        matching: find.byType(AnimatedScale),
+      );
+      expect(tester.widget<AnimatedScale>(scaleFinder).scale, 1.0);
+
+      final gesture =
+          await tester.startGesture(tester.getCenter(find.text('测试按钮')));
+      await tester.pump();
+      expect(tester.widget<AnimatedScale>(scaleFinder).scale, 0.94);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tester.widget<AnimatedScale>(scaleFinder).scale, 1.0);
+      expect(tapped, 1);
+
+      final applyCompleter = Completer<bool>();
+      final spy = _UpdateSpyController(
+        downloaded: (
+          name: 'KimBoxTV_v3.18.74_Setup.exe',
+          path: 'C:/tmp/KimBoxTV_v3.18.74_Setup.exe',
+          size: 123,
+        ),
+        mode: 'installer',
+        onApply: () => applyCompleter.future,
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => spy)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(body: UpdateAvailableDialog()),
+          ),
+        ),
+      );
+
+      expect(find.text('立即安装'), findsOneWidget);
+      await tester.tap(find.text('立即安装'));
+      await tester.pump();
+      expect(find.text('正在启动安装…'), findsOneWidget);
+      expect(find.text('立即安装'), findsNothing);
+
+      applyCompleter.complete(false);
+      await tester.pumpAndSettle();
+      expect(find.text('立即安装'), findsOneWidget);
     });
   });
 }

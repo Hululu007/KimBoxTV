@@ -21,7 +21,7 @@ class UpdateAvailableDialog extends StatelessWidget {
   Widget build(BuildContext context) => const UpdateAvailableCard();
 }
 
-class UpdateAvailableCard extends ConsumerWidget {
+class UpdateAvailableCard extends ConsumerStatefulWidget {
   final bool embeddedInWindow;
   final VoidCallback? onClose;
 
@@ -32,12 +32,20 @@ class UpdateAvailableCard extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<UpdateAvailableCard> createState() =>
+      _UpdateAvailableCardState();
+}
+
+class _UpdateAvailableCardState extends ConsumerState<UpdateAvailableCard> {
+  bool _applying = false;
+
+  @override
+  Widget build(BuildContext context) {
     final upd = ref.watch(modalStateProvider.select((s) => s.updateStatus));
     final ctrl = ref.read(modalActionsProvider);
     void closeModal() {
-      if (onClose != null) {
-        onClose!.call();
+      if (widget.onClose != null) {
+        widget.onClose!.call();
       } else {
         Navigator.of(context).pop();
       }
@@ -57,12 +65,21 @@ class UpdateAvailableCard extends ConsumerWidget {
     if (upd.downloading) {
       primaryLabel = '下载中 ${upd.progress}%';
       primaryAction = null;
+    } else if (_applying) {
+      primaryLabel = upd.mode == 'installer' ? '正在启动安装…' : '正在打开…';
+      primaryAction = null;
     } else if (upd.downloaded != null) {
       primaryLabel = upd.mode == 'installer' ? '立即安装' : '打开更新目录';
       primaryAction = () async {
+        setState(() => _applying = true);
         final ok = await ctrl.applyUpdate();
-        if (!context.mounted) return;
-        if (ok && upd.mode != 'installer') {
+        if (!mounted) return;
+        if (!ok) {
+          setState(() => _applying = false);
+          return;
+        }
+        if (upd.mode != 'installer') {
+          setState(() => _applying = false);
           closeModal();
         }
       };
@@ -73,8 +90,8 @@ class UpdateAvailableCard extends ConsumerWidget {
 
     final cardBody = ConstrainedBox(
       constraints: BoxConstraints(
-        maxWidth: embeddedInWindow ? double.infinity : 560,
-        maxHeight: embeddedInWindow ? double.infinity : 540,
+        maxWidth: widget.embeddedInWindow ? double.infinity : 560,
+        maxHeight: widget.embeddedInWindow ? double.infinity : 540,
       ),
       child: Padding(
           padding: const EdgeInsets.all(22),
@@ -276,7 +293,7 @@ class UpdateAvailableCard extends ConsumerWidget {
         ),
       );
 
-    if (embeddedInWindow) {
+    if (widget.embeddedInWindow) {
       return ColoredBox(
         color: KimTheme.toolbarBg,
         child: cardBody,
