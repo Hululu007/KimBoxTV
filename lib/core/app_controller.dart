@@ -131,9 +131,11 @@ class AppState {
   final int posterCacheMaxDays;
   final int posterCacheMaxMb;
   final String bossKeyShortcut;
+  final bool bossKeyRegistered;
+  final String? bossKeyError;
 
   const AppState({
-    this.version = '3.18.73',
+    this.version = '3.18.74',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -202,7 +204,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.73',
+      current: '3.18.74',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -217,6 +219,8 @@ class AppState {
     this.posterCacheMaxDays = PosterDiskCache.defaultMaxAgeDays,
     this.posterCacheMaxMb = PosterDiskCache.defaultMaxSizeMb,
     this.bossKeyShortcut = 'Alt+Q',
+    this.bossKeyRegistered = true,
+    this.bossKeyError,
   });
 
   bool get isDoubanActive =>
@@ -306,6 +310,9 @@ class AppState {
     int? posterCacheMaxDays,
     int? posterCacheMaxMb,
     String? bossKeyShortcut,
+    bool? bossKeyRegistered,
+    String? bossKeyError,
+    bool clearBossKeyError = false,
   }) {
     return AppState(
       version: version ?? this.version,
@@ -383,6 +390,9 @@ class AppState {
       posterCacheMaxDays: posterCacheMaxDays ?? this.posterCacheMaxDays,
       posterCacheMaxMb: posterCacheMaxMb ?? this.posterCacheMaxMb,
       bossKeyShortcut: bossKeyShortcut ?? this.bossKeyShortcut,
+      bossKeyRegistered: bossKeyRegistered ?? this.bossKeyRegistered,
+      bossKeyError:
+          clearBossKeyError ? null : (bossKeyError ?? this.bossKeyError),
     );
   }
 }
@@ -486,6 +496,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
   bool _spiderPingRunning = false;
   String _sessionPromptedUpdateVersion = '';
   String _sessionToastUpdateVersion = '';
+  bool _sessionPromptedBossKeyConflict = false;
 
   static const int maxAutoSwitchSites = 5;
   final Set<String> _failedSiteKeys = <String>{};
@@ -568,6 +579,11 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       posterCacheMaxDays: posterCacheMaxDays,
       posterCacheMaxMb: posterCacheMaxMb,
       bossKeyShortcut: BossKeyService.currentShortcut,
+      bossKeyRegistered: BossKeyService.enabled
+          ? (BossKeyService.isRegistered || BossKeyService.lastError == null)
+          : true,
+      bossKeyError: BossKeyService.lastError,
+      clearBossKeyError: BossKeyService.lastError == null,
       configs: TvboxDb.listConfigs(),
       updateStatus: AppUpdater.status(),
       jvmStatus: _buildJvmStatus(),
@@ -4994,12 +5010,55 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     ));
   }
 
+  static bool shouldAutoPromptBossKeyConflict({
+    required bool playerOpen,
+    required bool bossKeyRegistered,
+    required String? bossKeyError,
+    required bool sessionPrompted,
+  }) {
+    return !sessionPrompted &&
+        !playerOpen &&
+        !bossKeyRegistered &&
+        bossKeyError != null &&
+        bossKeyError.isNotEmpty;
+  }
+
+  bool consumeShouldShowBossKeyConflictPopup() {
+    if (!shouldAutoPromptBossKeyConflict(
+      playerOpen: state.playerOpen,
+      bossKeyRegistered: state.bossKeyRegistered,
+      bossKeyError: state.bossKeyError,
+      sessionPrompted: _sessionPromptedBossKeyConflict,
+    )) {
+      return false;
+    }
+    _sessionPromptedBossKeyConflict = true;
+    return true;
+  }
+
+  void syncBossKeyState() {
+    final err = BossKeyService.lastError;
+    final registered = BossKeyService.enabled
+        ? (BossKeyService.isRegistered || err == null)
+        : true;
+    state = state.copyWith(
+      bossKeyShortcut: BossKeyService.currentShortcut,
+      bossKeyRegistered: registered,
+      bossKeyError: err,
+      clearBossKeyError: err == null,
+    );
+  }
+
+  Future<bool> ensureBossKeyRegistered() async {
+    final ok = await BossKeyService.setEnabledTemporary(true);
+    syncBossKeyState();
+    return ok;
+  }
+
   Future<({bool ok, String? error, String shortcut})> updateBossKey(
       String shortcut) async {
     final r = await BossKeyService.setBossKey(shortcut);
-    if (r.ok) {
-      state = state.copyWith(bossKeyShortcut: r.shortcut);
-    }
+    syncBossKeyState();
     return r;
   }
 

@@ -6552,6 +6552,8 @@ void main() {
       expect(parsed.sites.first.name, '测试站');
     });
   });
+
+  _registerBossKeyChannelTests();
 }
 
 class _UpdateSpyController extends AppController {
@@ -6882,4 +6884,264 @@ class _FailingTlsDioAdapter implements HttpClientAdapter {
       error: error,
     );
   }
+}
+
+class _BossKeyTestController extends AppController {
+  _BossKeyTestController({
+    String shortcut = 'Alt+Q',
+    bool registered = true,
+    String? error,
+  }) {
+    state = state.copyWith(
+      bossKeyShortcut: shortcut,
+      bossKeyRegistered: registered,
+      bossKeyError: error,
+      clearBossKeyError: error == null,
+      updatePopupEnabled: false,
+      doubanHotEnabled: false,
+    );
+  }
+
+  @override
+  Future<void> loadHome({bool forceRefresh = false}) async {}
+}
+
+void _registerBossKeyChannelTests() {
+  group('BossKeyService conflict prompt & auto-apply on test hide', () {
+    const bossChannel = MethodChannel('kimbox/boss_key');
+    const wmChannel = MethodChannel('window_manager');
+    const fsChannel = MethodChannel('kimbox/window_fullscreen');
+
+    void resetBossKeyGlobals() {
+      BossKeyService.currentShortcut = 'Alt+Q';
+      BossKeyService.enabled = true;
+      BossKeyService.isRegistered = false;
+      BossKeyService.lastError = null;
+      BossKeyService.isHidden = false;
+      BossKeyService.keepAlwaysOnTop = false;
+    }
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bossChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(wmChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(fsChannel, null);
+      resetBossKeyGlobals();
+    });
+
+    test('BossKeyService tracks occupied shortcut and preserves enabled flag',
+        () async {
+      resetBossKeyGlobals();
+      final registeredVk = <int>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bossChannel, (call) async {
+        if (call.method == 'register') {
+          final args = call.arguments as Map;
+          final vk = args['vkCode'] as int;
+          // Simulate Alt+Q (0x51) occupied by another app, Alt+W (0x57) free.
+          if (vk == 0x51) return false;
+          registeredVk.add(vk);
+          return true;
+        }
+        if (call.method == 'unregister') return true;
+        return null;
+      });
+
+      final initOk = await BossKeyService.loadAndRegister();
+      expect(initOk, isFalse);
+      expect(BossKeyService.isRegistered, isFalse);
+      expect(BossKeyService.lastError, contains('Alt+Q'));
+      expect(BossKeyService.enabled, isTrue);
+
+      expect(
+        AppController.shouldAutoPromptBossKeyConflict(
+          playerOpen: false,
+          bossKeyRegistered: false,
+          bossKeyError: BossKeyService.lastError,
+          sessionPrompted: false,
+        ),
+        isTrue,
+      );
+      expect(
+        AppController.shouldAutoPromptBossKeyConflict(
+          playerOpen: false,
+          bossKeyRegistered: false,
+          bossKeyError: BossKeyService.lastError,
+          sessionPrompted: true,
+        ),
+        isFalse,
+      );
+
+      final tempOff = await BossKeyService.setEnabledTemporary(false);
+      expect(tempOff, isTrue);
+      final tempOnFailed = await BossKeyService.setEnabledTemporary(true);
+      expect(tempOnFailed, isFalse);
+      expect(BossKeyService.enabled, isTrue);
+
+      final altWRes = await BossKeyService.setBossKey('Alt+W');
+      expect(altWRes.ok, isTrue);
+      expect(BossKeyService.isRegistered, isTrue);
+      expect(BossKeyService.lastError, isNull);
+      expect(registeredVk, contains(0x57));
+
+      // Failing to switch back to occupied Alt+Q restores Alt+W registration.
+      final occupiedRes = await BossKeyService.setBossKey('Alt+Q');
+      expect(occupiedRes.ok, isFalse);
+      expect(occupiedRes.shortcut, 'Alt+W');
+      expect(BossKeyService.isRegistered, isTrue);
+      expect(BossKeyService.currentShortcut, 'Alt+W');
+    });
+
+    testWidgets(
+        'HomeView shows boss key conflict dialog when startup shortcut is occupied',
+        (tester) async {
+      final ctrl = _BossKeyTestController(
+        shortcut: 'Alt+Q',
+        registered: false,
+        error: '快捷键 "Alt+Q" 已被系统或其他软件占用，当前暂未生效，请更换',
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: HomeView())),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('🐟 摸鱼键已被占用'), findsOneWidget);
+      expect(find.text('立即更换'), findsOneWidget);
+      expect(find.text('稍后再说'), findsOneWidget);
+
+      await tester.tap(find.text('稍后再说'));
+      await tester.pumpAndSettle();
+      expect(find.text('🐟 摸鱼键已被占用'), findsNothing);
+    });
+
+    testWidgets(
+        'showBossKeyDialog blocks test-hide when occupied, auto-saves Alt+W before hiding, and restores on Alt+W',
+        (tester) async {
+      resetBossKeyGlobals();
+      BossKeyService.initHandler();
+
+      var windowVisible = true;
+      final wmCalls = <String>[];
+      final registeredShortcuts = <int>[];
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bossChannel, (call) async {
+        if (call.method == 'register') {
+          final args = call.arguments as Map;
+          final vk = args['vkCode'] as int;
+          if (vk == 0x51) return false; // Alt+Q occupied
+          registeredShortcuts.add(vk);
+          return true; // Alt+W available
+        }
+        if (call.method == 'unregister') return true;
+        return null;
+      });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(wmChannel, (call) async {
+        wmCalls.add(call.method);
+        if (call.method == 'isVisible') return windowVisible;
+        if (call.method == 'isMinimized') return false;
+        if (call.method == 'hide') {
+          windowVisible = false;
+          return true;
+        }
+        if (call.method == 'show') {
+          windowVisible = true;
+          return true;
+        }
+        return true;
+      });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(fsChannel, (call) async {
+        if (call.method == 'isFullScreen') return false;
+        return true;
+      });
+
+      final ctrl = _BossKeyTestController(
+        shortcut: 'Alt+Q',
+        registered: false,
+        error: '快捷键 "Alt+Q" 已被系统或其他软件占用',
+      );
+      final container = ProviderContainer(
+        overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () => showBossKeyDialog(ctx),
+                  child: const Text('打开摸鱼键'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开摸鱼键'));
+      await tester.pumpAndSettle();
+
+      // Shows occupied warning status inside dialog.
+      expect(find.text('Alt+Q (已占用)'), findsOneWidget);
+
+      // Clicking 立即测试隐藏 without replacing occupied Alt+Q is blocked with popup!
+      await tester.tap(find.text('立即测试隐藏'));
+      await tester.pumpAndSettle();
+      expect(find.text('无法测试隐藏'), findsOneWidget);
+      expect(wmCalls.contains('hide'), isFalse);
+
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+
+      // Record Alt+W in the capture box without clicking 保存并应用 first.
+      await tester.tap(find.textContaining('点击此处按键修改'));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyW);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyW);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pump();
+
+      expect(find.text('Alt+W'), findsOneWidget);
+
+      // Clicking 立即测试隐藏 auto-saves & registers Alt+W before hiding.
+      await tester.tap(find.text('立即测试隐藏'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 250));
+
+      expect(ctrl.state.bossKeyShortcut, 'Alt+W');
+      expect(ctrl.state.bossKeyRegistered, isTrue);
+      expect(BossKeyService.isRegistered, isTrue);
+      expect(registeredShortcuts, contains(0x57));
+      expect(wmCalls, contains('hide'));
+      expect(windowVisible, isFalse);
+
+      // Simulate pressing Alt+W while hidden (native WM_HOTKEY -> onBossKeyPressed).
+      final codec = const StandardMethodCodec();
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+        'kimbox/boss_key',
+        codec.encodeMethodCall(const MethodCall('onBossKeyPressed')),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+
+      expect(wmCalls, contains('show'));
+      expect(windowVisible, isTrue);
+    });
+  });
 }

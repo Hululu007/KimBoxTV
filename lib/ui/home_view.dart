@@ -50,6 +50,7 @@ class _HomeViewState extends ConsumerState<HomeView>
   int _suggestSeq = 0;
   bool _suggestLoading = false;
   bool _updateDialogOpen = false;
+  bool _bossKeyConflictDialogOpen = false;
 
   @override
   void initState() {
@@ -82,12 +83,21 @@ class _HomeViewState extends ConsumerState<HomeView>
       (_, _) => _scheduleCheckUpdateDialog(),
       fireImmediately: true,
     );
+    ref.listenManual<(bool, String?, bool)>(
+      appControllerProvider.select((s) => (
+            s.bossKeyRegistered,
+            s.bossKeyError,
+            s.playerOpen,
+          )),
+      (_, _) => _scheduleCheckBossKeyConflictDialog(),
+      fireImmediately: true,
+    );
     _scrollCtrl.addListener(_onScroll);
   }
 
   void _scheduleCheckUpdateDialog() {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || _updateDialogOpen) return;
+      if (!mounted || _updateDialogOpen || _bossKeyConflictDialogOpen) return;
       if (ModalRoute.of(context)?.isCurrent != true) return;
       if (!ref.read(appControllerProvider.notifier).consumeShouldShowUpdatePopup()) {
         return;
@@ -97,6 +107,36 @@ class _HomeViewState extends ConsumerState<HomeView>
         await showUpdateAvailableDialog(context);
       } finally {
         _updateDialogOpen = false;
+        if (mounted) _scheduleCheckBossKeyConflictDialog();
+      }
+    });
+  }
+
+  void _scheduleCheckBossKeyConflictDialog() {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || _bossKeyConflictDialogOpen || _updateDialogOpen) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      final ctrl = ref.read(appControllerProvider.notifier);
+      if (!ctrl.consumeShouldShowBossKeyConflictPopup()) {
+        return;
+      }
+      _bossKeyConflictDialogOpen = true;
+      try {
+        final st = ref.read(appControllerProvider);
+        final goSettings = await showKimConfirmDialog(
+          context,
+          title: '🐟 摸鱼键已被占用',
+          message:
+              '全局摸鱼快捷键「${st.bossKeyShortcut}」已被系统或其他软件占用，当前暂未生效。\n\n建议立即更换为其他快捷键（例如 Alt+W、Ctrl+Shift+H 或 F9）。',
+          confirmLabel: '立即更换',
+          cancelLabel: '稍后再说',
+        );
+        if (goSettings && mounted) {
+          await showBossKeyDialog(context);
+        }
+      } finally {
+        _bossKeyConflictDialogOpen = false;
+        if (mounted) _scheduleCheckUpdateDialog();
       }
     });
   }

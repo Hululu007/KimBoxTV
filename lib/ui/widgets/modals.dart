@@ -183,6 +183,7 @@ Future<bool> showKimConfirmDialog(
   required String title,
   required String message,
   String confirmLabel = '确定',
+  String cancelLabel = '取消',
   bool alertOnly = false,
 }) async {
   final res = await showDialog<bool>(
@@ -219,7 +220,7 @@ Future<bool> showKimConfirmDialog(
               children: [
                 if (!alertOnly) ...[
                   KimButton(
-                    label: '取消',
+                    label: cancelLabel,
                     variant: KimButtonVariant.ghost,
                     onPressed: () => Navigator.of(ctx).pop(false),
                   ),
@@ -1058,10 +1059,14 @@ class _ConfigManagerDialogState extends ConsumerState<_ConfigManagerDialog> {
                       },
                     ),
                     KimButton(
-                      label: '🐟 摸鱼键 (${st.bossKeyShortcut})',
+                      label: st.bossKeyRegistered
+                          ? '🐟 摸鱼键 (${st.bossKeyShortcut})'
+                          : '⚠️ 摸鱼键冲突 (${st.bossKeyShortcut})',
                       variant: KimButtonVariant.secondary,
                       fontSize: 12,
-                      tooltip: '摸鱼快捷键: ${st.bossKeyShortcut} (点击设置)',
+                      tooltip: st.bossKeyRegistered
+                          ? '摸鱼快捷键: ${st.bossKeyShortcut} (点击设置)'
+                          : '快捷键 ${st.bossKeyShortcut} 已被占用，当前暂未生效，点击更换',
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 6),
                       onPressed: () => showBossKeyDialog(context),
@@ -1685,17 +1690,26 @@ class _BackupDialogState extends ConsumerState<_BackupDialog> {
 /* ==================== 摸鱼键设置面板 ==================== */
 
 Future<void> showBossKeyDialog(BuildContext context) async {
+  final container = ProviderScope.containerOf(context, listen: false);
   await BossKeyService.setEnabledTemporary(false);
+  var shouldTestHide = false;
   try {
     if (context.mounted) {
-      await showDialog<void>(
-        context: context,
-        barrierColor: Colors.black.withValues(alpha: 0.72),
-        builder: (_) => const _BossKeyDialog(),
-      );
+      shouldTestHide = await showDialog<bool>(
+            context: context,
+            barrierColor: Colors.black.withValues(alpha: 0.72),
+            builder: (_) => const _BossKeyDialog(),
+          ) ??
+          false;
     }
   } finally {
-    await BossKeyService.setEnabledTemporary(true);
+    final ok = await container
+        .read(appControllerProvider.notifier)
+        .ensureBossKeyRegistered();
+    if (shouldTestHide && ok && BossKeyService.isRegistered) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await BossKeyService.toggle();
+    }
   }
 }
 
@@ -1762,25 +1776,28 @@ class _BossKeyDialogState extends ConsumerState<_BossKeyDialog> {
       _hint = '单按普通字母易与日常输入冲突，已自动组合 Alt+$label';
     } else {
       _hintColor = const Color(0xFF38BDF8);
-      _hint = '已捕获按键组合，请点击「确认应用」生效';
+      _hint = '已捕获按键组合，请点击「保存并应用」或「立即测试隐藏」生效';
     }
     parts.add(label);
     setState(() => _recorded = parts.join('+'));
     return KeyEventResult.handled;
   }
 
-  Future<void> _apply(String shortcut) async {
+  Future<bool> _apply(
+    String shortcut, {
+    bool showConflictPopup = true,
+  }) async {
     final clean = shortcut.replaceAll(RegExp(r'\+\.\.\.$'), '').trim();
     if (clean.isEmpty) {
       setState(() {
         _hintColor = const Color(0xFFF59E0B);
         _hint = '请先在输入框中按下键盘组合键';
       });
-      return;
+      return false;
     }
     final res =
         await ref.read(appControllerProvider.notifier).updateBossKey(clean);
-    if (!mounted) return;
+    if (!mounted) return res.ok;
     setState(() {
       if (res.ok) {
         _hintColor = const Color(0xFF22C55E);
@@ -1790,11 +1807,70 @@ class _BossKeyDialogState extends ConsumerState<_BossKeyDialog> {
         _hint = res.error ?? '设置失败';
       }
     });
+    if (!res.ok && showConflictPopup && mounted) {
+      await showKimConfirmDialog(
+        context,
+        title: '快捷键已被占用',
+        message: res.error ?? '快捷键设置失败，请更换其他组合键。',
+        alertOnly: true,
+      );
+    }
+    return res.ok;
+  }
+
+  Future<void> _testHide(String current) async {
+    final raw = _recorded.trim();
+    if (raw.endsWith('+...')) {
+      const msg = '请先按下完整组合键（例如 Alt+W）后再测试隐藏';
+      setState(() {
+        _hintColor = const Color(0xFFF59E0B);
+        _hint = msg;
+      });
+      await showKimConfirmDialog(
+        context,
+        title: '按键组合未完成',
+        message: msg,
+        alertOnly: true,
+      );
+      return;
+    }
+
+    if (raw.isNotEmpty && raw != current) {
+      final applied = await _apply(raw, showConflictPopup: true);
+      if (!applied || !mounted) return;
+    } else {
+      final ok = await ref
+          .read(appControllerProvider.notifier)
+          .ensureBossKeyRegistered();
+      if (!mounted) return;
+      if (!ok) {
+        setState(() {
+          _hintColor = const Color(0xFFEF4444);
+          _hint = BossKeyService.lastError ??
+              '快捷键「$current」已被占用，暂未生效';
+        });
+        await showKimConfirmDialog(
+          context,
+          title: '无法测试隐藏',
+          message:
+              '当前快捷键「$current」已被系统或其他软件占用，暂未生效。\n\n为避免窗口隐藏后无法通过快捷键恢复，已阻止本次测试隐藏，请先更换为可用快捷键。',
+          alertOnly: true,
+        );
+        return;
+      }
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) {
-    final current = ref.watch(appControllerProvider).bossKeyShortcut;
+    final st = ref.watch(appControllerProvider);
+    final current = st.bossKeyShortcut;
+    final hasUnsaved = _recorded.isNotEmpty &&
+        !_recorded.endsWith('+...') &&
+        _recorded.trim() != current;
 
     return Dialog(
       backgroundColor: KimTheme.cardBg,
@@ -1845,32 +1921,48 @@ class _BossKeyDialogState extends ConsumerState<_BossKeyDialog> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Column(
+                      Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('当前全局快捷键',
+                          const Text('当前全局快捷键',
                               style: TextStyle(
                                   fontWeight: FontWeight.w600, fontSize: 14)),
-                          SizedBox(height: 2),
-                          Text('任意程序窗口下均有效',
-                              style: TextStyle(
-                                  fontSize: 11, color: KimTheme.textMuted)),
+                          const SizedBox(height: 2),
+                          Text(
+                            st.bossKeyRegistered
+                                ? '任意程序窗口下均有效'
+                                : '已被系统或其他程序占用（未生效，请更换）',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: st.bossKeyRegistered
+                                  ? KimTheme.textMuted
+                                  : const Color(0xFFEF4444),
+                            ),
+                          ),
                         ],
                       ),
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 4),
                         decoration: BoxDecoration(
-                          color: KimTheme.cyan.withValues(alpha: 0.15),
+                          color: (st.bossKeyRegistered
+                                  ? KimTheme.cyan
+                                  : const Color(0xFFEF4444))
+                              .withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
-                            color: KimTheme.cyan.withValues(alpha: 0.4),
+                            color: (st.bossKeyRegistered
+                                    ? KimTheme.cyan
+                                    : const Color(0xFFEF4444))
+                                .withValues(alpha: 0.45),
                           ),
                         ),
                         child: Text(
-                          current,
-                          style: const TextStyle(
-                            color: KimTheme.cyanText,
+                          st.bossKeyRegistered ? current : '$current (已占用)',
+                          style: TextStyle(
+                            color: st.bossKeyRegistered
+                                ? KimTheme.cyanText
+                                : const Color(0xFFFCA5A5),
                             fontFamily: 'Consolas',
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
@@ -1930,15 +2022,17 @@ class _BossKeyDialogState extends ConsumerState<_BossKeyDialog> {
                       ),
                       const SizedBox(width: 8),
                       KimButton(
-                        label: '确认应用',
-                        variant: KimButtonVariant.secondary,
+                        label: '保存并应用',
+                        variant: hasUnsaved
+                            ? KimButtonVariant.primary
+                            : KimButtonVariant.secondary,
                         onPressed: () => _apply(_recorded),
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  SizedBox(
-                    height: 18,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 18),
                     child: Text(
                       _hint,
                       style: TextStyle(fontSize: 12, color: _hintColor),
@@ -1983,12 +2077,7 @@ class _BossKeyDialogState extends ConsumerState<_BossKeyDialog> {
                 KimButton(
                   label: '立即测试隐藏',
                   variant: KimButtonVariant.secondary,
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    Future.delayed(const Duration(milliseconds: 150), () {
-                      BossKeyService.toggle();
-                    });
-                  },
+                  onPressed: () => _testHide(current),
                 ),
                 Row(
                   children: [

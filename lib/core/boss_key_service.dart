@@ -13,12 +13,19 @@ class BossKeyService {
 
   static String currentShortcut = 'Alt+Q';
   static bool enabled = true;
+  static bool isRegistered = false;
+  static String? _registeredShortcut;
+  static String? lastError;
   static bool isHidden = false;
   static bool keepAlwaysOnTop = false;
   static bool _wasFullscreenBeforeHide = false;
+  static bool _toggling = false;
 
   static Future<void> Function()? onPauseForBossKey;
   static Future<void> Function()? onWakeFromBossKey;
+
+  static String occupiedErrorMessage(String shortcut) =>
+      '快捷键 "$shortcut" 已被系统或其他软件占用，当前暂未生效，请更换';
 
   static void initHandler() {
     _channel.setMethodCallHandler((call) async {
@@ -28,7 +35,7 @@ class BossKeyService {
     });
   }
 
-  static Future<void> loadAndRegister() async {
+  static Future<bool> loadAndRegister() async {
     try {
       final f = File(AppPaths.bossKeyFile);
       if (f.existsSync()) {
@@ -42,8 +49,12 @@ class BossKeyService {
     } catch (_) {}
 
     if (enabled) {
-      await register(currentShortcut);
+      return register(currentShortcut);
     }
+    isRegistered = false;
+    _registeredShortcut = null;
+    lastError = null;
+    return true;
   }
 
   static void _saveConfig() {
@@ -101,16 +112,38 @@ class BossKeyService {
 
   static Future<bool> register(String accelerator) async {
     final parsed = parseAccelerator(accelerator);
-    if (parsed == null) return false;
+    if (parsed == null) {
+      isRegistered = false;
+      _registeredShortcut = null;
+      lastError = '快捷键格式不支持或无效: $accelerator';
+      return false;
+    }
     try {
       final ok = await _channel.invokeMethod<bool>('register', {
             'modifiers': parsed.modifiers,
             'vkCode': parsed.vkCode,
           }) ??
           false;
-      if (ok) currentShortcut = accelerator;
+      if (ok) {
+        currentShortcut = accelerator;
+        isRegistered = true;
+        _registeredShortcut = accelerator;
+        lastError = null;
+      } else {
+        isRegistered = false;
+        _registeredShortcut = null;
+        lastError = occupiedErrorMessage(accelerator);
+      }
       return ok;
-    } catch (_) {
+    } on MissingPluginException {
+      isRegistered = false;
+      _registeredShortcut = null;
+      lastError = null;
+      return false;
+    } catch (e) {
+      isRegistered = false;
+      _registeredShortcut = null;
+      lastError = '快捷键 "$accelerator" 注册失败: $e';
       return false;
     }
   }
@@ -135,17 +168,27 @@ class BossKeyService {
       if (ok) {
         currentShortcut = accelerator;
         enabled = true;
+        isRegistered = true;
+        _registeredShortcut = accelerator;
+        lastError = null;
         _saveConfig();
         return (ok: true, error: null, shortcut: currentShortcut);
       } else {
-        await register(old);
+        final conflictMsg = '快捷键 "$accelerator" 注册失败（已被系统或其他软件占用），请更换';
+        final oldOk = await register(old);
+        if (!oldOk && lastError == null) {
+          lastError = occupiedErrorMessage(old);
+        }
         return (
           ok: false,
-          error: '快捷键 "$accelerator" 注册失败（已被系统或其他软件占用），请更换',
+          error: conflictMsg,
           shortcut: old,
         );
       }
     } catch (e) {
+      isRegistered = false;
+      _registeredShortcut = null;
+      lastError = '快捷键注册失败: $e';
       return (
         ok: false,
         error: '快捷键注册失败: $e',
@@ -156,11 +199,15 @@ class BossKeyService {
 
   static Future<bool> setEnabledTemporary(bool value) async {
     if (value) {
-      final ok = await register(currentShortcut);
-      enabled = ok;
-      return ok;
+      if (!enabled) return true;
+      if (isRegistered && _registeredShortcut == currentShortcut) {
+        lastError = null;
+        return true;
+      }
+      return register(currentShortcut);
     } else {
-      enabled = false;
+      isRegistered = false;
+      _registeredShortcut = null;
       try {
         await _channel.invokeMethod('unregister');
       } catch (_) {}
@@ -169,39 +216,45 @@ class BossKeyService {
   }
 
   static Future<void> toggle() async {
-    final visible = await windowManager.isVisible();
-    final minimized = await windowManager.isMinimized();
-    if (visible && !minimized && !isHidden) {
-      if (onPauseForBossKey != null) {
-        await onPauseForBossKey!();
-      }
-      try {
-        _wasFullscreenBeforeHide =
-            await _fullscreenChannel.invokeMethod<bool>('isFullScreen') ??
-                false;
-      } catch (_) {
-        _wasFullscreenBeforeHide = false;
-      }
-      isHidden = true;
-      await windowManager.hide();
-    } else {
-      isHidden = false;
-      if (minimized) await windowManager.restore();
-      await windowManager.setAlwaysOnTop(true);
-      await windowManager.show();
-      await windowManager.focus();
-      if (!keepAlwaysOnTop) {
-        await windowManager.setAlwaysOnTop(false);
-      }
-      if (_wasFullscreenBeforeHide) {
+    if (_toggling) return;
+    _toggling = true;
+    try {
+      final visible = await windowManager.isVisible();
+      final minimized = await windowManager.isMinimized();
+      if (visible && !minimized && !isHidden) {
+        if (onPauseForBossKey != null) {
+          await onPauseForBossKey!();
+        }
         try {
-          await _fullscreenChannel
-              .invokeMethod('setFullScreen', {'isFullScreen': true});
-        } catch (_) {}
+          _wasFullscreenBeforeHide =
+              await _fullscreenChannel.invokeMethod<bool>('isFullScreen') ??
+                  false;
+        } catch (_) {
+          _wasFullscreenBeforeHide = false;
+        }
+        isHidden = true;
+        await windowManager.hide();
+      } else {
+        isHidden = false;
+        if (minimized) await windowManager.restore();
+        await windowManager.setAlwaysOnTop(true);
+        await windowManager.show();
+        await windowManager.focus();
+        if (!keepAlwaysOnTop) {
+          await windowManager.setAlwaysOnTop(false);
+        }
+        if (_wasFullscreenBeforeHide) {
+          try {
+            await _fullscreenChannel
+                .invokeMethod('setFullScreen', {'isFullScreen': true});
+          } catch (_) {}
+        }
+        if (onWakeFromBossKey != null) {
+          await onWakeFromBossKey!();
+        }
       }
-      if (onWakeFromBossKey != null) {
-        await onWakeFromBossKey!();
-      }
+    } finally {
+      _toggling = false;
     }
   }
 }
