@@ -145,10 +145,12 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
 
-# Bundle MSVC CRT & Universal CRT runtime DLLs for clean Windows machines
-# without requiring a separate VC++ Redistributable installer.
+# Bundle MSVC CRT runtime DLLs for clean Windows machines without requiring
+# a separate VC++ Redistributable installer.
+# UCRT (ucrtbase.dll / api-ms-win-*.dll) is built into Windows 10/11 and
+# runner.exe.manifest targets Win10/11 only, so skip app-local UCRT bundling.
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
-set(CMAKE_INSTALL_UCRT_LIBRARIES TRUE)
+set(CMAKE_INSTALL_UCRT_LIBRARIES FALSE)
 include(InstallRequiredSystemLibraries)
 if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
   install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}

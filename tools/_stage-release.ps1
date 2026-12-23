@@ -78,6 +78,8 @@ function Invoke-KimBoxStageRelease {
         'settings.json',
         'KimBoxPC.exe',
         'zlib.dll',
+        'ucrtbase.dll',
+        'api-ms-win-*.dll',
         '*.lnk',
         '*.pdb',
         '*.lib',
@@ -104,7 +106,7 @@ function Invoke-KimBoxStageRelease {
     Copy-Item -Path (Join-Path $Root 'assets\category-baseline.json') -Destination (Join-Path $TargetDir 'category-baseline.json') -Force
     Copy-Item -Path $iconSrc -Destination (Join-Path $TargetDir 'app_icon.ico') -Force
 
-    # 4) 兜底补齐 VC++ / UCRT 运行库 DLL
+    # 4) 兜底补齐 VC++ 运行库 DLL（Win10/11 已内置 UCRT，不再随包分发 ucrtbase/api-ms-win-*）
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $vcRedistDir = ''
     if (Test-Path $vswhere) {
@@ -119,17 +121,6 @@ function Invoke-KimBoxStageRelease {
     }
     if ($vcRedistDir) {
         Get-ChildItem $vcRedistDir -Filter '*.dll' -File | ForEach-Object {
-            $dst = Join-Path $TargetDir $_.Name
-            if (-not (Test-Path $dst)) { Copy-Item $_.FullName $dst -Force }
-        }
-    }
-
-    $ucrtDir = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Redist' -Recurse -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\ucrt\\DLLs\\x64$' } |
-        Sort-Object FullName -Descending |
-        Select-Object -First 1
-    if ($ucrtDir) {
-        Get-ChildItem $ucrtDir.FullName -Filter '*.dll' -File | ForEach-Object {
             $dst = Join-Path $TargetDir $_.Name
             if (-not (Test-Path $dst)) { Copy-Item $_.FullName $dst -Force }
         }
@@ -166,19 +157,6 @@ function Invoke-KimBoxStageRelease {
         'vcruntime140.dll',
         'vcruntime140_1.dll',
         'vcruntime140_threads.dll',
-        'ucrtbase.dll',
-        'api-ms-win-crt-runtime-l1-1-0.dll',
-        'api-ms-win-crt-stdio-l1-1-0.dll',
-        'api-ms-win-crt-string-l1-1-0.dll',
-        'api-ms-win-crt-heap-l1-1-0.dll',
-        'api-ms-win-crt-math-l1-1-0.dll',
-        'api-ms-win-crt-locale-l1-1-0.dll',
-        'api-ms-win-crt-convert-l1-1-0.dll',
-        'api-ms-win-crt-environment-l1-1-0.dll',
-        'api-ms-win-crt-filesystem-l1-1-0.dll',
-        'api-ms-win-crt-time-l1-1-0.dll',
-        'api-ms-win-crt-utility-l1-1-0.dll',
-        'api-ms-win-crt-private-l1-1-0.dll',
         'jvm\companion-service.jar',
         'jvm\bcprov-jdk18on-1.78.1.jar',
         'jvm\lib-unidbg',
@@ -202,12 +180,17 @@ function Invoke-KimBoxStageRelease {
         'data\settings.json',
         'category-filter.json',
         'KimBoxPC.exe',
-        'zlib.dll'
+        'zlib.dll',
+        'ucrtbase.dll'
     )
     foreach ($f in $forbidden) {
         if (Test-Path (Join-Path $TargetDir $f)) {
             throw "存在应排除的运行产物/冗余文件：$f"
         }
+    }
+    $staleUcrt = Get-ChildItem -Path $TargetDir -Filter 'api-ms-win-*.dll' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($staleUcrt) {
+        throw "存在应排除的 UCRT 冗余文件：$($staleUcrt.Name)"
     }
 
     return @{

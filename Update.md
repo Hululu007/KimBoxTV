@@ -5,6 +5,20 @@
 
 ---
 
+## v3.18.76
+- **版本**：`3.18.76`
+- **日期**：`2026-12-23`
+- **标题**：移除 Windows 10/11 已自带的 46 个 UCRT 冗余 DLL
+- **背景**：此前为兼容未安装 KB2999226 的旧版 Windows 7/8，CMake 与打包脚本会额外打入 `ucrtbase.dll` 及 45 个 `api-ms-win-core/crt-*.dll`（共 46 个文件、约 2.37 MB）。但项目 `runner.exe.manifest` 与 Flutter 3.x 本身均仅支持 Windows 10/11，且 Win10/11 已原生内置 Universal CRT，随包分发旧版 app-local UCRT 仅造成安装目录冗余。
+- **改动**：
+  - **`windows/CMakeLists.txt`**：将 `CMAKE_INSTALL_UCRT_LIBRARIES` 改为 `FALSE`，继续保留 MSVC CRT（`vcruntime140*`、`msvcp140*`、`concrt140`）随包分发以保障纯净 Win10/11 开箱即用。
+  - **`tools/_stage-release.ps1`**：移除 UCRT 运行库兜底复制逻辑及 `$must` 中的 `ucrtbase.dll` / `api-ms-win-crt-*.dll` 校验；在 `$xf` 排除列表与干净度校验中加入 `ucrtbase.dll` 和 `api-ms-win-*.dll`，防止增量构建残留旧文件混入安装包或便携包。
+  - 同步递增版本号至 `3.18.76`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
+- **验证**：运行 `flutter analyze --no-fatal-infos`、`flutter test`，清理 Release 目录历史残留 UCRT DLL 后执行 `flutter build windows --release` 并核验根目录不再生成任何 `ucrtbase.dll` / `api-ms-win-*.dll`。
+- **已知边界 / 回滚方式**：不再随包分发 Win7/8 专用的 app-local UCRT（若极少数老系统提示缺少 UCRT，可自行安装微软官方 KB2999226 或 VC++ Redistributable）；回退本提交即可恢复。
+
+---
+
 ## v3.18.75
 - **版本**：`3.18.75`
 - **日期**：`2026-12-15`
