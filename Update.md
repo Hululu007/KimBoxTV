@@ -13,7 +13,7 @@
 - **改动**：
   - **可交互广告调试卡片（`lib/ui/widgets/ad_debug_card.dart`）**：参照紧凑暗色调试面板设计重构 UI，完整展示标题（含站点/线路）、源主机、中转代理、处理方式、片长前后对比、续播点、已删除/检测广告段明细（含分片数）与分块总览（`序号:块时长/分片数，★ = 判定为广告`）；底部实时显示当前播放进度与状态，并提供「复制」按钮一键复制完整纯文本调试报告（含源地址），同时支持全文划词自由选择复制及右上角 `×` / `按 D 开关` 关闭。
   - **数据补齐（`lib/core/models.dart`、`lib/core/hls_ad_filter.dart`、`lib/core/app_controller.dart`）**：为 `AdCutRange` 补充删除段分片数 `segments`，为 `AdDebugSnapshot` 补充 `siteName`、`sourceName`、`playUrl`、`sourceDuration`、`resumeAt`、`resumeAdjusted`。
-  - **非遮罩浮层模式与桥接同步（`windows/runner/native_modal_host.*`、`windows/runner/flutter_window.cpp`、`lib/core/overlay_bridge.dart`、`lib/overlay_main.dart`、`lib/ui/player_view.dart`）**：扩展 `NativeModalHost` 支持无暗色遮罩（`scrim: false`）、左上角锚定（`anchor: 'topLeft'`）与不抢占播放焦点模式；`PlayerView` 切换为通过原生浮层托管广告调试卡片，切集或弹出选集/设置弹窗时自动同步高度与显隐状态，并清除旧版 ASS 字幕层。
+  - **非遮罩浮层模式与桥接同步（`windows/runner/native_modal_host.*`、`windows/runner/flutter_window.cpp`、`lib/core/overlay_bridge.dart`、`lib/overlay_main.dart`、`lib/ui/player_view.dart`）**：扩展 `NativeModalHost` 支持无暗色遮罩（`scrim: false`）、右上角 OSD 时间下方锚定（`anchor: 'topRight'`）与不抢占播放焦点模式；`PlayerView` 切换为通过原生浮层托管广告调试卡片，切集或弹出选集/设置弹窗时自动同步高度与显隐状态，并清除旧版 ASS 字幕层。
   - 同步递增版本号至 `3.18.77`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
 - **验证**：新增 `test/ad_debug_card_test.dart` 覆盖纯文本复制格式与 `OverlayBridgeCodec` 序列化往返，运行 `flutter analyze` 与 `flutter test` 全部通过，并完成 Windows Release 构建。
 - **已知边界 / 回滚方式**：打开选集（`E`）或设置（`S`）等遮罩弹窗时会暂时让位，关闭弹窗后自动恢复广告调试卡片显示；回退本提交即可恢复旧版 ASS 字幕调试层。

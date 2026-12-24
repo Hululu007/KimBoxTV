@@ -719,7 +719,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
           height: 360,
           dpr: dpr,
           scrim: false,
-          anchor: 'topLeft',
+          anchor: 'topRight',
         )
         .whenComplete(() {
       if (!mounted || mySeq != _adDebugSessionSeq) return;

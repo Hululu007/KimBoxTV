@@ -282,6 +282,12 @@ void NativeModalHost::ApplyModalBounds(bool show_now) {
     const int margin_y = static_cast<int>(std::lround(52.0 * scale));
     mx = std::clamp(tl.x + margin_x, tl.x, std::max(tl.x, tl.x + host_w - mw));
     my = std::clamp(tl.y + margin_y, tl.y, std::max(tl.y, tl.y + host_h - mh));
+  } else if (anchor_ == "topRight") {
+    const int margin_x = static_cast<int>(std::lround(16.0 * scale));
+    const int margin_y = static_cast<int>(std::lround(84.0 * scale));
+    mx = std::clamp(tl.x + host_w - mw - margin_x, tl.x,
+                    std::max(tl.x, tl.x + host_w - mw));
+    my = std::clamp(tl.y + margin_y, tl.y, std::max(tl.y, tl.y + host_h - mh));
   }
 
   const RECT scrim_rect{tl.x, tl.y, tl.x + host_w, tl.y + host_h};
