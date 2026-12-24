@@ -560,8 +560,9 @@ class AdAnalysisResult {
 class AdCutRange {
   final double start;
   final double end;
+  final int segments;
 
-  const AdCutRange(this.start, this.end);
+  const AdCutRange(this.start, this.end, {this.segments = 0});
 }
 
 class HlsProxyResult {
@@ -618,9 +619,13 @@ class ProbeResult {
 
 class AdDebugSnapshot {
   final String title;
+  final String siteName;
+  final String sourceName;
   final String url;
+  final String playUrl;
   final bool proxy;
   final double duration;
+  final double sourceDuration;
   final List<AdRange> ranges;
   final List<AdChunkInfo> chunks;
   final String mode;
@@ -628,12 +633,18 @@ class AdDebugSnapshot {
   final bool cut;
   final List<AdCutRange> cuts;
   final double removed;
+  final double resumeAt;
+  final bool resumeAdjusted;
 
   const AdDebugSnapshot({
     required this.title,
+    this.siteName = '',
+    this.sourceName = '',
     required this.url,
+    this.playUrl = '',
     required this.proxy,
     required this.duration,
+    this.sourceDuration = 0,
     required this.ranges,
     required this.chunks,
     required this.mode,
@@ -641,6 +652,8 @@ class AdDebugSnapshot {
     required this.cut,
     required this.cuts,
     required this.removed,
+    this.resumeAt = 0,
+    this.resumeAdjusted = false,
   });
 }
 

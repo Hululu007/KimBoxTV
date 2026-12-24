@@ -150,6 +150,89 @@ class OverlayBridgeCodec {
             .toList(),
       );
 
+  static Map<String, dynamic> encodeAdDebug(AdDebugSnapshot d) => {
+        'title': d.title,
+        'siteName': d.siteName,
+        'sourceName': d.sourceName,
+        'url': d.url,
+        'playUrl': d.playUrl,
+        'proxy': d.proxy,
+        'duration': d.duration,
+        'sourceDuration': d.sourceDuration,
+        'mode': d.mode,
+        'wantCut': d.wantCut,
+        'cut': d.cut,
+        'removed': d.removed,
+        'resumeAt': d.resumeAt,
+        'resumeAdjusted': d.resumeAdjusted,
+        'ranges': d.ranges
+            .map((r) => {
+                  'start': r.start,
+                  'end': r.end,
+                  'target': r.target,
+                  'isTail': r.isTail,
+                })
+            .toList(),
+        'chunks': d.chunks
+            .map((c) => {'d': c.d, 'n': c.n, 'ad': c.ad})
+            .toList(),
+        'cuts': d.cuts
+            .map((c) => {'start': c.start, 'end': c.end, 'segments': c.segments})
+            .toList(),
+      };
+
+  static AdDebugSnapshot decodeAdDebug(Map<String, dynamic> m) =>
+      AdDebugSnapshot(
+        title: (m['title'] ?? '').toString(),
+        siteName: (m['siteName'] ?? '').toString(),
+        sourceName: (m['sourceName'] ?? '').toString(),
+        url: (m['url'] ?? '').toString(),
+        playUrl: (m['playUrl'] ?? '').toString(),
+        proxy: m['proxy'] == true,
+        duration: (m['duration'] as num?)?.toDouble() ?? 0.0,
+        sourceDuration: (m['sourceDuration'] as num?)?.toDouble() ?? 0.0,
+        mode: (m['mode'] ?? 'cut').toString(),
+        wantCut: m['wantCut'] == true,
+        cut: m['cut'] == true,
+        removed: (m['removed'] as num?)?.toDouble() ?? 0.0,
+        resumeAt: (m['resumeAt'] as num?)?.toDouble() ?? 0.0,
+        resumeAdjusted: m['resumeAdjusted'] == true,
+        ranges: ((m['ranges'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) {
+              final rm = Map<String, dynamic>.from(e);
+              return AdRange(
+                start: (rm['start'] as num?)?.toDouble() ?? 0.0,
+                end: (rm['end'] as num?)?.toDouble() ?? 0.0,
+                target: (rm['target'] as num?)?.toDouble() ?? 0.0,
+                isTail: rm['isTail'] == true,
+              );
+            })
+            .toList(),
+        chunks: ((m['chunks'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) {
+              final cm = Map<String, dynamic>.from(e);
+              return AdChunkInfo(
+                d: (cm['d'] as num?)?.toDouble() ?? 0.0,
+                n: (cm['n'] as num?)?.toInt() ?? 0,
+                ad: cm['ad'] == true,
+              );
+            })
+            .toList(),
+        cuts: ((m['cuts'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) {
+              final cm = Map<String, dynamic>.from(e);
+              return AdCutRange(
+                (cm['start'] as num?)?.toDouble() ?? 0.0,
+                (cm['end'] as num?)?.toDouble() ?? 0.0,
+                segments: (cm['segments'] as num?)?.toInt() ?? 0,
+              );
+            })
+            .toList(),
+      );
+
   static Map<String, dynamic> encodeState(AppState st) => {
         'version': st.version,
         'playerOpen': st.playerOpen,
@@ -160,6 +243,11 @@ class OverlayBridgeCodec {
         'currentSourceIdx': st.currentSourceIdx,
         'currentEpIdx': st.currentEpIdx,
         'position': st.mpv.position,
+        'duration': st.mpv.duration,
+        'adDebugVisible': st.adDebugVisible,
+        'adHitIndex': st.adHitIndex,
+        'adSkipLocked': st.adSkipLocked,
+        if (st.adDebug != null) 'adDebug': encodeAdDebug(st.adDebug!),
         'currentAudioId': st.currentAudioId,
         'autoNextEnabled': st.autoNextEnabled,
         'autoSwitchSourceEnabled': st.autoSwitchSourceEnabled,
@@ -392,7 +480,15 @@ class OverlayBridgeCodec {
       currentEpIdx: (m['currentEpIdx'] as num?)?.toInt() ?? 0,
       mpv: MpvStateSnapshot(
         position: (m['position'] as num?)?.toDouble() ?? 0.0,
+        duration: (m['duration'] as num?)?.toDouble() ?? 0.0,
       ),
+      adDebugVisible: m['adDebugVisible'] == true,
+      adHitIndex: (m['adHitIndex'] as num?)?.toInt() ?? -1,
+      adSkipLocked: m['adSkipLocked'] == true,
+      adDebug: m['adDebug'] is Map
+          ? decodeAdDebug(Map<String, dynamic>.from(m['adDebug'] as Map))
+          : null,
+      clearAdDebug: m['adDebug'] == null,
       currentAudioId: (m['currentAudioId'] ?? '').toString(),
       autoNextEnabled: m['autoNextEnabled'] != false,
       autoSwitchSourceEnabled: m['autoSwitchSourceEnabled'] != false,
@@ -823,6 +919,8 @@ class NativeModalBridge {
     required double width,
     required double height,
     required double dpr,
+    bool scrim = true,
+    String anchor = 'center',
   }) async {
     ensureBound();
     _completeClose();
@@ -843,6 +941,8 @@ class NativeModalBridge {
             'width': width,
             'height': height,
             'dpr': dpr,
+            'scrim': scrim,
+            'anchor': anchor,
           }) ??
           false;
       if (!shown) {

@@ -135,7 +135,7 @@ class AppState {
   final String? bossKeyError;
 
   const AppState({
-    this.version = '3.18.76',
+    this.version = '3.18.77',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -204,7 +204,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.76',
+      current: '3.18.77',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -3393,16 +3393,24 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       }
     }
 
-    final epTitle =
-        _activePlayItem(detail, state.currentSourceIdx, state.currentEpIdx)
-                ?.episode
-                .title ??
-            '';
+    final activePlay =
+        _activePlayItem(detail, state.currentSourceIdx, state.currentEpIdx);
+    final epTitle = activePlay?.episode.title ?? '';
+    final sourceName = activePlay?.source.sourceName ?? '';
+    final siteName = siteNameOf(state.playingSiteKey);
+    final vodName = detail?.vodName ?? '';
+    final dbgTitle = (vodName.isNotEmpty && epTitle.isNotEmpty)
+        ? '$vodName - $epTitle'
+        : '$vodName $epTitle'.trim();
     final dbg = AdDebugSnapshot(
-      title: '${detail?.vodName ?? ''} $epTitle'.trim(),
-      url: finalUrl,
+      title: dbgTitle,
+      siteName: siteName,
+      sourceName: sourceName,
+      url: hlsResult?.source ?? finalUrl,
+      playUrl: playUrl,
       proxy: proxyOk,
       duration: adTotalDur,
+      sourceDuration: hlsResult?.sourceDuration ?? adTotalDur,
       ranges: List<AdRange>.from(adRanges),
       chunks: hlsResult?.chunks ?? const [],
       mode: hlsResult?.mode ?? (state.adMode == 'cut' ? 'cut' : 'skip'),
@@ -3410,6 +3418,9 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       cut: hlsResult?.cut ?? false,
       cuts: hlsResult?.cuts ?? const [],
       removed: hlsResult?.removedSeconds ?? 0,
+      resumeAt: effectiveResume,
+      resumeAdjusted:
+          effectiveResume > 0 && (effectiveResume - resumeAt).abs() > 0.5,
     );
     state = state.copyWith(adDebug: dbg, adHitIndex: -1, adSkipLocked: false);
 
@@ -4676,6 +4687,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     required double width,
     required double height,
     required double dpr,
+    bool scrim = true,
+    String anchor = 'center',
   }) {
     return modalBridge.openModal(
       kind: kind,
@@ -4683,6 +4696,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       width: width,
       height: height,
       dpr: dpr,
+      scrim: scrim,
+      anchor: anchor,
     );
   }
 

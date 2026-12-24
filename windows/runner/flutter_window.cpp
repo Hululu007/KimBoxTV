@@ -40,7 +40,7 @@ bool FlutterWindow::OnCreate() {
   native_modal_host_ = std::make_unique<NativeModalHost>(
       GetHandle(), flutter_hwnd, project_, [this]() {
         if (native_mpv_host_ && native_modal_host_) {
-          native_mpv_host_->SyncZOrder(native_modal_host_->ScrimHwnd());
+          native_mpv_host_->SyncZOrder(native_modal_host_->ZOrderAnchorHwnd());
         }
       });
   native_modal_host_->AttachMainMessenger(messenger);
@@ -116,7 +116,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_ACTIVATE:
       if (LOWORD(wparam) != WA_INACTIVE && native_modal_host_ &&
-          native_modal_host_->IsVisible()) {
+          native_modal_host_->IsBlockingModal()) {
         HWND modal = native_modal_host_->ModalHwnd();
         if (modal && ::IsWindowVisible(modal)) {
           ::SetForegroundWindow(modal);

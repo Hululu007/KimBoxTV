@@ -24,8 +24,10 @@ class NativeModalHost {
   void DetachAndDispose();
 
   bool IsVisible() const { return modal_visible_; }
+  bool IsBlockingModal() const { return modal_visible_ && use_scrim_; }
   HWND ScrimHwnd() const { return scrim_hwnd_; }
   HWND ModalHwnd() const { return modal_hwnd_; }
+  HWND ZOrderAnchorHwnd() const { return use_scrim_ ? scrim_hwnd_ : modal_hwnd_; }
 
   void UpdateBounds(bool parent_hidden);
   void SetParentHidden(bool hidden);
@@ -86,6 +88,8 @@ class NativeModalHost {
   double modal_logical_w_ = 700.0;
   double modal_logical_h_ = 460.0;
   double dpr_ = 1.0;
+  bool use_scrim_ = true;
+  std::string anchor_ = "center";
 
   std::string last_state_json_;
   bool has_pending_open_ = false;

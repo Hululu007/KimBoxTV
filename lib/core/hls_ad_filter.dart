@@ -553,7 +553,7 @@ class HlsAdFilter {
 
       final chunk = idx < analysis.chunks.length ? analysis.chunks[idx] : null;
       if (safeToCut(chunk)) {
-        cuts.add(AdCutRange(_round2(start), _round2(acc)));
+        cuts.add(AdCutRange(_round2(start), _round2(acc), segments: segs));
         removed += dur;
         if (idx == 0) {
           for (var i = blk.a; i < blk.b; i++) {

@@ -98,6 +98,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   bool _barsVisible = true;
   bool _hideCursor = false;
   bool _modalOpen = false;
+  bool _adDebugPanelOpen = false;
+  int _adDebugSessionSeq = 0;
   bool _wasFullscreen = false;
   String? _lastModalHostBoundsSig;
   Timer? _barHideTimer;
@@ -152,6 +154,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
 
   @override
   void dispose() {
+    _adDebugSessionSeq++;
+    _adDebugPanelOpen = false;
     _barHideTimer?.cancel();
     _clockTimer?.cancel();
     _mpv.onNativeTap = null;
@@ -271,6 +275,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       _ctrl.showToast('正在获取选集信息，请稍候…', 1800);
       return;
     }
+    _adDebugSessionSeq++;
+    _adDebugPanelOpen = false;
     _modalOpen = true;
     _barHideTimer?.cancel();
     unawaited(_mpv.hideNativeTooltip());
@@ -322,6 +328,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
 
   Future<void> _openSettingsModal() async {
     if (_modalOpen || !mounted || !context.mounted) return;
+    _adDebugSessionSeq++;
+    _adDebugPanelOpen = false;
     _modalOpen = true;
     _barHideTimer?.cancel();
     unawaited(_mpv.hideNativeTooltip());
@@ -625,7 +633,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       unawaited(mpv.hideControls());
     }
 
-    if (_modalOpen && rootBox != null && rootBox.hasSize) {
+    final anyOverlayOpen = _modalOpen || _adDebugPanelOpen;
+    if (anyOverlayOpen && rootBox != null && rootBox.hasSize) {
       final rootOrigin = rootBox.localToGlobal(Offset.zero);
       final modalSig =
           '${rootOrigin.dx.round()},${rootOrigin.dy.round()},${rootBox.size.width.round()},${rootBox.size.height.round()},${dpr.toStringAsFixed(2)}';
@@ -633,8 +642,19 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         _lastModalHostBoundsSig = modalSig;
         unawaited(ctrl.modalBridge.updateHostBounds(dpr));
       }
-    } else if (!_modalOpen) {
+    } else if (!anyOverlayOpen) {
       _lastModalHostBoundsSig = null;
+    }
+
+    if (st.playerOpen && st.adDebugVisible && !_modalOpen) {
+      if (!_adDebugPanelOpen) {
+        _openAdDebugPanel(dpr);
+      }
+    } else if (_adDebugPanelOpen && !_modalOpen) {
+      _adDebugSessionSeq++;
+      _adDebugPanelOpen = false;
+      _lastModalHostBoundsSig = null;
+      unawaited(ctrl.closeNativeModal());
     }
 
     final stageBox = _stageKey.currentContext?.findRenderObject() as RenderBox?;
@@ -684,14 +704,31 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       toast.isNotEmpty ? MpvPlayerService.buildNativeToastAss(toast) : '',
     ));
 
-    if (st.adDebugVisible) {
-      unawaited(mpv.setNativeOsdOverlay(
-        3,
-        MpvPlayerService.buildNativeAdDebugAss(_composeAdDebugLines(st)),
-      ));
-    } else {
-      unawaited(mpv.setNativeOsdOverlay(3, ''));
-    }
+    // 广告调试面板现已改为原生浮层可交互/可复制卡片（overlay_main），清除旧版 ASS 字幕层。
+    unawaited(mpv.setNativeOsdOverlay(3, ''));
+  }
+
+  void _openAdDebugPanel(double dpr) {
+    final mySeq = ++_adDebugSessionSeq;
+    _adDebugPanelOpen = true;
+    _lastModalHostBoundsSig = null;
+    unawaited(_ctrl
+        .openNativeModal(
+          'adDebug',
+          width: 450,
+          height: 360,
+          dpr: dpr,
+          scrim: false,
+          anchor: 'topLeft',
+        )
+        .whenComplete(() {
+      if (!mounted || mySeq != _adDebugSessionSeq) return;
+      _adDebugPanelOpen = false;
+      _lastModalHostBoundsSig = null;
+      if (!_modalOpen && ref.read(appControllerProvider).adDebugVisible) {
+        _ctrl.toggleAdDebug(false);
+      }
+    }));
   }
 
   ({String topLeft, String topRight, String bottomLeft, String bottomRight})
@@ -754,64 +791,5 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       bottomLeft: timeStr,
       bottomRight: brParts,
     );
-  }
-
-  List<String> _composeAdDebugLines(AppState st) {
-    final meta = st.mpvMeta;
-    final hw = (meta.hwdecCurrent.isNotEmpty && meta.hwdecCurrent != 'no')
-        ? meta.hwdecCurrent
-        : '软解（CPU）';
-    final sizeStr = (meta.width > 0 && meta.height > 0)
-        ? '${meta.width}x${meta.height}'
-        : '未加载';
-    final lines = <String>[
-      '🐞 广告调试（再按 D 关闭）',
-      meta.running
-          ? '渲染 ${meta.renderBackendLabel} ｜ 解码 $hw ｜ $sizeStr ｜ 丢帧 ${meta.dropped}'
-          : '渲染 ${meta.renderBackendLabel} ｜ 尚未播放',
-    ];
-    final d = st.adDebug;
-    if (d == null) {
-      lines.add('（尚未播放）');
-      return lines;
-    }
-    if (d.title.isNotEmpty) lines.add('剧集 ${d.title}');
-    final modeDesc = d.cut
-        ? '剪辑：剔除 ${d.cuts.length} 段 / ${d.removed.round()}s'
-        : (!d.proxy
-            ? '直连播放（未做广告处理）'
-            : (d.wantCut ? '未改动列表（无广告）' : '跳过：播到自动跳走'));
-    lines.add(
-        '方式 $modeDesc ｜ 片长 ${d.duration > 0 ? AppController.fmtAd(d.duration) : '--'}');
-    if (d.ranges.isNotEmpty) {
-      for (var i = 0; i < d.ranges.length; i++) {
-        final r = d.ranges[i];
-        lines.add(
-            '#${i + 1} ${AppController.fmtAd(r.start)}-${AppController.fmtAd(r.end)} -> ${r.isTail ? '结尾' : AppController.fmtAd(r.target)}');
-      }
-    } else if (d.cut) {
-      for (var i = 0; i < d.cuts.length; i++) {
-        final c = d.cuts[i];
-        lines.add(
-            '#${i + 1} 已删 ${AppController.fmtAd(c.start)}-${AppController.fmtAd(c.end)} (${(c.end - c.start).toStringAsFixed(1)}s)');
-      }
-    } else {
-      lines.add('未检测到广告区间');
-    }
-    if (d.chunks.isNotEmpty) {
-      final summary = List.generate(d.chunks.length, (i) {
-        final c = d.chunks[i];
-        return '$i:${c.d.toStringAsFixed(0)}s/${c.n}${c.ad ? '★' : ''}';
-      }).take(14).join('  ');
-      lines.add('分块 $summary${d.chunks.length > 14 ? ' ...' : ''}');
-    }
-    var foot = d.cut ? '剪辑模式：列表已无广告' : '不在广告区间';
-    if (st.adHitIndex >= 0 && st.adHitIndex < d.ranges.length) {
-      foot =
-          '命中 #${st.adHitIndex + 1} -> ${AppController.fmtAd(d.ranges[st.adHitIndex].target)}';
-    }
-    if (st.adSkipLocked) foot += '（等待跳转生效）';
-    lines.add('${AppController.fmtAd(st.mpv.position)} · $foot');
-    return lines;
   }
 }

@@ -7,6 +7,7 @@ import 'core/modal_actions.dart';
 import 'core/models.dart';
 import 'core/overlay_bridge.dart';
 import 'ui/theme.dart';
+import 'ui/widgets/ad_debug_card.dart';
 import 'ui/widgets/common_widgets.dart';
 import 'ui/widgets/player_settings_dialog.dart';
 import 'ui/widgets/update_dialog.dart';
@@ -121,15 +122,17 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
   }
 
   void _scheduleMeasureResize() {
-    if (_kind != 'settings' && _kind != 'update') return;
+    if (_kind != 'settings' && _kind != 'update' && _kind != 'adDebug') return;
     final session = _sessionId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || session != _sessionId) return;
       final ctx = _measureKey.currentContext;
       final box = ctx?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) return;
-      final w = _kind == 'update' ? 520.0 : 700.0;
-      final h = box.size.height.clamp(220.0, 720.0);
+      final w = _kind == 'update'
+          ? 520.0
+          : (_kind == 'adDebug' ? 450.0 : 700.0);
+      final h = box.size.height.clamp(200.0, 680.0);
       final proxy = ref.read(overlayProxyProvider.notifier);
       if (!_modalReadySent) {
         _modalReadySent = true;
@@ -171,6 +174,10 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
       return KeyEventResult.handled;
     }
     if (_kind == 'settings' && event.logicalKey == LogicalKeyboardKey.keyS) {
+      _dismiss();
+      return KeyEventResult.handled;
+    }
+    if (_kind == 'adDebug' && event.logicalKey == LogicalKeyboardKey.keyD) {
       _dismiss();
       return KeyEventResult.handled;
     }
@@ -220,6 +227,31 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
             key: ValueKey('update_$_sessionId'),
             embeddedInWindow: true,
             onClose: _dismiss,
+          ),
+        ),
+      );
+      _scheduleMeasureResize();
+    } else if (_kind == 'adDebug') {
+      content = OverflowBox(
+        minWidth: 0,
+        maxWidth: 450,
+        minHeight: 0,
+        maxHeight: 680,
+        alignment: Alignment.topLeft,
+        child: NotificationListener<SizeChangedLayoutNotification>(
+          onNotification: (_) {
+            _scheduleMeasureResize();
+            return true;
+          },
+          child: SizeChangedLayoutNotifier(
+            child: SizedBox(
+              key: _measureKey,
+              width: 450,
+              child: AdDebugCard(
+                key: ValueKey('adDebug_$_sessionId'),
+                onClose: _dismiss,
+              ),
+            ),
           ),
         ),
       );

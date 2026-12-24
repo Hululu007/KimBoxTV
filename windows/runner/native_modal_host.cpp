@@ -33,6 +33,19 @@ bool GetStringArgModal(const flutter::EncodableMap* args,
   return false;
 }
 
+bool GetBoolArgModal(const flutter::EncodableMap* args,
+                     const char* key,
+                     bool* out) {
+  if (!args || !out) return false;
+  auto it = args->find(flutter::EncodableValue(key));
+  if (it == args->end()) return false;
+  if (const auto* b = std::get_if<bool>(&it->second)) {
+    *out = *b;
+    return true;
+  }
+  return false;
+}
+
 bool GetDoubleArgModal(const flutter::EncodableMap* args,
                        const char* key,
                        double* out) {
@@ -262,8 +275,14 @@ void NativeModalHost::ApplyModalBounds(bool show_now) {
       std::clamp(static_cast<int>(std::lround(modal_logical_w_ * scale)), 240, max_w);
   const int mh =
       std::clamp(static_cast<int>(std::lround(modal_logical_h_ * scale)), 200, max_h);
-  const int mx = tl.x + (host_w - mw) / 2;
-  const int my = tl.y + (host_h - mh) / 2;
+  int mx = tl.x + (host_w - mw) / 2;
+  int my = tl.y + (host_h - mh) / 2;
+  if (anchor_ == "topLeft") {
+    const int margin_x = static_cast<int>(std::lround(16.0 * scale));
+    const int margin_y = static_cast<int>(std::lround(52.0 * scale));
+    mx = std::clamp(tl.x + margin_x, tl.x, std::max(tl.x, tl.x + host_w - mw));
+    my = std::clamp(tl.y + margin_y, tl.y, std::max(tl.y, tl.y + host_h - mh));
+  }
 
   const RECT scrim_rect{tl.x, tl.y, tl.x + host_w, tl.y + host_h};
   const RECT modal_rect{mx, my, mx + mw, my + mh};
@@ -274,8 +293,9 @@ void NativeModalHost::ApplyModalBounds(bool show_now) {
       modal_hwnd_ != nullptr && ::IsWindowVisible(modal_hwnd_) != FALSE;
 
   if (show_now) {
-    if (has_applied_bounds_ && applied_shown_ && scrim_vis && modal_vis &&
-        ::EqualRect(&last_scrim_rect_, &scrim_rect) &&
+    const bool scrim_ok = use_scrim_ ? scrim_vis : !scrim_vis;
+    if (has_applied_bounds_ && applied_shown_ && scrim_ok && modal_vis &&
+        (!use_scrim_ || ::EqualRect(&last_scrim_rect_, &scrim_rect)) &&
         ::EqualRect(&last_modal_rect_, &modal_rect)) {
       return;
     }
@@ -290,11 +310,17 @@ void NativeModalHost::ApplyModalBounds(bool show_now) {
     const bool scrim_rect_changed =
         !has_applied_bounds_ || !::EqualRect(&last_scrim_rect_, &scrim_rect);
 
-    EnsureScrimWindow();
+    if (use_scrim_) {
+      EnsureScrimWindow();
+    } else if (scrim_hwnd_ && scrim_vis) {
+      ::ShowWindow(scrim_hwnd_, SW_HIDE);
+    }
 
     if (modal_hwnd_) {
       if (revealing) {
-        ::SetWindowPos(modal_hwnd_, HWND_TOP, mx, my, mw, mh, SWP_SHOWWINDOW);
+        UINT show_flags = SWP_SHOWWINDOW;
+        if (!use_scrim_) show_flags |= SWP_NOACTIVATE;
+        ::SetWindowPos(modal_hwnd_, HWND_TOP, mx, my, mw, mh, show_flags);
       } else if (modal_rect_changed) {
         ::SetWindowPos(
             modal_hwnd_, nullptr, mx, my, mw, mh,
@@ -316,7 +342,7 @@ void NativeModalHost::ApplyModalBounds(bool show_now) {
         }
       }
       ApplyRoundedCorners(mw, mh);
-      if (revealing) {
+      if (revealing && use_scrim_) {
         ::SetForegroundWindow(modal_hwnd_);
         if (overlay_controller_ && overlay_controller_->view()) {
           ::SetFocus(overlay_controller_->view()->GetNativeWindow());
@@ -324,7 +350,8 @@ void NativeModalHost::ApplyModalBounds(bool show_now) {
       }
     }
 
-    if (scrim_hwnd_ && (!scrim_vis || scrim_rect_changed || revealing)) {
+    if (use_scrim_ && scrim_hwnd_ &&
+        (!scrim_vis || scrim_rect_changed || revealing)) {
       HWND insert_after = modal_hwnd_ ? modal_hwnd_ : HWND_TOP;
       UINT flags = SWP_NOACTIVATE;
       if (!scrim_vis) flags |= SWP_SHOWWINDOW;
@@ -332,7 +359,8 @@ void NativeModalHost::ApplyModalBounds(bool show_now) {
                      flags);
     }
 
-    if ((revealing || !scrim_vis) && on_zorder_changed_) {
+    if ((revealing || (use_scrim_ && !scrim_vis) || (!use_scrim_ && scrim_vis)) &&
+        on_zorder_changed_) {
       on_zorder_changed_();
     }
   } else {
@@ -466,9 +494,13 @@ void NativeModalHost::HandleMainCall(
 
   if (method == "openModal") {
     std::string kind, payload_json;
+    std::string anchor = "center";
+    bool scrim = true;
     double w = 700.0, h = 460.0, dpr = 1.0;
     GetStringArgModal(args, "kind", &kind);
     GetStringArgModal(args, "payloadJson", &payload_json);
+    GetStringArgModal(args, "anchor", &anchor);
+    GetBoolArgModal(args, "scrim", &scrim);
     GetDoubleArgModal(args, "width", &w);
     GetDoubleArgModal(args, "height", &h);
     GetDoubleArgModal(args, "dpr", &dpr);
@@ -476,12 +508,18 @@ void NativeModalHost::HandleMainCall(
     modal_logical_w_ = std::max(240.0, w);
     modal_logical_h_ = std::max(200.0, h);
     dpr_ = std::max(1.0, dpr);
+    use_scrim_ = scrim;
+    anchor_ = anchor.empty() ? "center" : anchor;
 
     const int init_w = static_cast<int>(std::lround(modal_logical_w_ * dpr_));
     const int init_h = static_cast<int>(std::lround(modal_logical_h_ * dpr_));
-    if (!EnsureScrimWindow() || !EnsureOverlayCreated(init_w, init_h)) {
+    if ((use_scrim_ && !EnsureScrimWindow()) ||
+        !EnsureOverlayCreated(init_w, init_h)) {
       result->Success(flutter::EncodableValue(false));
       return;
+    }
+    if (!use_scrim_ && scrim_hwnd_ && ::IsWindowVisible(scrim_hwnd_)) {
+      ::ShowWindow(scrim_hwnd_, SW_HIDE);
     }
 
     pending_kind_ = kind;
