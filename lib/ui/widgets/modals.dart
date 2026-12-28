@@ -475,6 +475,15 @@ class _ConfigManagerDialogState extends ConsumerState<_ConfigManagerDialog> {
                   ),
                   const Spacer(),
                   KimButton(
+                    label: '🎮 遥控/手柄说明',
+                    variant: KimButtonVariant.ghost,
+                    fontSize: 13,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 6),
+                    onPressed: () => showRemoteControlHelpDialog(context),
+                  ),
+                  const SizedBox(width: 8),
+                  KimButton(
                     label: '＋ 添加',
                     variant: KimButtonVariant.ghost,
                     fontSize: 13,
@@ -1449,6 +1458,185 @@ class _FilterKeywordChipState extends State<_FilterKeywordChip> {
       ),
     );
   }
+}
+
+/* ==================== 遥控器与手柄操作说明 ==================== */
+
+Future<void> showRemoteControlHelpDialog(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.72),
+    builder: (ctx) => FocusScope(
+      autofocus: true,
+      child: Dialog(
+        backgroundColor: KimTheme.toolbarBg,
+        surfaceTintColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(24),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: KimTheme.border),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720, maxHeight: 620),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.sports_esports_rounded,
+                      size: 20,
+                      color: KimTheme.cyan,
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      '遥控器与手柄操作说明',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    const Spacer(),
+                    KimButton(
+                      label: '关闭',
+                      variant: KimButtonVariant.ghost,
+                      fontSize: 13,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      onPressed: () => Navigator.of(ctx).maybePop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  '兼容蓝牙/2.4G 遥控器与 Xbox/XInput 手柄；按下方向键或摇杆自动亮起焦点框，动鼠标自动隐藏；仅前台窗口响应手柄，后台玩游戏不误触。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: KimTheme.textMuted,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildRemoteHelpSection(
+                          title: '🏠 全局浏览与搜索',
+                          rows: const [
+                            ('方向键 / 左摇杆', '移动焦点并自动滚动居中（支持分类、筛选、海报、详情、选集与各类弹窗）'),
+                            ('确认 / A', '打开影片详情、选集播放或触发当前高亮按钮'),
+                            ('返回 / B / Esc', '关闭弹窗；首页下退出搜索结果或平滑回到顶部'),
+                            ('搜索框按确认', '呼出首拼虚拟键盘（左 6×6 字母数字，右实时首拼联想；手柄 X 退格、Y 清空、Start 搜索）'),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        _buildRemoteHelpSection(
+                          title: '🎬 播放页直觉播控（窗口 & 全屏）',
+                          rows: const [
+                            ('点开即全屏', '遥控器/手柄点开视频自动全屏播放；鼠标点开保持窗口'),
+                            ('← / →', '快退 / 快进 10 秒（长按连续快进退）'),
+                            ('确认 / A', '暂停 / 继续播放'),
+                            ('↑', '一键切换全屏 / 窗口'),
+                            ('↓', '立即唤醒并进入底部控制条按钮导航'),
+                            ('返回 / B', '先退出全屏，再按退出播放返回首页'),
+                            ('音量调节', '手柄右摇杆（上下）或直接使用遥控器自带音量键'),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        _buildRemoteHelpSection(
+                          title: '🎛️ 底部控制条导航（播放中按「↓」进入）',
+                          rows: const [
+                            ('← / →', '按从左到右顺序依次切换控制条内全部按钮并显示提示'),
+                            ('确认 / A', '触发高亮按钮（聚焦「倍速」按确认循环切换 0.5x ~ 2.0x）'),
+                            ('↑ / 返回 / B', '退出控制条导航，回到直觉播控'),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        _buildRemoteHelpSection(
+                          title: '🎮 Xbox / XInput 手柄一键直达（播放中随时生效）',
+                          rows: const [
+                            ('X / 遥控器菜单键', '打开 / 关闭选集弹窗'),
+                            ('Y', '打开 / 关闭播放设置弹窗'),
+                            ('LB / RB', '上一集 / 下一集'),
+                            ('LT / RT', '快退 / 快进 30 秒'),
+                            ('Start', '一键切换全屏 / 窗口'),
+                            ('Back / View', '开关右上角 OSD 信息与时间'),
+                            ('右摇杆上下', '调节播放器音量'),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Widget _buildRemoteHelpSection({
+  required String title,
+  required List<(String, String)> rows,
+}) {
+  return Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: KimTheme.cardBg,
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: KimTheme.border),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: KimTheme.cyanLight,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ...rows.map(
+          (r) => Padding(
+            padding: const EdgeInsets.only(bottom: 5),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 138,
+                  child: Text(
+                    r.$1,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: KimTheme.text,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    r.$2,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: KimTheme.textMuted,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /* ==================== 备份与还原面板 ==================== */
