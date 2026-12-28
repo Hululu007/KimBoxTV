@@ -152,7 +152,12 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     _mpv.onControlAction = _handleControlAction;
     RemoteInputService.instance.pushHandler(_handleRemoteAction);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _playerFocus.requestFocus();
+      if (!mounted) return;
+      _playerFocus.requestFocus();
+      if (RemoteInputService.instance.tvFocusActive.value &&
+          !ref.read(appControllerProvider).isFullscreen) {
+        unawaited(_ctrl.setFullscreen(true));
+      }
     });
   }
 
@@ -429,7 +434,9 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       return true;
     }
     if (action == RemoteAction.up) {
-      _showBars();
+      if (!isRepeat) {
+        _ctrl.toggleFullscreen();
+      }
       return true;
     }
     if (action == RemoteAction.confirm && !isRepeat) {
