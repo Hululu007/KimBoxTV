@@ -1477,9 +1477,9 @@ Future<void> showRemoteControlHelpDialog(BuildContext context) {
           side: const BorderSide(color: KimTheme.border),
         ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720, maxHeight: 620),
+          constraints: const BoxConstraints(maxWidth: 1060, maxHeight: 680),
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1497,7 +1497,19 @@ Future<void> showRemoteControlHelpDialog(BuildContext context) {
                       style:
                           TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        '兼容蓝牙/2.4G 遥控器与 Xbox/XInput 手柄 · 按方向键自动亮框、动鼠标自动隐藏 · 仅前台响应不误触',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: KimTheme.textMuted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     KimButton(
                       label: '关闭',
                       variant: KimButtonVariant.ghost,
@@ -1508,66 +1520,83 @@ Future<void> showRemoteControlHelpDialog(BuildContext context) {
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                const Text(
-                  '兼容蓝牙/2.4G 遥控器与 Xbox/XInput 手柄；按下方向键或摇杆自动亮起焦点框，动鼠标自动隐藏；仅前台窗口响应手柄，后台玩游戏不误触。',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: KimTheme.textMuted,
-                    height: 1.5,
-                  ),
-                ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Flexible(
                   child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _buildRemoteHelpSection(
-                          title: '🏠 全局浏览与搜索',
-                          rows: const [
-                            ('方向键 / 左摇杆', '移动焦点并自动滚动居中（支持分类、筛选、海报、详情、选集与各类弹窗）'),
-                            ('确认 / A', '打开影片详情、选集播放或触发当前高亮按钮'),
-                            ('返回 / B / Esc', '关闭弹窗；首页下退出搜索结果或平滑回到顶部'),
-                            ('搜索框按确认', '呼出首拼虚拟键盘（左 6×6 字母数字，右实时首拼联想；手柄 X 退格、Y 清空、Start 搜索）'),
+                    child: LayoutBuilder(
+                      builder: (_, constraints) {
+                        final leftCol = Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildRemoteHelpSection(
+                              title: '🏠 全局浏览与搜索',
+                              rows: const [
+                                ('方向键 / 左摇杆', '移动焦点并自动滚动居中（分类/筛选/海报/详情/弹窗）'),
+                                ('确认 / A', '打开详情、选集播放或触发当前高亮按钮'),
+                                ('返回 / B / Esc', '关闭弹窗；首页退出搜索或回到顶部'),
+                                ('搜索框按确认', '呼出首拼虚拟键盘（右栏实时联想；X 退格 / Y 清空 / Start 搜索）'),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            _buildRemoteHelpSection(
+                              title: '🎬 播放页直觉播控（窗口 & 全屏）',
+                              rows: const [
+                                ('点开即全屏', '遥控器/手柄点开自动全屏；鼠标点开保持窗口'),
+                                ('← / →', '快退 / 快进 10 秒（长按连续快进退）'),
+                                ('确认 / A', '暂停 / 继续播放'),
+                                ('↑', '一键切换全屏 / 窗口'),
+                                ('↓', '立即唤醒并进入底部控制条按钮导航'),
+                                ('返回 / B', '先退出全屏，再按退出播放返回首页'),
+                                ('音量调节', '手柄右摇杆（上下）或遥控器自带音量键'),
+                              ],
+                            ),
                           ],
-                        ),
-                        const SizedBox(height: 10),
-                        _buildRemoteHelpSection(
-                          title: '🎬 播放页直觉播控（窗口 & 全屏）',
-                          rows: const [
-                            ('点开即全屏', '遥控器/手柄点开视频自动全屏播放；鼠标点开保持窗口'),
-                            ('← / →', '快退 / 快进 10 秒（长按连续快进退）'),
-                            ('确认 / A', '暂停 / 继续播放'),
-                            ('↑', '一键切换全屏 / 窗口'),
-                            ('↓', '立即唤醒并进入底部控制条按钮导航'),
-                            ('返回 / B', '先退出全屏，再按退出播放返回首页'),
-                            ('音量调节', '手柄右摇杆（上下）或直接使用遥控器自带音量键'),
+                        );
+                        final rightCol = Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildRemoteHelpSection(
+                              title: '🎛️ 底部控制条导航（播放中按「↓」进入）',
+                              rows: const [
+                                ('← / →', '按从左到右顺序依次切换控制条全部按钮'),
+                                ('确认 / A', '触发高亮按钮（聚焦「倍速」循环切换 0.5x ~ 2.0x）'),
+                                ('↑ / 返回 / B', '退出控制条导航，回到直觉播控'),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            _buildRemoteHelpSection(
+                              title: '🎮 Xbox / XInput 手柄一键直达（播放中随时生效）',
+                              rows: const [
+                                ('X / 菜单键', '打开 / 关闭选集弹窗'),
+                                ('Y', '打开 / 关闭播放设置弹窗'),
+                                ('LB / RB', '上一集 / 下一集'),
+                                ('LT / RT', '快退 / 快进 30 秒'),
+                                ('Start', '一键切换全屏 / 窗口'),
+                                ('Back / View', '开关右上角 OSD 信息与时间'),
+                                ('右摇杆上下', '调节播放器音量'),
+                              ],
+                            ),
                           ],
-                        ),
-                        const SizedBox(height: 10),
-                        _buildRemoteHelpSection(
-                          title: '🎛️ 底部控制条导航（播放中按「↓」进入）',
-                          rows: const [
-                            ('← / →', '按从左到右顺序依次切换控制条内全部按钮并显示提示'),
-                            ('确认 / A', '触发高亮按钮（聚焦「倍速」按确认循环切换 0.5x ~ 2.0x）'),
-                            ('↑ / 返回 / B', '退出控制条导航，回到直觉播控'),
+                        );
+                        if (constraints.maxWidth >= 760) {
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: leftCol),
+                              const SizedBox(width: 12),
+                              Expanded(child: rightCol),
+                            ],
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            leftCol,
+                            const SizedBox(height: 10),
+                            rightCol,
                           ],
-                        ),
-                        const SizedBox(height: 10),
-                        _buildRemoteHelpSection(
-                          title: '🎮 Xbox / XInput 手柄一键直达（播放中随时生效）',
-                          rows: const [
-                            ('X / 遥控器菜单键', '打开 / 关闭选集弹窗'),
-                            ('Y', '打开 / 关闭播放设置弹窗'),
-                            ('LB / RB', '上一集 / 下一集'),
-                            ('LT / RT', '快退 / 快进 30 秒'),
-                            ('Start', '一键切换全屏 / 窗口'),
-                            ('Back / View', '开关右上角 OSD 信息与时间'),
-                            ('右摇杆上下', '调节播放器音量'),
-                          ],
-                        ),
-                      ],
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -1585,7 +1614,7 @@ Widget _buildRemoteHelpSection({
   required List<(String, String)> rows,
 }) {
   return Container(
-    padding: const EdgeInsets.all(12),
+    padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
     decoration: BoxDecoration(
       color: KimTheme.cardBg,
       borderRadius: BorderRadius.circular(8),
@@ -1597,24 +1626,24 @@ Widget _buildRemoteHelpSection({
         Text(
           title,
           style: const TextStyle(
-            fontSize: 13.5,
+            fontSize: 13,
             fontWeight: FontWeight.w700,
             color: KimTheme.cyanLight,
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         ...rows.map(
           (r) => Padding(
-            padding: const EdgeInsets.only(bottom: 5),
+            padding: const EdgeInsets.only(bottom: 4),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  width: 138,
+                  width: 112,
                   child: Text(
                     r.$1,
                     style: const TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: KimTheme.text,
                     ),
@@ -1624,9 +1653,9 @@ Widget _buildRemoteHelpSection({
                   child: Text(
                     r.$2,
                     style: const TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 12,
                       color: KimTheme.textMuted,
-                      height: 1.4,
+                      height: 1.35,
                     ),
                   ),
                 ),
