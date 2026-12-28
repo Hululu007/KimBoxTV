@@ -5,6 +5,28 @@
 
 ---
 
+## v3.18.78
+- **版本**：`3.18.78`
+- **日期**：`2026-12-28`
+- **标题**：全面兼容蓝牙/2.4G 遥控器与 Xbox/XInput 手柄无鼠标操作
+- **背景**：用户将电脑接入电视后希望摆脱鼠标，直接通过蓝牙/2.4G 遥控器或游戏手柄在客厅完成选片、换源、选集与视频播控；此前仅播放页具备基础桌面键盘快捷键，首页与各弹窗缺少焦点导航与手柄输入支持，且原生播放控制栏与 Overlay 弹窗窗口尚未接入遥控器焦点。
+- **改动**：
+  - **Windows 原生 XInput 手柄与 `WM_APPCOMMAND` 遥控器输入层（`windows/runner/remote_input_channel.*`、`flutter_window.*`、`native_modal_host.*`、`CMakeLists.txt`）**：
+    - 动态加载 `xinput1_4.dll` / `xinput9_1_0.dll`（零额外静态依赖），以 16ms 轮询 4 路手柄十字键、左/右摇杆（含防漂移死区与 380ms/110ms 长按连发）、A/B/X/Y/LB/RB/LT/RT/Start/Back 按键，并内置前台进程窗口守卫（后台玩游戏绝不误触）。
+    - 拦截 `WM_APPCOMMAND`（返回、播放/暂停、上/下一曲、快进/快退），并根据 Overlay 模态窗是否激活自动在主 Flutter 引擎与 Overlay 引擎间智能路由。
+  - **原生底部播放控制栏焦点导航（`windows/runner/native_controls_overlay.*`、`native_mpv_host.cpp`、`lib/core/mpv_player_service.dart`）**：
+    - 为 `NativeControlsOverlay` 增加 `focused_id_` 亮青色外发光焦点框、自动 Tooltip 展示与 `FocusEnter / FocusMove / FocusActivate / FocusClear` 接口；通过遥控器/手柄激活倍速按钮时自动循环切换 `0.5x ~ 2.0x` 倍速，鼠标移动时自动清除焦点环。
+  - **统一输入服务、无感键鼠切换与全界面焦点适配（`lib/core/remote_input_service.dart`、`lib/ui/widgets/kim_focusable.dart`、`main.dart`、`overlay_main.dart`、`common_widgets.dart`、`home_view.dart`、`vod_detail_dialog.dart`、`player_settings_dialog.dart`、`modals.dart`）**：
+    - 实现键鼠无感切换：按下方向键、遥控器或手柄时自动亮起 `KimTheme.cyan` 焦点框并平滑滚动居中，真实鼠标移动（>4px）或点击时自动隐藏，零桌面视觉干扰。
+    - 全面适配 `KimButton`、`KimDropdown`、首页分类/筛选/海报网格（获焦 1.03x 微缩放）/搜索防困与热词历史点选、详情跨站换源/线路/剧集网格、播放设置复选框及次级弹窗。
+  - **播放页「直觉播控 ↔ 底部控制栏导航」双态交互（`lib/ui/player_view.dart`）**：
+    - 控制栏隐藏时左右快进退 10 秒、上下调音量 ±5%、确认/A 暂停并亮起控制栏；亮起后再按下键进入底部按钮焦点导航（左右切换、确认触发、上键或返回退出焦点）；手柄 `X`（选集）、`Y`（设置）、`LB/RB`（上下集）、`LT/RT`（快退/进 30 秒）、`Start`（全屏）、`View`（OSD）、右摇杆（音量）随时一键直达。
+  - 同步递增版本号至 `3.18.78`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
+- **验证**：新增 `test/remote_input_service_test.dart` 覆盖键鼠无感切换、栈式事件拦截、遥控器键码识别及 `KimFocusable` 确认激活与方向空间导航，运行 `flutter analyze --no-fatal-infos`、`flutter test` 全部通过，并完成 Windows Release 构建。
+- **已知边界 / 回滚方式**：当前手柄原生支持 XInput 标准（Xbox / 8BitDo X 模式及绝大多数 PC 手柄），非 XInput 的纯 DirectInput 手柄暂未内置映射；文字搜索输入仍需实体键盘或语音遥控器（搜索建议与历史词支持纯遥控点选）；回退本提交即可恢复。
+
+---
+
 ## v3.18.77
 - **版本**：`3.18.77`
 - **日期**：`2026-12-24`

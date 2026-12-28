@@ -14,6 +14,7 @@ add_executable(${BINARY_NAME} WIN32
   "native_modal_host.cpp"
   "native_mpv_host.cpp"
   "process_job.cpp"
+  "remote_input_channel.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "window_fullscreen.cpp"

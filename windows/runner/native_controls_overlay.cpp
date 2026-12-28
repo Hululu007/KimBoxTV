@@ -481,6 +481,7 @@ void NativeControlsOverlay::Hide() {
   visible_ = false;
   tracking_leave_ = false;
   hovered_id_ = ControlId::kNone;
+  focused_id_ = ControlId::kNone;
   pressed_id_ = ControlId::kNone;
   dragging_id_ = ControlId::kNone;
   CancelTooltipTimer();
@@ -716,6 +717,10 @@ void NativeControlsOverlay::ShowTooltipNow(ControlId id, int mouse_x) {
 void NativeControlsOverlay::UpdateHover(int x, int y) {
   last_mouse_x_ = x;
   last_mouse_y_ = y;
+  if (focused_id_ != ControlId::kNone) {
+    focused_id_ = ControlId::kNone;
+    dirty_ = true;
+  }
 
   if (dragging_id_ != ControlId::kNone) {
     drag_pct_ = SliderPctFromX(dragging_id_, x);
@@ -742,6 +747,88 @@ void NativeControlsOverlay::UpdateHover(int x, int y) {
     Render();
   } else if (next == ControlId::kSeekSlider && tooltip_shown_) {
     ShowTooltipNow(ControlId::kSeekSlider, x);
+  }
+}
+
+bool NativeControlsOverlay::FocusEnter(ControlId preferred) {
+  if (disposed_ || !visible_ || items_.empty()) return false;
+  auto is_focusable = [](const HitItem& it) {
+    return it.enabled && it.id != ControlId::kSeekSlider &&
+           it.id != ControlId::kVolumeSlider && it.id != ControlId::kNone;
+  };
+  ControlId target = ControlId::kNone;
+  if (const HitItem* pref = FindItem(preferred); pref && is_focusable(*pref)) {
+    target = pref->id;
+  } else {
+    for (const auto& it : items_) {
+      if (is_focusable(it)) {
+        target = it.id;
+        break;
+      }
+    }
+  }
+  if (target == ControlId::kNone) return false;
+  focused_id_ = target;
+  if (const HitItem* f = FindItem(focused_id_)) {
+    ShowTooltipNow(focused_id_, (f->rc.left + f->rc.right) / 2);
+  }
+  Render();
+  return true;
+}
+
+bool NativeControlsOverlay::FocusMove(int delta) {
+  if (disposed_ || !visible_ || items_.empty()) return false;
+  std::vector<ControlId> focusables;
+  focusables.reserve(items_.size());
+  for (const auto& it : items_) {
+    if (it.enabled && it.id != ControlId::kSeekSlider &&
+        it.id != ControlId::kVolumeSlider && it.id != ControlId::kNone) {
+      focusables.push_back(it.id);
+    }
+  }
+  if (focusables.empty()) return false;
+  int cur_idx = -1;
+  for (int i = 0; i < static_cast<int>(focusables.size()); ++i) {
+    if (focusables[static_cast<size_t>(i)] == focused_id_) {
+      cur_idx = i;
+      break;
+    }
+  }
+  const int n = static_cast<int>(focusables.size());
+  const int next_idx =
+      cur_idx < 0 ? 0 : ((cur_idx + delta) % n + n) % n;
+  focused_id_ = focusables[static_cast<size_t>(next_idx)];
+  if (const HitItem* f = FindItem(focused_id_)) {
+    ShowTooltipNow(focused_id_, (f->rc.left + f->rc.right) / 2);
+  }
+  Render();
+  return true;
+}
+
+bool NativeControlsOverlay::FocusActivate() {
+  if (disposed_ || !visible_ || focused_id_ == ControlId::kNone) return false;
+  const HitItem* f = FindItem(focused_id_);
+  if (!f || !f->enabled) return false;
+  if (focused_id_ == ControlId::kSpeed) {
+    if (callbacks_.on_action) {
+      callbacks_.on_action("speedCycle", 0);
+    }
+    return true;
+  }
+  ExecuteControlClick(focused_id_);
+  return true;
+}
+
+void NativeControlsOverlay::FocusClear() {
+  if (focused_id_ == ControlId::kNone) return;
+  focused_id_ = ControlId::kNone;
+  CancelTooltipTimer();
+  if (tooltip_shown_ && callbacks_.on_hide_tooltip) {
+    callbacks_.on_hide_tooltip();
+    tooltip_shown_ = false;
+  }
+  if (visible_ && hwnd_) {
+    Render();
   }
 }
 
@@ -1106,6 +1193,27 @@ void NativeControlsOverlay::Render() {
           break;
         default:
           break;
+      }
+    }
+
+    if (focused_id_ != ControlId::kNone) {
+      if (const HitItem* f = FindItem(focused_id_)) {
+        const float fx = static_cast<float>(f->rc.left);
+        const float fy = static_cast<float>(f->rc.top);
+        const float fw = static_cast<float>(f->rc.right - f->rc.left);
+        const float fh = static_cast<float>(f->rc.bottom - f->rc.top);
+        Gdiplus::GraphicsPath glow_path;
+        AddRoundedRectPath(&glow_path, fx - 1.5f * scale, fy - 1.5f * scale,
+                           fw + 3.0f * scale, fh + 3.0f * scale, 8.0f * scale);
+        Gdiplus::Pen glow_pen(Gdiplus::Color(90, 34, 211, 238), 4.0f * scale);
+        g.DrawPath(&glow_pen, &glow_path);
+
+        Gdiplus::GraphicsPath ring_path;
+        AddRoundedRectPath(&ring_path, fx - 0.5f * scale, fy - 0.5f * scale,
+                           fw + 1.0f * scale, fh + 1.0f * scale, 7.0f * scale);
+        Gdiplus::Pen ring_pen(Gdiplus::Color(255, 34, 211, 238),
+                              std::max(2.0f, 2.2f * scale));
+        g.DrawPath(&ring_pen, &ring_path);
       }
     }
 

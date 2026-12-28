@@ -2148,6 +2148,39 @@ void NativeMpvHost::HandleMethodCall(
     result->Success(flutter::EncodableValue(true));
     return;
   }
+  if (method == "focusControlsEnter") {
+    bool ok = false;
+    if (controls_overlay_) {
+      ok = controls_overlay_->FocusEnter();
+    }
+    result->Success(flutter::EncodableValue(ok));
+    return;
+  }
+  if (method == "focusControlsMove") {
+    int delta = 1;
+    GetIntArg(args, "delta", &delta);
+    bool ok = false;
+    if (controls_overlay_) {
+      ok = controls_overlay_->FocusMove(delta);
+    }
+    result->Success(flutter::EncodableValue(ok));
+    return;
+  }
+  if (method == "focusControlsActivate") {
+    bool ok = false;
+    if (controls_overlay_) {
+      ok = controls_overlay_->FocusActivate();
+    }
+    result->Success(flutter::EncodableValue(ok));
+    return;
+  }
+  if (method == "focusControlsClear") {
+    if (controls_overlay_) {
+      controls_overlay_->FocusClear();
+    }
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
   if (method == "hideControls") {
     HideControls();
     result->Success(flutter::EncodableValue(true));

@@ -44,6 +44,23 @@ bool FlutterWindow::OnCreate() {
         }
       });
   native_modal_host_->AttachMainMessenger(messenger);
+  remote_input_host_ = std::make_unique<RemoteInputHost>(
+      GetHandle(), messenger, [this]() {
+        return native_modal_host_ && native_modal_host_->IsBlockingModal();
+      });
+  native_modal_host_->SetOnOverlayMessengerReady(
+      [this](flutter::BinaryMessenger* overlay_messenger) {
+        if (remote_input_host_) {
+          remote_input_host_->AttachOverlayMessenger(overlay_messenger);
+        }
+      });
+  native_modal_host_->SetOnAppCommand(
+      [this](UINT msg, WPARAM wp, LPARAM lp) -> std::optional<LRESULT> {
+        if (remote_input_host_) {
+          return remote_input_host_->HandleMessage(msg, wp, lp);
+        }
+        return std::nullopt;
+      });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -55,6 +72,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (remote_input_host_) {
+    remote_input_host_->Dispose();
+    remote_input_host_.reset();
+  }
   if (windows_tls_handler_) {
     windows_tls_handler_->Detach();
     windows_tls_handler_.reset();
@@ -100,6 +121,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   if (boss_key_) {
     if (auto handled = boss_key_->HandleMessage(message, wparam, lparam)) {
+      return *handled;
+    }
+  }
+
+  if (remote_input_host_) {
+    if (auto handled =
+            remote_input_host_->HandleMessage(message, wparam, lparam)) {
       return *handled;
     }
   }

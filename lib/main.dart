@@ -11,6 +11,7 @@ import 'core/db/tvbox_db.dart';
 import 'core/jvm_bridge.dart';
 import 'core/local_http_server.dart';
 import 'core/paths.dart';
+import 'core/remote_input_service.dart';
 import 'core/windows_tls_trust.dart';
 import 'overlay_main.dart' show runOverlayApp;
 import 'ui/home_view.dart';
@@ -66,7 +67,7 @@ Future<void> main() async {
     await windowManager.focus();
   });
 
-  var appVersion = '3.18.77';
+  var appVersion = '3.18.78';
   try {
     final pkg = await PackageInfo.fromPlatform();
     if (pkg.version.isNotEmpty) appVersion = pkg.version;
@@ -147,7 +148,7 @@ class _KimBoxAppState extends ConsumerState<KimBoxApp> with WindowListener {
       title: 'KimBoxTV',
       debugShowCheckedModeBanner: false,
       theme: KimTheme.buildTheme(),
-      home: const _RootShell(),
+      home: const RemoteInputShell(child: _RootShell()),
     );
   }
 }

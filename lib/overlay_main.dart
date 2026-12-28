@@ -6,6 +6,7 @@ import 'core/app_controller.dart';
 import 'core/modal_actions.dart';
 import 'core/models.dart';
 import 'core/overlay_bridge.dart';
+import 'core/remote_input_service.dart';
 import 'ui/theme.dart';
 import 'ui/widgets/ad_debug_card.dart';
 import 'ui/widgets/common_widgets.dart';
@@ -41,7 +42,7 @@ class _OverlayApp extends StatelessWidget {
       title: 'KimBoxTV Overlay',
       debugShowCheckedModeBanner: false,
       theme: KimTheme.buildTheme(),
-      home: const OverlayHostPage(),
+      home: const RemoteInputShell(child: OverlayHostPage()),
     );
   }
 }
@@ -67,6 +68,7 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
   @override
   void initState() {
     super.initState();
+    RemoteInputService.instance.pushHandler(_handleRemoteAction);
     ref.read(overlayProxyProvider.notifier).attachBridge(
           onOpen: _handleOpen,
           onClose: _handleClose,
@@ -75,8 +77,34 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
 
   @override
   void dispose() {
+    RemoteInputService.instance.popHandler(_handleRemoteAction);
     _rootFocus.dispose();
     super.dispose();
+  }
+
+  bool _handleRemoteAction(RemoteAction action, bool isRepeat) {
+    if (isRepeat) return false;
+    if (_kind.isEmpty) return false;
+    if (action == RemoteAction.back) {
+      final ctx = FocusManager.instance.primaryFocus?.context;
+      final nav = ctx != null ? Navigator.maybeOf(ctx) : null;
+      if (nav != null && nav.canPop()) {
+        nav.maybePop();
+        return true;
+      }
+      _dismiss();
+      return true;
+    }
+    if (_kind == 'episodes' &&
+        (action == RemoteAction.episodes || action == RemoteAction.menu)) {
+      _dismiss();
+      return true;
+    }
+    if (_kind == 'settings' && action == RemoteAction.settings) {
+      _dismiss();
+      return true;
+    }
+    return false;
   }
 
   void _handleOpen(String kind, Map<String, dynamic> payload) {
@@ -165,7 +193,7 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
     if (hw.isControlPressed || hw.isAltPressed || hw.isMetaPressed) {
       return KeyEventResult.ignored;
     }
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
+    if (RemoteInputService.isBackKey(event.logicalKey)) {
       _dismiss();
       return KeyEventResult.handled;
     }

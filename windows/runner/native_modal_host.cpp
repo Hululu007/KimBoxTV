@@ -218,6 +218,9 @@ bool NativeModalHost::EnsureOverlayCreated(int init_w, int init_h) {
         [this](const flutter::MethodCall<flutter::EncodableValue>& call,
                std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
                    result) { HandleOverlayCall(call, std::move(result)); });
+    if (on_overlay_messenger_ready_) {
+      on_overlay_messenger_ready_(overlay_controller_->engine()->messenger());
+    }
 
     overlay_controller_->ForceRedraw();
 
@@ -802,6 +805,12 @@ LRESULT NativeModalHost::HandleModalMessage(HWND hwnd,
       }
     } else {
       ::PostMessageW(parent_hwnd_, WM_NCACTIVATE, TRUE, 0);
+    }
+  }
+
+  if (msg == WM_APPCOMMAND && on_app_command_) {
+    if (auto handled = on_app_command_(msg, wp, lp)) {
+      return *handled;
     }
   }
 

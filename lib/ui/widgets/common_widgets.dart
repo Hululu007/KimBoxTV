@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import '../theme.dart';
+import 'kim_focusable.dart';
 import 'poster_image_provider.dart';
 
 typedef NativeMenuOption = ({String label, bool enabled, bool selected});
@@ -260,59 +261,64 @@ class _KimButtonState extends State<KimButton> {
     final fg = widget.variant == KimButtonVariant.cyan
         ? KimTheme.cyanTextDark
         : Colors.white;
-    final btn = MouseRegion(
-      cursor:
-          disabled ? SystemMouseCursors.basic : SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() {
-        _hovered = false;
-        _pressed = false;
-      }),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: disabled ? null : (_) => setState(() => _pressed = true),
-        onTapUp: disabled ? null : (_) => setState(() => _pressed = false),
-        onTapCancel: disabled ? null : () => setState(() => _pressed = false),
-        onTap: widget.onPressed,
-        child: AnimatedScale(
-          scale: activePressed ? 0.94 : 1.0,
-          duration: Duration(milliseconds: activePressed ? 65 : 100),
-          curve: Curves.easeOutCubic,
-          child: AnimatedContainer(
-            duration: Duration(milliseconds: activePressed ? 65 : 120),
-            padding: widget.padding,
-            decoration: BoxDecoration(
-              color: disabled ? _bg().withValues(alpha: 0.5) : _bg(),
-              borderRadius: BorderRadius.circular(6),
-              border: widget.variant == KimButtonVariant.cyan
-                  ? Border.all(
-                      color: activePressed
-                          ? Color.lerp(KimTheme.cyan, Colors.black, 0.2)!
-                          : KimTheme.cyan,
-                    )
-                  : null,
-              boxShadow: kimHoverBorderShadow(
-                widget.hoverBorderColor,
-                !disabled && _hovered && !activePressed,
-              ),
-            ),
-            foregroundDecoration: kimHoverBorderForeground(
-              widget.hoverBorderColor?.withValues(
-                alpha: activePressed ? 0.72 : 1.0,
-              ),
-              !disabled && _hovered,
-            ),
-            child: widget.child ??
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                    color: disabled
-                        ? fg.withValues(alpha: 0.6)
-                        : (activePressed ? fg.withValues(alpha: 0.88) : fg),
-                    fontSize: widget.fontSize,
-                    fontWeight: FontWeight.w600,
-                  ),
+    final btn = KimFocusable(
+      enabled: !disabled,
+      borderRadius: 6,
+      onActivate: widget.onPressed,
+      child: MouseRegion(
+        cursor:
+            disabled ? SystemMouseCursors.basic : SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() {
+          _hovered = false;
+          _pressed = false;
+        }),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: disabled ? null : (_) => setState(() => _pressed = true),
+          onTapUp: disabled ? null : (_) => setState(() => _pressed = false),
+          onTapCancel: disabled ? null : () => setState(() => _pressed = false),
+          onTap: widget.onPressed,
+          child: AnimatedScale(
+            scale: activePressed ? 0.94 : 1.0,
+            duration: Duration(milliseconds: activePressed ? 65 : 100),
+            curve: Curves.easeOutCubic,
+            child: AnimatedContainer(
+              duration: Duration(milliseconds: activePressed ? 65 : 120),
+              padding: widget.padding,
+              decoration: BoxDecoration(
+                color: disabled ? _bg().withValues(alpha: 0.5) : _bg(),
+                borderRadius: BorderRadius.circular(6),
+                border: widget.variant == KimButtonVariant.cyan
+                    ? Border.all(
+                        color: activePressed
+                            ? Color.lerp(KimTheme.cyan, Colors.black, 0.2)!
+                            : KimTheme.cyan,
+                      )
+                    : null,
+                boxShadow: kimHoverBorderShadow(
+                  widget.hoverBorderColor,
+                  !disabled && _hovered && !activePressed,
                 ),
+              ),
+              foregroundDecoration: kimHoverBorderForeground(
+                widget.hoverBorderColor?.withValues(
+                  alpha: activePressed ? 0.72 : 1.0,
+                ),
+                !disabled && _hovered,
+              ),
+              child: widget.child ??
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      color: disabled
+                          ? fg.withValues(alpha: 0.6)
+                          : (activePressed ? fg.withValues(alpha: 0.88) : fg),
+                      fontSize: widget.fontSize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+            ),
           ),
         ),
       ),
@@ -396,6 +402,7 @@ class KimDropdown<T> extends StatefulWidget {
 class _KimDropdownState<T> extends State<KimDropdown<T>> {
   final Object _menuOwner = Object();
   final GlobalKey _triggerKey = GlobalKey();
+  final GlobalKey<PopupMenuButtonState<T>> _popupKey = GlobalKey();
   bool _hovered = false;
 
   Future<void> _openNativeMenu(NativeOverlayScope scope) async {
@@ -484,46 +491,60 @@ class _KimDropdownState<T> extends State<KimDropdown<T>> {
       ),
     );
 
-    final box = MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: useNativeMenu
-          ? GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: enabled ? () => unawaited(_openNativeMenu(scope!)) : null,
-              child: triggerPill,
-            )
-          : PopupMenuButton<T>(
-              enabled: enabled,
-              tooltip: '',
-              color: KimTheme.cardBg,
-              surfaceTintColor: Colors.transparent,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(6),
-                side: const BorderSide(color: KimTheme.border),
-              ),
-              onOpened: widget.onTapOpen,
-              onSelected: (v) => widget.onChanged?.call(v),
-              itemBuilder: (ctx) {
-                return widget.items.map((item) {
-                  final selected = item.value == widget.value;
-                  return PopupMenuItem<T>(
-                    value: item.value,
-                    enabled: item.enabled,
-                    height: 34,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                    child: _KimDropdownItemTile(
-                      label: item.label,
-                      selected: selected,
+    final box = KimFocusable(
+      enabled: enabled,
+      borderRadius: 6,
+      onActivate: enabled
+          ? () {
+              if (useNativeMenu) {
+                unawaited(_openNativeMenu(scope!));
+              } else {
+                _popupKey.currentState?.showButtonMenu();
+              }
+            }
+          : null,
+      child: MouseRegion(
+        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: useNativeMenu
+            ? GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: enabled ? () => unawaited(_openNativeMenu(scope!)) : null,
+                child: triggerPill,
+              )
+            : PopupMenuButton<T>(
+                key: _popupKey,
+                enabled: enabled,
+                tooltip: '',
+                color: KimTheme.cardBg,
+                surfaceTintColor: Colors.transparent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  side: const BorderSide(color: KimTheme.border),
+                ),
+                onOpened: widget.onTapOpen,
+                onSelected: (v) => widget.onChanged?.call(v),
+                itemBuilder: (ctx) {
+                  return widget.items.map((item) {
+                    final selected = item.value == widget.value;
+                    return PopupMenuItem<T>(
+                      value: item.value,
                       enabled: item.enabled,
-                    ),
-                  );
-                }).toList();
-              },
-              child: triggerPill,
-            ),
+                      height: 34,
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      child: _KimDropdownItemTile(
+                        label: item.label,
+                        selected: selected,
+                        enabled: item.enabled,
+                      ),
+                    );
+                  }).toList();
+                },
+                child: triggerPill,
+              ),
+      ),
     );
 
     if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {

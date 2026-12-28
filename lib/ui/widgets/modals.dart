@@ -12,6 +12,7 @@ import '../../core/models.dart';
 import '../../core/updater.dart';
 import '../theme.dart';
 import 'common_widgets.dart';
+import 'kim_focusable.dart';
 
 Future<({String value, String value2})?> showAskTextDialog(
   BuildContext context, {
@@ -1410,33 +1411,39 @@ class _FilterKeywordChipState extends State<_FilterKeywordChip> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onRemove,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: _hovered
-                ? const Color(0xFF28303B)
-                : const Color(0xFF1A2028),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: _hovered ? const Color(0xFF566375) : const Color(0xFF39424E),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                widget.label,
-                style: const TextStyle(fontSize: 12, color: Colors.white),
+    return KimFocusable(
+      borderRadius: 6,
+      onActivate: widget.onRemove,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onRemove,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: _hovered
+                  ? const Color(0xFF28303B)
+                  : const Color(0xFF1A2028),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: _hovered
+                    ? const Color(0xFF566375)
+                    : const Color(0xFF39424E),
               ),
-              const SizedBox(width: 6),
-              const Icon(Icons.close, size: 13, color: KimTheme.textMuted),
-            ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  widget.label,
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.close, size: 13, color: KimTheme.textMuted),
+              ],
+            ),
           ),
         ),
       ),

@@ -464,6 +464,41 @@ class MpvPlayerService {
     } catch (_) {}
   }
 
+  Future<bool> focusControlsEnter() async {
+    try {
+      final res = await _nativeChannel.invokeMethod('focusControlsEnter');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> focusControlsMove(int delta) async {
+    try {
+      final res = await _nativeChannel.invokeMethod('focusControlsMove', {
+        'delta': delta,
+      });
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> focusControlsActivate() async {
+    try {
+      final res = await _nativeChannel.invokeMethod('focusControlsActivate');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> focusControlsClear() async {
+    try {
+      await _nativeChannel.invokeMethod('focusControlsClear');
+    } catch (_) {}
+  }
+
   void invalidateControlsCache() {
     _lastControlsLayoutSig = null;
     _lastControlsStateSig = null;

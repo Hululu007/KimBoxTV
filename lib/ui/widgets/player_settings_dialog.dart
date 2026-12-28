@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/modal_actions.dart';
+import '../../core/remote_input_service.dart';
 import '../theme.dart';
 import 'common_widgets.dart';
+import 'kim_focusable.dart';
 
 /// Opens the player settings & tools modal dialog (`S` shortcut).
 Future<void> showPlayerSettingsModal(BuildContext context) {
@@ -54,6 +56,10 @@ class _PlayerSettingsCardState extends ConsumerState<PlayerSettingsCard> {
     final hw = HardwareKeyboard.instance;
     if (hw.isControlPressed || hw.isAltPressed || hw.isMetaPressed) {
       return KeyEventResult.ignored;
+    }
+    if (RemoteInputService.isBackKey(event.logicalKey)) {
+      _closeModal();
+      return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.keyS) {
       _closeModal();
@@ -389,30 +395,37 @@ class _SettingsCheckOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ExcludeFocus(
-      child: GestureDetector(
-        onTap: () => onChanged(!value),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 18,
-                height: 18,
-                child: Checkbox(
-                  value: value,
-                  onChanged: (v) => onChanged(v ?? false),
-                  activeColor: KimTheme.accent,
-                  side: const BorderSide(color: KimTheme.textMuted),
-                ),
+    return KimFocusable(
+      borderRadius: 6,
+      onActivate: () => onChanged(!value),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: ExcludeFocus(
+          child: GestureDetector(
+            onTap: () => onChanged(!value),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: Checkbox(
+                      value: value,
+                      onChanged: (v) => onChanged(v ?? false),
+                      activeColor: KimTheme.accent,
+                      side: const BorderSide(color: KimTheme.textMuted),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: const TextStyle(fontSize: 12, color: KimTheme.text),
+                  ),
+                ],
               ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: const TextStyle(fontSize: 12, color: KimTheme.text),
-              ),
-            ],
+            ),
           ),
         ),
       ),

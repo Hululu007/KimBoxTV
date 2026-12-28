@@ -6,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/app_controller.dart';
 import '../../core/modal_actions.dart';
 import '../../core/models.dart';
+import '../../core/remote_input_service.dart';
 import '../theme.dart';
 import 'common_widgets.dart';
+import 'kim_focusable.dart';
 
 /// Opens the desktop 2-column video detail & episode selection dialog.
 Future<void> showVodDetailModal(
@@ -226,6 +228,10 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
     final hw = HardwareKeyboard.instance;
     if (hw.isControlPressed || hw.isAltPressed || hw.isMetaPressed) {
       return KeyEventResult.ignored;
+    }
+    if (RemoteInputService.isBackKey(event.logicalKey)) {
+      _closeModal();
+      return KeyEventResult.handled;
     }
     if (widget.playbackMode && event.logicalKey == LogicalKeyboardKey.keyE) {
       _closeModal();
@@ -1154,53 +1160,57 @@ class _SourcePillState extends State<_SourcePill> {
         : KimTheme.cardBg;
     final borderColor = widget.selected ? KimTheme.cyan : KimTheme.border;
     final fg = widget.selected ? KimTheme.cyanTextDark : KimTheme.text;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: borderColor),
-            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
-          ),
-          foregroundDecoration: kimHoverBorderForeground(
-            Colors.white,
-            _hovered,
-            radius: 16,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
+    return KimFocusable(
+      borderRadius: 16,
+      onActivate: widget.onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: borderColor),
+              boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
+            ),
+            foregroundDecoration: kimHoverBorderForeground(
+              Colors.white,
+              _hovered,
+              radius: 16,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                    ),
                   ),
                 ),
-              ),
-              if (widget.hasHistory && !widget.selected) ...[
-                const SizedBox(width: 5),
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: const BoxDecoration(
-                    color: KimTheme.cyan,
-                    shape: BoxShape.circle,
+                if (widget.hasHistory && !widget.selected) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: KimTheme.cyan,
+                      shape: BoxShape.circle,
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -1249,55 +1259,61 @@ class _EpisodeTileState extends State<_EpisodeTile> {
       borderWidth = 1;
     }
 
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: border,
-                width: borderWidth,
+    return KimFocusable(
+      borderRadius: 6,
+      autofocus: widget.highlighted,
+      onActivate: widget.onTap,
+      child: Tooltip(
+        message: widget.tooltip,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: border,
+                  width: borderWidth,
+                ),
+                boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
               ),
-              boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
-            ),
-            foregroundDecoration:
-                kimHoverBorderForeground(Colors.white, _hovered),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (widget.highlighted) ...[
-                  const Icon(
-                    Icons.play_arrow_rounded,
-                    size: 16,
-                    color: KimTheme.cyan,
-                  ),
-                  const SizedBox(width: 3),
-                ],
-                Flexible(
-                  child: Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: widget.highlighted
-                          ? FontWeight.w700
-                          : FontWeight.w500,
-                      color: widget.highlighted ? Colors.white : KimTheme.text,
+              foregroundDecoration:
+                  kimHoverBorderForeground(Colors.white, _hovered),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (widget.highlighted) ...[
+                    const Icon(
+                      Icons.play_arrow_rounded,
+                      size: 16,
+                      color: KimTheme.cyan,
+                    ),
+                    const SizedBox(width: 3),
+                  ],
+                  Flexible(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: widget.highlighted
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color:
+                            widget.highlighted ? Colors.white : KimTheme.text,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1372,77 +1388,81 @@ class _SiteSourcePillState extends State<_SiteSourcePill> {
       if (hasError) '状态: ${widget.errorText}（点击重试）' else '点击切换至该站源',
     ];
 
-    return Tooltip(
-      message: tipParts.join('\n'),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: borderColor),
-              boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
-            ),
-            foregroundDecoration: kimHoverBorderForeground(
-              Colors.white,
-              _hovered,
-              radius: 8,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.isPlayingSite && !widget.selected) ...[
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: const BoxDecoration(
-                      color: KimTheme.cyan,
-                      shape: BoxShape.circle,
+    return KimFocusable(
+      borderRadius: 8,
+      onActivate: widget.onTap,
+      child: Tooltip(
+        message: tipParts.join('\n'),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: borderColor),
+                boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
+              ),
+              foregroundDecoration: kimHoverBorderForeground(
+                Colors.white,
+                _hovered,
+                radius: 8,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.isPlayingSite && !widget.selected) ...[
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: const BoxDecoration(
+                        color: KimTheme.cyan,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                  Flexible(
+                    child: Text(
+                      s.siteName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            widget.selected ? FontWeight.w700 : FontWeight.w500,
+                        color: fg,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 5),
+                  if (hasError) ...[
+                    const SizedBox(width: 5),
+                    Text(
+                      '无源',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: metaColor,
+                      ),
+                    ),
+                  ] else if (latencyLabel.isNotEmpty) ...[
+                    const SizedBox(width: 5),
+                    Text(
+                      latencyLabel,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: metaColor,
+                      ),
+                    ),
+                  ],
                 ],
-                Flexible(
-                  child: Text(
-                    s.siteName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight:
-                          widget.selected ? FontWeight.w700 : FontWeight.w500,
-                      color: fg,
-                    ),
-                  ),
-                ),
-                if (hasError) ...[
-                  const SizedBox(width: 5),
-                  Text(
-                    '无源',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: metaColor,
-                    ),
-                  ),
-                ] else if (latencyLabel.isNotEmpty) ...[
-                  const SizedBox(width: 5),
-                  Text(
-                    latencyLabel,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: metaColor,
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
         ),

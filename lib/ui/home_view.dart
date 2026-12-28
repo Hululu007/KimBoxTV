@@ -7,9 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/app_controller.dart';
 import '../core/douban_repository.dart';
 import '../core/models.dart';
+import '../core/remote_input_service.dart';
 import '../core/search_suggest_service.dart';
 import 'theme.dart';
 import 'widgets/common_widgets.dart';
+import 'widgets/kim_focusable.dart';
 import 'widgets/modals.dart';
 import 'widgets/update_dialog.dart';
 import 'widgets/vod_detail_dialog.dart';
@@ -38,7 +40,9 @@ class HomeView extends ConsumerStatefulWidget {
 class _HomeViewState extends ConsumerState<HomeView>
     with SingleTickerProviderStateMixin {
   final TextEditingController _searchCtrl = TextEditingController();
-  final FocusNode _searchFocus = FocusNode();
+  final FocusNode _searchFocus = FocusNode(skipTraversal: true);
+  final FocusNode _searchWrapperFocus = FocusNode(debugLabel: 'SearchBox');
+  final FocusScopeNode _homeScope = FocusScopeNode(debugLabel: 'HomeScope');
   final LayerLink _searchLayerLink = LayerLink();
   final ScrollController _scrollCtrl = ScrollController();
   late final AnimationController _spinCtrl;
@@ -93,6 +97,84 @@ class _HomeViewState extends ConsumerState<HomeView>
       fireImmediately: true,
     );
     _scrollCtrl.addListener(_onScroll);
+    RemoteInputService.instance.pushHandler(_handleHomeRemoteAction);
+    RemoteInputService.instance.onRequestInitialFocus = _requestInitialFocus;
+    RemoteInputService.instance.onRootBack = _handleRootBack;
+  }
+
+  void _requestInitialFocus() {
+    if (!mounted) return;
+    _homeScope.requestFocus();
+    _homeScope.nextFocus();
+  }
+
+  void _handleRootBack() {
+    if (!mounted) return;
+    if (_suggestOverlay != null) {
+      _hideSuggestions();
+      _searchFocus.unfocus();
+      _searchWrapperFocus.requestFocus();
+      return;
+    }
+    final st = ref.read(appControllerProvider);
+    if (st.listMode == ListMode.search) {
+      _searchCtrl.clear();
+      unawaited(
+        ref.read(appControllerProvider.notifier).loadCategory(st.activeCategoryId),
+      );
+      return;
+    }
+    if (_scrollCtrl.hasClients && _scrollCtrl.offset > 10) {
+      unawaited(_scrollCtrl.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      ));
+    }
+  }
+
+  bool _handleHomeRemoteAction(RemoteAction action, bool isRepeat) {
+    if (!mounted) return false;
+    final st = ref.read(appControllerProvider);
+    if (st.playerOpen) return false;
+
+    if (_searchFocus.hasFocus) {
+      if (_suggestOverlay != null && _suggestions.isNotEmpty) {
+        if (action == RemoteAction.down) {
+          _highlightIdx = (_highlightIdx + 1) % _suggestions.length;
+          _suggestOverlay?.markNeedsBuild();
+          return true;
+        }
+        if (action == RemoteAction.up) {
+          _highlightIdx = _highlightIdx <= 0
+              ? _suggestions.length - 1
+              : _highlightIdx - 1;
+          _suggestOverlay?.markNeedsBuild();
+          return true;
+        }
+        if (action == RemoteAction.confirm && !isRepeat) {
+          if (_highlightIdx >= 0 && _highlightIdx < _suggestions.length) {
+            _pickSuggestion(
+              _suggestions[_highlightIdx],
+              ref.read(appControllerProvider.notifier),
+            );
+          } else {
+            _submitSearch(
+              _searchCtrl.text,
+              ref.read(appControllerProvider.notifier),
+            );
+          }
+          return true;
+        }
+      }
+      if (action == RemoteAction.back && !isRepeat) {
+        _hideSuggestions();
+        _searchFocus.unfocus();
+        _searchWrapperFocus.requestFocus();
+        return true;
+      }
+    }
+    return false;
   }
 
   void _scheduleCheckUpdateDialog() {
@@ -143,10 +225,20 @@ class _HomeViewState extends ConsumerState<HomeView>
 
   @override
   void dispose() {
+    RemoteInputService.instance.popHandler(_handleHomeRemoteAction);
+    if (RemoteInputService.instance.onRequestInitialFocus ==
+        _requestInitialFocus) {
+      RemoteInputService.instance.onRequestInitialFocus = null;
+    }
+    if (RemoteInputService.instance.onRootBack == _handleRootBack) {
+      RemoteInputService.instance.onRootBack = null;
+    }
     _suggestDebounce?.cancel();
     _hideSuggestions();
     _searchFocus.removeListener(_onSearchFocusChanged);
     _searchFocus.dispose();
+    _searchWrapperFocus.dispose();
+    _homeScope.dispose();
     _searchCtrl.dispose();
     _scrollCtrl.dispose();
     _spinCtrl.dispose();
@@ -259,12 +351,13 @@ class _HomeViewState extends ConsumerState<HomeView>
       _suggestOverlay?.markNeedsBuild();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.escape) {
+    if (RemoteInputService.isBackKey(key)) {
       _hideSuggestions();
+      _searchFocus.unfocus();
+      _searchWrapperFocus.requestFocus();
       return KeyEventResult.handled;
     }
-    if ((key == LogicalKeyboardKey.enter ||
-            key == LogicalKeyboardKey.numpadEnter) &&
+    if (RemoteInputService.isConfirmKey(key) &&
         _highlightIdx >= 0 &&
         _highlightIdx < _suggestions.length) {
       _pickSuggestion(
@@ -406,8 +499,10 @@ class _HomeViewState extends ConsumerState<HomeView>
 
     _scheduleMaybeLoadMore();
 
-    return Scaffold(
-      backgroundColor: KimTheme.bg,
+    return FocusScope(
+      node: _homeScope,
+      child: Scaffold(
+        backgroundColor: KimTheme.bg,
       body: Stack(
         children: [
           Column(
@@ -570,22 +665,25 @@ class _HomeViewState extends ConsumerState<HomeView>
           Positioned(
             right: 24,
             bottom: 24,
-            child: IgnorePointer(
-              ignoring: !_showBackTop,
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 180),
-                opacity: _showBackTop ? 1 : 0,
-                child: AnimatedSlide(
+            child: ExcludeFocus(
+              excluding: !_showBackTop,
+              child: IgnorePointer(
+                ignoring: !_showBackTop,
+                child: AnimatedOpacity(
                   duration: const Duration(milliseconds: 180),
-                  offset: _showBackTop ? Offset.zero : const Offset(0, 0.2),
-                  child: _BackToTopButton(
-                    onPressed: () {
-                      _scrollCtrl.animateTo(
-                        0,
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeOut,
-                      );
-                    },
+                  opacity: _showBackTop ? 1 : 0,
+                  child: AnimatedSlide(
+                    duration: const Duration(milliseconds: 180),
+                    offset: _showBackTop ? Offset.zero : const Offset(0, 0.2),
+                    child: _BackToTopButton(
+                      onPressed: () {
+                        _scrollCtrl.animateTo(
+                          0,
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeOut,
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -593,6 +691,7 @@ class _HomeViewState extends ConsumerState<HomeView>
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -844,10 +943,14 @@ class _HomeViewState extends ConsumerState<HomeView>
                             _hideSuggestions();
                             _searchFocus.unfocus();
                           },
-                          child: Focus(
-                            skipTraversal: true,
-                            onKeyEvent: _handleSearchKeyEvent,
-                            child: SizedBox(
+                          child: KimFocusable(
+                            focusNode: _searchWrapperFocus,
+                            borderRadius: 6,
+                            onActivate: () => _searchFocus.requestFocus(),
+                            child: Focus(
+                              skipTraversal: true,
+                              onKeyEvent: _handleSearchKeyEvent,
+                              child: SizedBox(
                               width: 210,
                               height: 36,
                               child: ValueListenableBuilder<TextEditingValue>(
@@ -927,6 +1030,7 @@ class _HomeViewState extends ConsumerState<HomeView>
                                 },
                               ),
                             ),
+                          ),
                           ),
                         ),
                       ),
@@ -1165,33 +1269,37 @@ class _TabPillState extends State<_TabPill> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          decoration: BoxDecoration(
-            color: widget.active ? KimTheme.accent : Colors.transparent,
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
-          ),
-          foregroundDecoration: kimHoverBorderForeground(
-            Colors.white,
-            _hovered,
-            radius: 20,
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: widget.active ? FontWeight.w600 : FontWeight.normal,
-              color: widget.active || _hovered
-                  ? Colors.white
-                  : KimTheme.textMuted,
+    return KimFocusable(
+      borderRadius: 20,
+      onActivate: widget.onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: widget.active ? KimTheme.accent : Colors.transparent,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
+            ),
+            foregroundDecoration: kimHoverBorderForeground(
+              Colors.white,
+              _hovered,
+              radius: 20,
+            ),
+            child: Text(
+              widget.label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: widget.active ? FontWeight.w600 : FontWeight.normal,
+                color: widget.active || _hovered
+                    ? Colors.white
+                    : KimTheme.textMuted,
+              ),
             ),
           ),
         ),
@@ -1220,37 +1328,41 @@ class _FilterChipState extends State<_FilterChip> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(
-            color: widget.active
-                ? KimTheme.accent
-                : (_hovered
-                    ? Colors.white.withValues(alpha: 0.12)
-                    : Colors.white.withValues(alpha: 0.06)),
-            borderRadius: BorderRadius.circular(999),
-            boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
-          ),
-          foregroundDecoration: kimHoverBorderForeground(
-            Colors.white,
-            _hovered,
-            radius: 999,
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: widget.active ? FontWeight.w600 : FontWeight.normal,
-              color: widget.active || _hovered
-                  ? Colors.white
-                  : KimTheme.textMuted,
+    return KimFocusable(
+      borderRadius: 999,
+      onActivate: widget.onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            decoration: BoxDecoration(
+              color: widget.active
+                  ? KimTheme.accent
+                  : (_hovered
+                      ? Colors.white.withValues(alpha: 0.12)
+                      : Colors.white.withValues(alpha: 0.06)),
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: kimHoverBorderShadow(Colors.white, _hovered),
+            ),
+            foregroundDecoration: kimHoverBorderForeground(
+              Colors.white,
+              _hovered,
+              radius: 999,
+            ),
+            child: Text(
+              widget.label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: widget.active ? FontWeight.w600 : FontWeight.normal,
+                color: widget.active || _hovered
+                    ? Colors.white
+                    : KimTheme.textMuted,
+              ),
             ),
           ),
         ),
@@ -1292,22 +1404,27 @@ class _VideoCardState extends State<_VideoCard> {
         ? (v.position / v.duration).clamp(0.0, 1.0)
         : 0.0;
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          transform: _hovered
-              ? Matrix4.translationValues(0, -4, 0)
-              : Matrix4.identity(),
-          decoration: BoxDecoration(
-            color: KimTheme.cardBg,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: _hovered ? Colors.white : KimTheme.border,
+    return KimFocusable(
+      borderRadius: 8,
+      scaleOnFocus: true,
+      focusScale: 1.03,
+      onActivate: widget.onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            transform: _hovered
+                ? Matrix4.translationValues(0, -4, 0)
+                : Matrix4.identity(),
+            decoration: BoxDecoration(
+              color: KimTheme.cardBg,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: _hovered ? Colors.white : KimTheme.border,
             ),
             boxShadow: _hovered
                 ? [
@@ -1513,6 +1630,7 @@ class _VideoCardState extends State<_VideoCard> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1543,23 +1661,27 @@ class _CircleActionState extends State<_CircleAction> {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: Container(
-            width: widget.size,
-            height: widget.size,
-            decoration: BoxDecoration(
-              color: _hovered ? widget.hoverColor : widget.color,
-              shape: BoxShape.circle,
+    return KimFocusable(
+      borderRadius: widget.size / 2,
+      onActivate: widget.onTap,
+      child: Tooltip(
+        message: widget.tooltip,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: Container(
+              width: widget.size,
+              height: widget.size,
+              decoration: BoxDecoration(
+                color: _hovered ? widget.hoverColor : widget.color,
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: widget.child,
             ),
-            alignment: Alignment.center,
-            child: widget.child,
           ),
         ),
       ),
@@ -1581,35 +1703,39 @@ class _BackToTopButtonState extends State<_BackToTopButton> {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: '回到顶部',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onPressed,
-          child: Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: _hovered ? KimTheme.accent : const Color(0xEB1B1F24),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: _hovered ? KimTheme.accent : KimTheme.border,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.35),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
+    return KimFocusable(
+      borderRadius: 23,
+      onActivate: widget.onPressed,
+      child: Tooltip(
+        message: '回到顶部',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            onTap: widget.onPressed,
+            child: Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: _hovered ? KimTheme.accent : const Color(0xEB1B1F24),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: _hovered ? KimTheme.accent : KimTheme.border,
                 ),
-              ],
-            ),
-            alignment: Alignment.center,
-            child: const Text(
-              '↑',
-              style: TextStyle(color: Colors.white, fontSize: 20, height: 1),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.35),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              alignment: Alignment.center,
+              child: const Text(
+                '↑',
+                style: TextStyle(color: Colors.white, fontSize: 20, height: 1),
+              ),
             ),
           ),
         ),

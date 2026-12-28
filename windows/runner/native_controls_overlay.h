@@ -83,6 +83,11 @@ class NativeControlsOverlay {
   void Hide();
   void UpdatePosition();
   void SyncZOrder(HWND modal_scrim_hwnd);
+  bool FocusEnter(ControlId preferred = ControlId::kPlayPause);
+  bool FocusMove(int delta);
+  bool FocusActivate();
+  void FocusClear();
+  bool HasFocus() const { return focused_id_ != ControlId::kNone; }
   bool IsVisible() const { return visible_ && hwnd_ != nullptr && ::IsWindowVisible(hwnd_); }
   bool IsDragging() const { return dragging_id_ != ControlId::kNone; }
   HWND hwnd() const { return hwnd_; }
@@ -133,6 +138,7 @@ class NativeControlsOverlay {
 
   std::vector<HitItem> items_;
   ControlId hovered_id_ = ControlId::kNone;
+  ControlId focused_id_ = ControlId::kNone;
   ControlId pressed_id_ = ControlId::kNone;
   ControlId dragging_id_ = ControlId::kNone;
   ControlId pending_tooltip_id_ = ControlId::kNone;

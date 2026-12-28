@@ -7,6 +7,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/mpv_player_service.dart';
 import '../core/overlay_bridge.dart';
+import '../core/remote_input_service.dart';
 import 'theme.dart';
 import 'widgets/window_title_bar.dart';
 
@@ -98,6 +99,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   bool _barsVisible = true;
   bool _hideCursor = false;
   bool _modalOpen = false;
+  bool _controlsFocusActive = false;
+  bool _navReadyAfterShow = false;
   bool _adDebugPanelOpen = false;
   int _adDebugSessionSeq = 0;
   bool _wasFullscreen = false;
@@ -140,6 +143,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     _mpv.onNativeMouseMove = () {
       if (!mounted || !context.mounted) return;
       if (!ref.read(appControllerProvider).playerOpen) return;
+      _exitControlsFocus();
       _showBars();
     };
     _mpv.onVideoReady = () {
@@ -147,6 +151,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       setState(() {});
     };
     _mpv.onControlAction = _handleControlAction;
+    RemoteInputService.instance.pushHandler(_handleRemoteAction);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _playerFocus.requestFocus();
     });
@@ -154,6 +159,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
 
   @override
   void dispose() {
+    RemoteInputService.instance.popHandler(_handleRemoteAction);
     _adDebugSessionSeq++;
     _adDebugPanelOpen = false;
     _barHideTimer?.cancel();
@@ -211,6 +217,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         _ctrl.clearShowMark('outro');
       case 'speed':
         _ctrl.showToast('倍速 ${value}x', 1200);
+      case 'speedCycle':
+        _cyclePlaybackSpeed();
       case 'reload':
         unawaited(_ctrl.reloadCurrentEpisode());
       case 'toggleAdDebug':
@@ -237,16 +245,18 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     if (!mounted || !context.mounted) return;
     final st = ref.read(appControllerProvider);
     final paused = assumePaused ?? st.mpv.paused;
-    if (st.isFullscreen && !paused) {
+    if (st.isFullscreen && !paused && !_controlsFocusActive) {
       _barHideTimer = Timer(const Duration(milliseconds: 2500), () {
         if (!mounted || !context.mounted) return;
         final cur = ref.read(appControllerProvider);
         if (!cur.isFullscreen ||
             cur.mpv.paused ||
             _modalOpen ||
+            _controlsFocusActive ||
             _mpv.isNativeMenuVisible) {
           return;
         }
+        _navReadyAfterShow = false;
         setState(() {
           _barsVisible = false;
           _hideCursor = true;
@@ -255,6 +265,190 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         unawaited(_mpv.hideNativeMenu());
       });
     }
+  }
+
+  void _exitControlsFocus() {
+    if (!_controlsFocusActive) return;
+    _controlsFocusActive = false;
+    _navReadyAfterShow = false;
+    unawaited(_mpv.focusControlsClear());
+  }
+
+  void _cyclePlaybackSpeed() {
+    const speeds = <double>[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    final cur = ref.read(appControllerProvider).mpv.speed;
+    int idx = speeds.indexWhere((s) => (s - cur).abs() < 0.05);
+    final next = speeds[(idx + 1) % speeds.length];
+    unawaited(_mpv.setRate(next));
+    _ctrl.showToast('倍速 ${next}x', 1200);
+  }
+
+  void _seekRelative(double deltaSec) {
+    final st = ref.read(appControllerProvider);
+    final dur = st.mpv.duration;
+    final now = DateTime.now();
+    final basePos =
+        (_optimisticSeekPos != null && now.isBefore(_optimisticSeekUntil))
+            ? _optimisticSeekPos!
+            : st.mpv.position;
+    var target = basePos + deltaSec;
+    if (deltaSec > 0 && dur > 0) {
+      target = target.clamp(0.0, dur);
+    } else {
+      target = target.clamp(0.0, double.infinity);
+    }
+    _optimisticSeekPos = target;
+    _optimisticSeekUntil = now.add(const Duration(milliseconds: 1200));
+    _mpv.seekAbsolute(target);
+    _navReadyAfterShow = false;
+    _showBars();
+  }
+
+  void _adjustVolume(double delta) {
+    final st = ref.read(appControllerProvider);
+    final now = DateTime.now();
+    final baseVol =
+        (_optimisticVol != null && now.isBefore(_optimisticVolUntil))
+            ? _optimisticVol!
+            : st.mpv.volume;
+    final target = (baseVol + delta).clamp(0.0, 100.0);
+    _optimisticVol = target;
+    _optimisticVolUntil = now.add(const Duration(milliseconds: 1200));
+    _mpv.setVolume(target);
+    _navReadyAfterShow = false;
+    _showBars();
+  }
+
+  bool _handleRemoteAction(RemoteAction action, bool isRepeat) {
+    if (!mounted || !context.mounted) return false;
+    if (_modalOpen || ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    final st = ref.read(appControllerProvider);
+    if (!st.playerOpen) return false;
+
+    // 全局一键直达（手柄 X/Y/LB/RB/LT/RT/Start/View/右摇杆 & 遥控器媒体键）
+    switch (action) {
+      case RemoteAction.episodes:
+      case RemoteAction.menu:
+        if (isRepeat) return true;
+        _exitControlsFocus();
+        unawaited(_openEpisodesModal());
+        return true;
+      case RemoteAction.settings:
+        if (isRepeat) return true;
+        _exitControlsFocus();
+        unawaited(_openSettingsModal());
+        return true;
+      case RemoteAction.prev:
+        if (isRepeat) return true;
+        _ctrl.playPrevEpisode();
+        return true;
+      case RemoteAction.next:
+        if (isRepeat) return true;
+        _ctrl.playNextEpisode();
+        return true;
+      case RemoteAction.seekBack30:
+        if (isRepeat) return true;
+        _seekRelative(-30);
+        return true;
+      case RemoteAction.seekFwd30:
+        if (isRepeat) return true;
+        _seekRelative(30);
+        return true;
+      case RemoteAction.volUp:
+        _adjustVolume(5);
+        return true;
+      case RemoteAction.volDown:
+        _adjustVolume(-5);
+        return true;
+      case RemoteAction.fullscreen:
+        if (isRepeat) return true;
+        _ctrl.toggleFullscreen();
+        return true;
+      case RemoteAction.osd:
+        if (isRepeat) return true;
+        _ctrl.toggleOsd();
+        return true;
+      case RemoteAction.playPause:
+        if (isRepeat) return true;
+        _exitControlsFocus();
+        final nextPaused = !st.mpv.paused;
+        _mpv.playOrPause();
+        _navReadyAfterShow = true;
+        _showBars(assumePaused: nextPaused);
+        return true;
+      default:
+        break;
+    }
+
+    // 状态 2：底部原生控制栏焦点导航态
+    if (_controlsFocusActive) {
+      if (action == RemoteAction.left) {
+        unawaited(_mpv.focusControlsMove(-1));
+        return true;
+      }
+      if (action == RemoteAction.right) {
+        unawaited(_mpv.focusControlsMove(1));
+        return true;
+      }
+      if (action == RemoteAction.confirm && !isRepeat) {
+        unawaited(_mpv.focusControlsActivate());
+        return true;
+      }
+      if ((action == RemoteAction.up || action == RemoteAction.back) &&
+          !isRepeat) {
+        _exitControlsFocus();
+        _showBars();
+        return true;
+      }
+      return true;
+    }
+
+    // 状态 1：直觉播控态
+    if (action == RemoteAction.right) {
+      _seekRelative(10);
+      return true;
+    }
+    if (action == RemoteAction.left) {
+      _seekRelative(-10);
+      return true;
+    }
+    if (action == RemoteAction.up) {
+      _adjustVolume(5);
+      return true;
+    }
+    if (action == RemoteAction.down) {
+      if (!isRepeat && _barsVisible && _navReadyAfterShow) {
+        _controlsFocusActive = true;
+        _barHideTimer?.cancel();
+        unawaited(_mpv.focusControlsEnter());
+        return true;
+      }
+      _adjustVolume(-5);
+      return true;
+    }
+    if (action == RemoteAction.confirm && !isRepeat) {
+      final nextPaused = !st.mpv.paused;
+      _mpv.playOrPause();
+      _navReadyAfterShow = true;
+      _showBars(assumePaused: nextPaused);
+      return true;
+    }
+    if (action == RemoteAction.back && !isRepeat) {
+      if (_mpv.isNativeMenuVisible) {
+        unawaited(_mpv.hideNativeMenu());
+        _showBars();
+        return true;
+      }
+      if (st.isFullscreen) {
+        _ctrl.setFullscreen(false);
+      } else {
+        _ctrl.closePlayer();
+      }
+      return true;
+    }
+    return false;
   }
 
   void _resetBarsVisible() {
@@ -269,6 +463,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
 
   Future<void> _openEpisodesModal() async {
     if (_modalOpen || !mounted || !context.mounted) return;
+    _exitControlsFocus();
     final st = ref.read(appControllerProvider);
     final detail = st.currentDetail;
     if (detail == null) {
@@ -328,6 +523,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
 
   Future<void> _openSettingsModal() async {
     if (_modalOpen || !mounted || !context.mounted) return;
+    _exitControlsFocus();
     _adDebugSessionSeq++;
     _adDebugPanelOpen = false;
     _modalOpen = true;
@@ -370,71 +566,55 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     }
 
     final ctrl = ref.read(appControllerProvider.notifier);
-    final st = ref.read(appControllerProvider);
     final k = event.logicalKey;
 
     if (k == LogicalKeyboardKey.arrowRight) {
-      final dur = st.mpv.duration;
-      final now = DateTime.now();
-      final basePos =
-          (_optimisticSeekPos != null && now.isBefore(_optimisticSeekUntil))
-              ? _optimisticSeekPos!
-              : st.mpv.position;
-      var target = basePos + 10;
-      if (dur > 0) target = target.clamp(0.0, dur);
-      _optimisticSeekPos = target;
-      _optimisticSeekUntil = now.add(const Duration(milliseconds: 1200));
-      ctrl.mpvService.seekAbsolute(target);
-      _showBars();
-      return KeyEventResult.handled;
+      return _handleRemoteAction(RemoteAction.right, isRepeat)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
     if (k == LogicalKeyboardKey.arrowLeft) {
-      final now = DateTime.now();
-      final basePos =
-          (_optimisticSeekPos != null && now.isBefore(_optimisticSeekUntil))
-              ? _optimisticSeekPos!
-              : st.mpv.position;
-      final target = (basePos - 10).clamp(0.0, double.infinity);
-      _optimisticSeekPos = target;
-      _optimisticSeekUntil = now.add(const Duration(milliseconds: 1200));
-      ctrl.mpvService.seekAbsolute(target);
-      _showBars();
-      return KeyEventResult.handled;
+      return _handleRemoteAction(RemoteAction.left, isRepeat)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
     if (k == LogicalKeyboardKey.arrowUp) {
-      final now = DateTime.now();
-      final baseVol =
-          (_optimisticVol != null && now.isBefore(_optimisticVolUntil))
-              ? _optimisticVol!
-              : st.mpv.volume;
-      final target = (baseVol + 5).clamp(0.0, 100.0);
-      _optimisticVol = target;
-      _optimisticVolUntil = now.add(const Duration(milliseconds: 1200));
-      ctrl.mpvService.setVolume(target);
-      _showBars();
-      return KeyEventResult.handled;
+      return _handleRemoteAction(RemoteAction.up, isRepeat)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
     if (k == LogicalKeyboardKey.arrowDown) {
-      final now = DateTime.now();
-      final baseVol =
-          (_optimisticVol != null && now.isBefore(_optimisticVolUntil))
-              ? _optimisticVol!
-              : st.mpv.volume;
-      final target = (baseVol - 5).clamp(0.0, 100.0);
-      _optimisticVol = target;
-      _optimisticVolUntil = now.add(const Duration(milliseconds: 1200));
-      ctrl.mpvService.setVolume(target);
-      _showBars();
-      return KeyEventResult.handled;
+      return _handleRemoteAction(RemoteAction.down, isRepeat)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
 
     if (!isDown) return KeyEventResult.ignored;
 
-    if (k == LogicalKeyboardKey.space) {
-      final nextPaused = !st.mpv.paused;
-      ctrl.mpvService.playOrPause();
-      _showBars(assumePaused: nextPaused);
-      return KeyEventResult.handled;
+    if (k == LogicalKeyboardKey.space || RemoteInputService.isConfirmKey(k)) {
+      return _handleRemoteAction(RemoteAction.confirm, false)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (k == LogicalKeyboardKey.mediaPlayPause) {
+      return _handleRemoteAction(RemoteAction.playPause, false)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (k == LogicalKeyboardKey.mediaTrackPrevious) {
+      return _handleRemoteAction(RemoteAction.prev, false)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (k == LogicalKeyboardKey.mediaTrackNext) {
+      return _handleRemoteAction(RemoteAction.next, false)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (k == LogicalKeyboardKey.contextMenu) {
+      return _handleRemoteAction(RemoteAction.menu, false)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
     final hw = HardwareKeyboard.instance;
     final hasModifier =
@@ -459,18 +639,10 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       ctrl.toggleAdDebug();
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.escape) {
-      if (_mpv.isNativeMenuVisible) {
-        unawaited(_mpv.hideNativeMenu());
-        _showBars();
-        return KeyEventResult.handled;
-      }
-      if (st.isFullscreen) {
-        ctrl.setFullscreen(false);
-      } else {
-        ctrl.closePlayer();
-      }
-      return KeyEventResult.handled;
+    if (RemoteInputService.isBackKey(k)) {
+      return _handleRemoteAction(RemoteAction.back, false)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
     return KeyEventResult.ignored;
   }

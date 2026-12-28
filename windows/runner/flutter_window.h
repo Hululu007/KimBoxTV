@@ -12,6 +12,7 @@
 #include "native_modal_host.h"
 #include "native_mpv_host.h"
 #include "process_job.h"
+#include "remote_input_channel.h"
 #include "win32_window.h"
 #include "window_fullscreen.h"
 #include "windows_tls_channel.h"
@@ -40,6 +41,7 @@ class FlutterWindow : public Win32Window {
       process_job_channel_;
   std::unique_ptr<NativeMpvHost> native_mpv_host_;
   std::unique_ptr<NativeModalHost> native_modal_host_;
+  std::unique_ptr<RemoteInputHost> remote_input_host_;
   std::unique_ptr<WindowsTlsHandler> windows_tls_handler_;
 };
 
