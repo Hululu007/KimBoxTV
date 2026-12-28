@@ -223,6 +223,13 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         _ctrl.showToast('倍速 ${value}x', 1200);
       case 'speedCycle':
         _cyclePlaybackSpeed();
+      case 'aspect':
+        final idx = value.round();
+        if (idx >= 0 && idx < AppState.videoAspectModes.length) {
+          unawaited(_ctrl.saveVideoAspect(AppState.videoAspectModes[idx]));
+        }
+      case 'aspectCycle':
+        _cycleVideoAspect();
       case 'reload':
         unawaited(_ctrl.reloadCurrentEpisode());
       case 'toggleAdDebug':
@@ -297,6 +304,14 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     final next = speeds[(idx + 1) % speeds.length];
     unawaited(_mpv.setRate(next));
     _ctrl.showToast('倍速 ${next}x', 1200);
+  }
+
+  void _cycleVideoAspect() {
+    const modes = AppState.videoAspectModes;
+    final cur = ref.read(appControllerProvider).videoAspect;
+    final idx = modes.indexOf(cur);
+    final next = modes[(idx + 1) % modes.length];
+    unawaited(_ctrl.saveVideoAspect(next));
   }
 
   void _seekRelative(double deltaSec) {
@@ -804,6 +819,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         volume: st.mpv.volume,
         muted: st.mpv.muted,
         speed: st.mpv.speed,
+        aspectMode: st.videoAspect,
         canPrev: totalEps > 0 && st.currentEpIdx > 0,
         canNext: totalEps > 0 && st.currentEpIdx < totalEps - 1,
         introSec: st.showMark.intro,

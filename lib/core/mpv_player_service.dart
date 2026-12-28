@@ -231,6 +231,7 @@ class MpvPlayerService {
   double _volumeBeforeMute = 100;
   double _nativeVolume = 100;
   double _nativeRate = 1.0;
+  String _aspectMode = 'fit';
   String _renderBackend = 'native_gpu';
 
   VoidCallback? onNativeTap;
@@ -242,6 +243,7 @@ class MpvPlayerService {
   bool get isPlaybackStarted => _playbackStarted;
   bool get isVideoReady => _videoReady;
   bool get isNativeMenuVisible => _nativeMenuVisible;
+  String get aspectMode => _aspectMode;
 
   @visibleForTesting
   void debugSetPlaybackStarted(bool started) {
@@ -414,6 +416,7 @@ class MpvPlayerService {
     required double volume,
     required bool muted,
     required double speed,
+    String aspectMode = 'fit',
     required bool canPrev,
     required bool canNext,
     required double introSec,
@@ -432,7 +435,7 @@ class MpvPlayerService {
     final introT = introSec.round();
     final outroT = outroSec.round();
     final sig =
-        '$posT|$durT|$bufT|$paused|$volT|$muted|${speed.toStringAsFixed(2)}|$canPrev|$canNext|$introT|$outroT|$favorited|$osdVisible|$adDebugVisible|$isFullscreen|$playbackStarted';
+        '$posT|$durT|$bufT|$paused|$volT|$muted|${speed.toStringAsFixed(2)}|$aspectMode|$canPrev|$canNext|$introT|$outroT|$favorited|$osdVisible|$adDebugVisible|$isFullscreen|$playbackStarted';
     if (_lastControlsStateSig == sig) return;
     _lastControlsStateSig = sig;
     try {
@@ -444,6 +447,7 @@ class MpvPlayerService {
         'volume': volume,
         'muted': muted,
         'speed': speed,
+        'aspectMode': aspectMode,
         'canPrev': canPrev,
         'canNext': canNext,
         'introSec': introSec,
@@ -695,6 +699,9 @@ class MpvPlayerService {
     if ((_nativeRate - 1.0).abs() > 0.01) {
       await _nativeChannel.invokeMethod('setRate', {'rate': _nativeRate});
     }
+    if (_aspectMode != 'fit') {
+      await _nativeChannel.invokeMethod('setAspectMode', {'mode': _aspectMode});
+    }
   }
 
   Future<void> seekAbsolute(double seconds) async {
@@ -781,6 +788,14 @@ class MpvPlayerService {
     _nativeRate = rate.clamp(0.25, 4.0);
     try {
       await _nativeChannel.invokeMethod('setRate', {'rate': _nativeRate});
+    } catch (_) {}
+  }
+
+  Future<void> setAspectMode(String mode) async {
+    const valid = {'fit', 'fill', 'crop', '16:9', '4:3'};
+    _aspectMode = valid.contains(mode) ? mode : 'fit';
+    try {
+      await _nativeChannel.invokeMethod('setAspectMode', {'mode': _aspectMode});
     } catch (_) {}
   }
 

@@ -15,6 +15,7 @@ struct NativeControlsState {
   double volume = 100.0;
   bool muted = false;
   double speed = 1.0;
+  std::string aspect_mode = "fit";
   bool can_prev = false;
   bool can_next = false;
   double intro_sec = -1.0;
@@ -52,6 +53,7 @@ class NativeControlsOverlay {
     kVolumeSlider,
     kIntro,
     kOutro,
+    kAspect,
     kSpeed,
     kReload,
     kAdDebug,
@@ -67,6 +69,7 @@ class NativeControlsOverlay {
     std::function<void(double volume)> on_volume;
     std::function<void()> on_toggle_pause;
     std::function<void(const RECT& client_anchor_rect, double dpr)> on_open_speed_menu;
+    std::function<void(const RECT& client_anchor_rect, double dpr)> on_open_aspect_menu;
     std::function<void(const std::string& text, const RECT& client_anchor_rect, double dpr)> on_show_tooltip;
     std::function<void()> on_hide_tooltip;
     std::function<void()> on_hide_menu;
@@ -142,7 +145,8 @@ class NativeControlsOverlay {
   ControlId pressed_id_ = ControlId::kNone;
   ControlId dragging_id_ = ControlId::kNone;
   ControlId pending_tooltip_id_ = ControlId::kNone;
-  ControlId speed_suppress_guard_ = ControlId::kNone;
+  ControlId menu_suppress_guard_ = ControlId::kNone;
+  ControlId active_menu_id_ = ControlId::kNone;
   int last_mouse_x_ = 0;
   int last_mouse_y_ = 0;
   double drag_pct_ = 0.0;

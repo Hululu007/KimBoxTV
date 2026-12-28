@@ -71,6 +71,8 @@ class NativeMpvHost {
   void SetVolume(double volume);
   void SetMute(bool muted);
   void SetRate(double rate);
+  void SetAspectMode(const std::string& mode);
+  void ApplyAspectLocked();
   void SetSubTrack(const std::string& id);
   void SetAudioTrack(const std::string& id);
   void AddExternalSubtitle(const std::string& path);
@@ -144,7 +146,8 @@ class NativeMpvHost {
   double menu_dpr_ = 1.0;
   bool menu_visible_ = false;
   bool menu_tracking_leave_ = false;
-  bool menu_controls_speed_ = false;
+  enum class ControlsMenuKind { kNone, kSpeed, kAspect };
+  ControlsMenuKind controls_menu_kind_ = ControlsMenuKind::kNone;
   HWND modal_scrim_hwnd_ = nullptr;
   std::unique_ptr<NativeControlsOverlay> controls_overlay_;
   NativeControlsState controls_state_{};
@@ -165,6 +168,7 @@ class NativeMpvHost {
   std::mutex meta_mu_;
   std::string render_backend_ = "native_gpu";
   std::string hwdec_mode_ = "auto";
+  std::string aspect_mode_ = "fit";
   int viewport_x_ = 0;
   int viewport_y_ = 0;
   int viewport_w_ = 0;

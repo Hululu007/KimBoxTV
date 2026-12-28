@@ -353,6 +353,22 @@ std::string NearestRateLabel(double speed) {
   return kLabels[best];
 }
 
+std::string AspectButtonLabel(const std::string& mode) {
+  if (mode == "fill") return "填充";
+  if (mode == "crop") return "裁剪";
+  if (mode == "16:9") return "16:9";
+  if (mode == "4:3") return "4:3";
+  return "适应";
+}
+
+std::string AspectMenuLabel(const std::string& mode) {
+  if (mode == "fill") return "填充";
+  if (mode == "crop") return "裁剪";
+  if (mode == "16:9") return "16:9";
+  if (mode == "4:3") return "4:3";
+  return "适应窗口";
+}
+
 }  // namespace
 
 std::string NativeControlsOverlay::FormatTime(double seconds) {
@@ -463,6 +479,7 @@ void NativeControlsOverlay::SetState(const NativeControlsState& state) {
       static_cast<int>(std::lround(state.outro_sec)) !=
           static_cast<int>(std::lround(state_.outro_sec)) ||
       NearestRateLabel(state.speed) != NearestRateLabel(state_.speed) ||
+      AspectButtonLabel(state.aspect_mode) != AspectButtonLabel(state_.aspect_mode) ||
       state.is_fullscreen != state_.is_fullscreen ||
       state.can_prev != state_.can_prev ||
       state.can_next != state_.can_next ||
@@ -615,6 +632,13 @@ void NativeControlsOverlay::RecomputeLayout() {
   const int speed_w = std::max(
       Px(52.0, dpr), measureWidth(speed_label, 12.0, false) + Px(28.0, dpr));
   pushRight(ControlId::kSpeed, speed_w, Px(26.0, dpr), "倍速");
+
+  rx -= Px(6.0, dpr);
+  const std::string aspect_label = AspectButtonLabel(state_.aspect_mode);
+  const int aspect_w = std::max(
+      Px(52.0, dpr), measureWidth(aspect_label, 12.0, false) + Px(28.0, dpr));
+  pushRight(ControlId::kAspect, aspect_w, Px(26.0, dpr),
+            "画面比例：" + AspectMenuLabel(state_.aspect_mode));
 
   rx -= Px(6.0, dpr);
   const std::string outro_label = state_.outro_sec > 0
@@ -826,6 +850,12 @@ bool NativeControlsOverlay::FocusActivate() {
     }
     return true;
   }
+  if (focused_id_ == ControlId::kAspect) {
+    if (callbacks_.on_action) {
+      callbacks_.on_action("aspectCycle", 0);
+    }
+    return true;
+  }
   ExecuteControlClick(focused_id_);
   return true;
 }
@@ -880,13 +910,27 @@ void NativeControlsOverlay::ExecuteControlClick(ControlId id) {
     case ControlId::kOutro:
       callbacks_.on_action("markOutro", 0);
       break;
+    case ControlId::kAspect: {
+      if (menu_suppress_guard_ == ControlId::kAspect) {
+        menu_suppress_guard_ = ControlId::kNone;
+        return;
+      }
+      const HitItem* item = FindItem(ControlId::kAspect);
+      if (item && callbacks_.on_open_aspect_menu) {
+        active_menu_id_ = ControlId::kAspect;
+        callbacks_.on_open_aspect_menu(ToCoordClientRect(item->rc),
+                                       std::max(1.0, layout_.dpr));
+      }
+      break;
+    }
     case ControlId::kSpeed: {
-      if (speed_suppress_guard_ == ControlId::kSpeed) {
-        speed_suppress_guard_ = ControlId::kNone;
+      if (menu_suppress_guard_ == ControlId::kSpeed) {
+        menu_suppress_guard_ = ControlId::kNone;
         return;
       }
       const HitItem* item = FindItem(ControlId::kSpeed);
       if (item && callbacks_.on_open_speed_menu) {
+        active_menu_id_ = ControlId::kSpeed;
         callbacks_.on_open_speed_menu(ToCoordClientRect(item->rc),
                                       std::max(1.0, layout_.dpr));
       }
@@ -1060,17 +1104,22 @@ void NativeControlsOverlay::Render() {
         continue;
       }
 
-      if (item.id == ControlId::kSpeed) {
+      if (item.id == ControlId::kSpeed || item.id == ControlId::kAspect) {
         Gdiplus::GraphicsPath p;
         AddRoundedRectPath(&p, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, 6.0f * scale);
         Gdiplus::SolidBrush bg(Gdiplus::Color(255, 27, 31, 36));
         g.FillPath(&bg, &p);
-        const bool open = callbacks_.is_menu_visible && callbacks_.is_menu_visible();
+        const bool menu_vis =
+            callbacks_.is_menu_visible && callbacks_.is_menu_visible();
+        const bool open = menu_vis && active_menu_id_ == item.id;
         Gdiplus::Pen bd((hov || open) ? Gdiplus::Color(190, 255, 255, 255)
                                       : Gdiplus::Color(255, 36, 42, 50),
                         1.0f);
         g.DrawPath(&bd, &p);
-        const std::wstring wl = Utf8ToWideLocal(NearestRateLabel(state_.speed));
+        const std::string lbl = (item.id == ControlId::kSpeed)
+                                    ? NearestRateLabel(state_.speed)
+                                    : AspectButtonLabel(state_.aspect_mode);
+        const std::wstring wl = Utf8ToWideLocal(lbl);
         Gdiplus::SolidBrush fg(Gdiplus::Color(255, 230, 237, 243));
         const float chev_w = 14.0f * scale;
         g.DrawString(wl.c_str(), static_cast<INT>(wl.size()), &reg_12,
@@ -1317,12 +1366,17 @@ LRESULT NativeControlsOverlay::HandleMessage(HWND hwnd,
       const bool menu_open =
           callbacks_.is_menu_visible && callbacks_.is_menu_visible();
       if (menu_open) {
+        const ControlId open_id = active_menu_id_;
         if (callbacks_.on_hide_menu) callbacks_.on_hide_menu();
-        if (id == ControlId::kSpeed) {
-          speed_suppress_guard_ = ControlId::kSpeed;
+        if (id == open_id &&
+            (id == ControlId::kSpeed || id == ControlId::kAspect)) {
+          menu_suppress_guard_ = id;
+        } else {
+          menu_suppress_guard_ = ControlId::kNone;
         }
+        active_menu_id_ = ControlId::kNone;
       } else {
-        speed_suppress_guard_ = ControlId::kNone;
+        menu_suppress_guard_ = ControlId::kNone;
       }
 
       if (tooltip_shown_ && callbacks_.on_hide_tooltip) {

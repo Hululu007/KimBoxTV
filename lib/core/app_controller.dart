@@ -114,8 +114,36 @@ class AppState {
           ? secs
           : defaultCacheSecs;
 
+  static const List<String> videoAspectModes = [
+    'fit',
+    'fill',
+    'crop',
+    '16:9',
+    '4:3',
+  ];
+
+  static String normalizeVideoAspect(String? mode) =>
+      mode != null && videoAspectModes.contains(mode) ? mode : 'fit';
+
+  static String videoAspectLabel(String mode) {
+    switch (mode) {
+      case 'fill':
+        return '填充';
+      case 'crop':
+        return '裁剪';
+      case '16:9':
+        return '16:9';
+      case '4:3':
+        return '4:3';
+      case 'fit':
+      default:
+        return '适应窗口';
+    }
+  }
+
   final int cacheSecs;
   final String hwdecMode; // 'auto' | 'hw' | 'sw'
+  final String videoAspect; // 'fit' | 'fill' | 'crop' | '16:9' | '4:3'
 
   final List<ExternalPlayerInfo> externalPlayers;
   final String selectedExternalPlayerId;
@@ -135,7 +163,7 @@ class AppState {
   final String? bossKeyError;
 
   const AppState({
-    this.version = '3.18.79',
+    this.version = '3.18.80',
     required this.startedAt,
     this.configs = const [],
     this.currentConfigId,
@@ -188,6 +216,7 @@ class AppState {
     this.autoSwitchSourceEnabled = true,
     this.cacheSecs = 120,
     this.hwdecMode = 'auto',
+    this.videoAspect = 'fit',
     this.externalPlayers = const [],
     this.selectedExternalPlayerId = '',
     this.sameSources = const [],
@@ -204,7 +233,7 @@ class AppState {
       lastError: '',
     ),
     this.updateStatus = const UpdateStatusSnapshot(
-      current: '3.18.79',
+      current: '3.18.80',
       mode: 'portable',
       checking: false,
       lastCheck: 0,
@@ -296,6 +325,7 @@ class AppState {
     bool? autoSwitchSourceEnabled,
     int? cacheSecs,
     String? hwdecMode,
+    String? videoAspect,
     List<ExternalPlayerInfo>? externalPlayers,
     String? selectedExternalPlayerId,
     List<SameSourceResult>? sameSources,
@@ -374,6 +404,7 @@ class AppState {
           autoSwitchSourceEnabled ?? this.autoSwitchSourceEnabled,
       cacheSecs: cacheSecs ?? this.cacheSecs,
       hwdecMode: hwdecMode ?? this.hwdecMode,
+      videoAspect: videoAspect ?? this.videoAspect,
       externalPlayers: externalPlayers ?? this.externalPlayers,
       selectedExternalPlayerId:
           selectedExternalPlayerId ?? this.selectedExternalPlayerId,
@@ -530,6 +561,8 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final cacheSecs = AppState.normalizeCacheSecs(rawCache);
     final rawHw = _prefs.getString('tvbox_hwdec') ?? 'auto';
     final hwdec = ['auto', 'hw', 'sw'].contains(rawHw) ? rawHw : 'auto';
+    final videoAspect =
+        AppState.normalizeVideoAspect(_prefs.getString('tvbox_video_aspect'));
     final osdVisible = _prefs.getString('tvbox_osd') == '1';
     final adDebugVisible = _prefs.getString('tvbox_addebug') == '1';
     final updatePopupEnabled = _prefs.getString('tvbox_upd_popup') != '0';
@@ -572,6 +605,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       adMode: adMode,
       cacheSecs: cacheSecs,
       hwdecMode: hwdec,
+      videoAspect: videoAspect,
       osdVisible: osdVisible,
       adDebugVisible: adDebugVisible,
       updatePopupEnabled: updatePopupEnabled,
@@ -591,6 +625,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
 
     modalBridge.ensureBound();
     mpvService.ensureInitialized();
+    unawaited(mpvService.setAspectMode(videoAspect));
     unawaited(PlaybackNetwork.warmSystemProxyAsync());
     if (adDebugVisible) _startMpvMetaTimer();
 
@@ -4670,6 +4705,18 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final label = labels[mode] ?? mode;
     await mpvService.setHwdecMode(mode);
     await _reloadActiveEpisodeWithLabel('解码方式：$label');
+  }
+
+  Future<void> saveVideoAspect(String mode, {bool toast = true}) async {
+    final normalized = AppState.normalizeVideoAspect(mode);
+    _prefs.setString('tvbox_video_aspect', normalized);
+    if (state.videoAspect != normalized) {
+      state = state.copyWith(videoAspect: normalized);
+    }
+    await mpvService.setAspectMode(normalized);
+    if (toast) {
+      showToast('画面比例：${AppState.videoAspectLabel(normalized)}', 1400);
+    }
   }
 
   @override

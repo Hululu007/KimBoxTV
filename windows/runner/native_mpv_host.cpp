@@ -426,6 +426,7 @@ bool NativeMpvHost::EnsureMpvCreated() {
     }
   }
   if (!ctx_) return false;
+  ApplyAspectLocked();
 
   stop_events_.store(false);
   event_thread_ = std::thread(&NativeMpvHost::EventLoop, this);
@@ -1034,10 +1035,30 @@ bool NativeMpvHost::EnsureControlsOverlay() {
       mi.selected = (i == best);
       items.push_back(std::move(mi));
     }
-    menu_controls_speed_ = true;
+    controls_menu_kind_ = ControlsMenuKind::kSpeed;
     ShowMenu(std::move(items), anchor_rc.left, anchor_rc.top,
              anchor_rc.right - anchor_rc.left, anchor_rc.bottom - anchor_rc.top,
              dpr, 96.0);
+    if (controls_overlay_) controls_overlay_->SetState(controls_state_);
+  };
+  cb.on_open_aspect_menu = [this](const RECT& anchor_rc, double dpr) {
+    static constexpr const char* kKeys[] = {"fit", "fill", "crop", "16:9", "4:3"};
+    static constexpr const char* kLabels[] = {"适应窗口", "填充", "裁剪", "16:9", "4:3"};
+    std::string cur = controls_state_.aspect_mode;
+    if (cur.empty()) cur = "fit";
+    std::vector<NativeMenuItem> items;
+    items.reserve(5);
+    for (int i = 0; i < 5; ++i) {
+      NativeMenuItem mi;
+      mi.label = kLabels[i];
+      mi.enabled = true;
+      mi.selected = (cur == kKeys[i]);
+      items.push_back(std::move(mi));
+    }
+    controls_menu_kind_ = ControlsMenuKind::kAspect;
+    ShowMenu(std::move(items), anchor_rc.left, anchor_rc.top,
+             anchor_rc.right - anchor_rc.left, anchor_rc.bottom - anchor_rc.top,
+             dpr, 116.0);
     if (controls_overlay_) controls_overlay_->SetState(controls_state_);
   };
   cb.on_show_tooltip = [this](const std::string& text, const RECT& anchor_rc,
@@ -1104,6 +1125,45 @@ void NativeMpvHost::SetRate(double rate) {
   if (!ctx_) return;
   double r = std::clamp(rate, 0.25, 4.0);
   g_procs.set_property(ctx_, "speed", kMpvFormatDouble, &r);
+}
+
+void NativeMpvHost::SetAspectMode(const std::string& mode) {
+  std::string norm = "fit";
+  if (mode == "fill" || mode == "crop" || mode == "16:9" || mode == "4:3") {
+    norm = mode;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mpv_mu_);
+    aspect_mode_ = norm;
+    ApplyAspectLocked();
+  }
+  controls_state_.aspect_mode = norm;
+  if (controls_overlay_) controls_overlay_->SetState(controls_state_);
+}
+
+void NativeMpvHost::ApplyAspectLocked() {
+  if (!ctx_) return;
+  if (aspect_mode_ == "fill") {
+    g_procs.set_property_string(ctx_, "keepaspect", "no");
+    g_procs.set_property_string(ctx_, "panscan", "0.0");
+    g_procs.set_property_string(ctx_, "video-aspect-override", "-1");
+  } else if (aspect_mode_ == "crop") {
+    g_procs.set_property_string(ctx_, "keepaspect", "yes");
+    g_procs.set_property_string(ctx_, "panscan", "1.0");
+    g_procs.set_property_string(ctx_, "video-aspect-override", "-1");
+  } else if (aspect_mode_ == "16:9") {
+    g_procs.set_property_string(ctx_, "keepaspect", "yes");
+    g_procs.set_property_string(ctx_, "panscan", "0.0");
+    g_procs.set_property_string(ctx_, "video-aspect-override", "16:9");
+  } else if (aspect_mode_ == "4:3") {
+    g_procs.set_property_string(ctx_, "keepaspect", "yes");
+    g_procs.set_property_string(ctx_, "panscan", "0.0");
+    g_procs.set_property_string(ctx_, "video-aspect-override", "4:3");
+  } else {
+    g_procs.set_property_string(ctx_, "keepaspect", "yes");
+    g_procs.set_property_string(ctx_, "panscan", "0.0");
+    g_procs.set_property_string(ctx_, "video-aspect-override", "-1");
+  }
 }
 
 void NativeMpvHost::SetSubTrack(const std::string& id) {
@@ -1402,9 +1462,9 @@ int NativeMpvHost::HitTestMenu(int x, int y) const {
 
 void NativeMpvHost::HideMenu(bool notify_dismiss) {
   const bool was_visible = menu_visible_;
-  const bool from_controls = menu_controls_speed_;
+  const bool from_controls = controls_menu_kind_ != ControlsMenuKind::kNone;
   menu_visible_ = false;
-  menu_controls_speed_ = false;
+  controls_menu_kind_ = ControlsMenuKind::kNone;
   menu_hovered_idx_ = -1;
   menu_pressed_idx_ = -1;
   menu_tracking_leave_ = false;
@@ -1736,9 +1796,9 @@ LRESULT NativeMpvHost::HandleMenuMessage(HWND hwnd,
       if (idx >= 0 && idx == pressed &&
           idx < static_cast<int>(menu_items_.size()) &&
           menu_items_[idx].enabled) {
-        const bool from_controls = menu_controls_speed_;
+        const ControlsMenuKind menu_kind = controls_menu_kind_;
         HideMenu(false);
-        if (from_controls) {
+        if (menu_kind == ControlsMenuKind::kSpeed) {
           static constexpr double kRates[] = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
           if (idx >= 0 && idx < 6) {
             const double rate = kRates[idx];
@@ -1746,6 +1806,12 @@ LRESULT NativeMpvHost::HandleMenuMessage(HWND hwnd,
             controls_state_.speed = rate;
             if (controls_overlay_) controls_overlay_->SetState(controls_state_);
             NotifyControlAction("speed", rate);
+          }
+        } else if (menu_kind == ControlsMenuKind::kAspect) {
+          static constexpr const char* kKeys[] = {"fit", "fill", "crop", "16:9", "4:3"};
+          if (idx >= 0 && idx < 5) {
+            SetAspectMode(kKeys[idx]);
+            NotifyControlAction("aspect", static_cast<double>(idx));
           }
         } else if (channel_) {
           flutter::EncodableMap payload;
@@ -2012,6 +2078,13 @@ void NativeMpvHost::HandleMethodCall(
     result->Success(flutter::EncodableValue(true));
     return;
   }
+  if (method == "setAspectMode") {
+    std::string mode = "fit";
+    GetStringArg(args, "mode", &mode);
+    SetAspectMode(mode);
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
   if (method == "setHwdecMode") {
     std::string mode = "auto";
     GetStringArg(args, "mode", &mode);
@@ -2133,6 +2206,7 @@ void NativeMpvHost::HandleMethodCall(
       GetDoubleArg(args, "volume", &st.volume);
       GetBoolArg(args, "muted", &st.muted);
       GetDoubleArg(args, "speed", &st.speed);
+      GetStringArg(args, "aspectMode", &st.aspect_mode);
       GetBoolArg(args, "canPrev", &st.can_prev);
       GetBoolArg(args, "canNext", &st.can_next);
       GetDoubleArg(args, "introSec", &st.intro_sec);
