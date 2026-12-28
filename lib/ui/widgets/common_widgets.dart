@@ -513,36 +513,38 @@ class _KimDropdownState<T> extends State<KimDropdown<T>> {
                 onTap: enabled ? () => unawaited(_openNativeMenu(scope!)) : null,
                 child: triggerPill,
               )
-            : PopupMenuButton<T>(
-                key: _popupKey,
-                enabled: enabled,
-                tooltip: '',
-                color: KimTheme.cardBg,
-                surfaceTintColor: Colors.transparent,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                  side: const BorderSide(color: KimTheme.border),
-                ),
-                onOpened: widget.onTapOpen,
-                onSelected: (v) => widget.onChanged?.call(v),
-                itemBuilder: (ctx) {
-                  return widget.items.map((item) {
-                    final selected = item.value == widget.value;
-                    return PopupMenuItem<T>(
-                      value: item.value,
-                      enabled: item.enabled,
-                      height: 34,
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                      child: _KimDropdownItemTile(
-                        label: item.label,
-                        selected: selected,
+            : ExcludeFocus(
+                child: PopupMenuButton<T>(
+                  key: _popupKey,
+                  enabled: enabled,
+                  tooltip: '',
+                  color: KimTheme.cardBg,
+                  surfaceTintColor: Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                    side: const BorderSide(color: KimTheme.border),
+                  ),
+                  onOpened: widget.onTapOpen,
+                  onSelected: (v) => widget.onChanged?.call(v),
+                  itemBuilder: (ctx) {
+                    return widget.items.map((item) {
+                      final selected = item.value == widget.value;
+                      return PopupMenuItem<T>(
+                        value: item.value,
                         enabled: item.enabled,
-                      ),
-                    );
-                  }).toList();
-                },
-                child: triggerPill,
+                        height: 34,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 1),
+                        child: _KimDropdownItemTile(
+                          label: item.label,
+                          selected: selected,
+                          enabled: item.enabled,
+                        ),
+                      );
+                    }).toList();
+                  },
+                  child: triggerPill,
+                ),
               ),
       ),
     );

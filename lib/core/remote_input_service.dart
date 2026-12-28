@@ -319,10 +319,10 @@ class RemoteInputService {
       return root.nextFocus() || root.focusInDirection(direction);
     }
 
-    // 弹窗或页面刚打开时 primaryFocus 往往落在 FocusScopeNode 或容器级 Focus 上：
+    // 弹窗或页面刚打开时 primaryFocus 往往落在 FocusScopeNode 上：
     // 优先向当前作用域内的第一个可聚焦子控件（如弹窗内的第一集/按钮）下沉焦点，
     // 避免误触底层首页的 onRequestInitialFocus。
-    if (primary is FocusScopeNode || primary.children.isNotEmpty) {
+    if (primary is FocusScopeNode) {
       if (primary.nextFocus()) {
         return true;
       }
