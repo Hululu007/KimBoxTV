@@ -360,7 +360,7 @@ class _PlayerSettingsCardState extends ConsumerState<PlayerSettingsCard> {
         ),
       );
 
-    return Focus(
+    return FocusScope(
       autofocus: true,
       onKeyEvent: _handleKey,
       child: widget.embeddedInWindow

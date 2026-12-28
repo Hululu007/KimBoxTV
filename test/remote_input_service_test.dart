@@ -204,5 +204,88 @@ void main() {
       await tester.pump();
       expect(node1.hasFocus, isTrue);
     });
+
+    testWidgets('navigates and closes showDialog route wrapped by MaterialApp.builder',
+        (tester) async {
+      final ep1 = FocusNode(debugLabel: 'ep1');
+      final ep2 = FocusNode(debugLabel: 'ep2');
+      addTearDown(ep1.dispose);
+      addTearDown(ep2.dispose);
+      int picked = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => RemoteInputShell(
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    showDialog<void>(
+                      context: context,
+                      builder: (_) => FocusScope(
+                        autofocus: true,
+                        child: Dialog(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              KimFocusable(
+                                focusNode: ep1,
+                                onActivate: () => picked = 1,
+                                child: const SizedBox(
+                                  width: 80,
+                                  height: 40,
+                                  child: Text('第1集'),
+                                ),
+                              ),
+                              KimFocusable(
+                                focusNode: ep2,
+                                onActivate: () => picked = 2,
+                                child: const SizedBox(
+                                  width: 80,
+                                  height: 40,
+                                  child: Text('第2集'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('第1集'), findsOneWidget);
+
+      // First directional press descends into dialog's first KimFocusable
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(ep1.hasFocus, isTrue);
+
+      // Right arrow moves to second episode inside dialog
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(ep2.hasFocus, isTrue);
+
+      // Gamepad/remote confirm activates ep2
+      RemoteInputService.instance.dispatchAction(RemoteAction.confirm);
+      await tester.pump();
+      expect(picked, 2);
+
+      // Remote back closes the dialog
+      RemoteInputService.instance.dispatchAction(RemoteAction.back);
+      await tester.pumpAndSettle();
+      expect(find.text('第1集'), findsNothing);
+    });
   });
 }

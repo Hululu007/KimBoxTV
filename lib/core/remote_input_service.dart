@@ -291,17 +291,33 @@ class RemoteInputService {
 
   bool _moveFocus(TraversalDirection direction) {
     final primary = FocusManager.instance.primaryFocus;
-    if (primary == null ||
-        primary is FocusScopeNode ||
-        primary.context == null) {
+    if (primary == null || primary.context == null) {
       if (onRequestInitialFocus != null) {
         onRequestInitialFocus!();
         return true;
       }
       final root = FocusManager.instance.rootScope;
       if (root.context == null) return false;
-      return root.focusInDirection(direction);
+      return root.nextFocus() || root.focusInDirection(direction);
     }
+
+    // 弹窗或页面刚打开时 primaryFocus 往往落在 FocusScopeNode 或容器级 Focus 上：
+    // 优先向当前作用域内的第一个可聚焦子控件（如弹窗内的第一集/按钮）下沉焦点，
+    // 避免误触底层首页的 onRequestInitialFocus。
+    if (primary is FocusScopeNode || primary.children.isNotEmpty) {
+      if (primary.nextFocus()) {
+        return true;
+      }
+      if (primary.focusInDirection(direction)) {
+        return true;
+      }
+      if (onRequestInitialFocus != null) {
+        onRequestInitialFocus!();
+        return true;
+      }
+      return false;
+    }
+
     final moved = primary.focusInDirection(direction);
     if (!moved && primary.enclosingScope != null) {
       return primary.enclosingScope!.focusInDirection(direction);

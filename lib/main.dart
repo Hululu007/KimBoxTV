@@ -148,7 +148,10 @@ class _KimBoxAppState extends ConsumerState<KimBoxApp> with WindowListener {
       title: 'KimBoxTV',
       debugShowCheckedModeBanner: false,
       theme: KimTheme.buildTheme(),
-      home: const RemoteInputShell(child: _RootShell()),
+      builder: (context, child) => RemoteInputShell(
+        child: child ?? const SizedBox.shrink(),
+      ),
+      home: const _RootShell(),
     );
   }
 }

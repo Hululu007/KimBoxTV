@@ -42,7 +42,10 @@ class _OverlayApp extends StatelessWidget {
       title: 'KimBoxTV Overlay',
       debugShowCheckedModeBanner: false,
       theme: KimTheme.buildTheme(),
-      home: const RemoteInputShell(child: OverlayHostPage()),
+      builder: (context, child) => RemoteInputShell(
+        child: child ?? const SizedBox.shrink(),
+      ),
+      home: const OverlayHostPage(),
     );
   }
 }
@@ -55,7 +58,7 @@ class OverlayHostPage extends ConsumerStatefulWidget {
 }
 
 class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
-  final FocusNode _rootFocus = FocusNode();
+  final FocusScopeNode _rootFocus = FocusScopeNode(debugLabel: 'OverlayRoot');
   final GlobalKey _measureKey = GlobalKey();
   String _kind = '';
   int _sessionId = 0;
@@ -288,8 +291,8 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
       content = const ColoredBox(color: KimTheme.toolbarBg);
     }
 
-    return Focus(
-      focusNode: _rootFocus,
+    return FocusScope(
+      node: _rootFocus,
       autofocus: true,
       onKeyEvent: _handleKey,
       child: Scaffold(

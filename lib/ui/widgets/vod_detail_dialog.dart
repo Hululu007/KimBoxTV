@@ -1082,7 +1082,7 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
         ),
       );
 
-    return Focus(
+    return FocusScope(
       autofocus: true,
       onKeyEvent: _handleDialogKey,
       child: widget.embeddedInWindow
