@@ -54,7 +54,17 @@ class _RemoteSearchKeyboardDialogState
   Timer? _debounce;
   int _seq = 0;
   bool _loading = false;
+  bool _closed = false;
   List<SearchSuggestion> _suggestions = const [];
+
+  void _close([String? result]) {
+    if (_closed || !mounted) return;
+    _closed = true;
+    final nav = Navigator.of(context);
+    if (nav.canPop()) {
+      nav.pop(result);
+    }
+  }
 
   @override
   void initState() {
@@ -89,7 +99,7 @@ class _RemoteSearchKeyboardDialogState
       return true;
     }
     if (action == RemoteAction.back) {
-      Navigator.of(context).pop();
+      _close();
       return true;
     }
     return false;
@@ -121,7 +131,7 @@ class _RemoteSearchKeyboardDialogState
   void _submit(String raw) {
     final q = raw.trim();
     if (q.isEmpty) return;
-    Navigator.of(context).pop(q);
+    _close(q);
   }
 
   void _scheduleSuggest(String raw) {
@@ -159,7 +169,7 @@ class _RemoteSearchKeyboardDialogState
     }
     final key = event.logicalKey;
     if (event is KeyDownEvent && RemoteInputService.isBackKey(key)) {
-      Navigator.of(context).pop();
+      _close();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.backspace) {
@@ -235,7 +245,7 @@ class _RemoteSearchKeyboardDialogState
                       variant: KimButtonVariant.ghost,
                       tooltip: '关闭',
                       padding: const EdgeInsets.all(6),
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: () => _close(),
                       child: const Icon(
                         Icons.close_rounded,
                         size: 18,

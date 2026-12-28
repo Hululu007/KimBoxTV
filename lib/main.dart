@@ -151,7 +151,10 @@ class _KimBoxAppState extends ConsumerState<KimBoxApp> with WindowListener {
       builder: (context, child) => RemoteInputShell(
         child: child ?? const SizedBox.shrink(),
       ),
-      home: const _RootShell(),
+      home: const PopScope(
+        canPop: false,
+        child: _RootShell(),
+      ),
     );
   }
 }

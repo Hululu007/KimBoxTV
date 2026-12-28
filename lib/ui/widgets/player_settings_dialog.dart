@@ -44,7 +44,7 @@ class _PlayerSettingsCardState extends ConsumerState<PlayerSettingsCard> {
     if (widget.onClose != null) {
       widget.onClose!.call();
     } else if (mounted) {
-      Navigator.of(context).pop();
+      Navigator.of(context).maybePop();
     }
   }
 

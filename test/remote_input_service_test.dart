@@ -336,5 +336,42 @@ void main() {
       await tester.pumpAndSettle();
       expect(result, '她们的罪名');
     });
+
+    testWidgets('duplicate Back events within 180ms do not pop root route',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => RemoteInputShell(
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: PopScope(
+            canPop: false,
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => showRemoteSearchKeyboardDialog(context),
+                    child: const Text('HomeRoot'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('HomeRoot'));
+      await tester.pumpAndSettle();
+      expect(find.text('遥控器搜索键盘'), findsOneWidget);
+
+      // Simulate WM_APPCOMMAND + Escape/BrowserBack key arriving together
+      RemoteInputService.instance.dispatchAction(RemoteAction.back);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      // Dialog closes cleanly and HomeRoot remains intact (never black screen)
+      expect(find.text('遥控器搜索键盘'), findsNothing);
+      expect(find.text('HomeRoot'), findsOneWidget);
+    });
   });
 }

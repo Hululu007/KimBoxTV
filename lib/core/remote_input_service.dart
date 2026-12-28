@@ -44,6 +44,7 @@ class RemoteInputService {
   final List<RemoteActionHandler> _handlers = <RemoteActionHandler>[];
   bool _attached = false;
   Offset? _lastMousePos;
+  DateTime? _lastBackAt;
 
   /// 当空间导航无当前焦点时，用于请求首焦点的兜底回调。
   VoidCallback? onRequestInitialFocus;
@@ -64,8 +65,21 @@ class RemoteInputService {
     _handlers.clear();
     tvFocusActive.value = false;
     _lastMousePos = null;
+    _lastBackAt = null;
     onRequestInitialFocus = null;
     onRootBack = null;
+  }
+
+  /// 防止蓝牙/2.4G 遥控器返回键同时触发 `WM_APPCOMMAND` 与 `KeyDown(BrowserBack/Escape)`
+  /// 导致在极短时间内连续关闭两层页面。
+  bool _consumeBackDedup() {
+    final now = DateTime.now();
+    if (_lastBackAt != null &&
+        now.difference(_lastBackAt!) < const Duration(milliseconds: 180)) {
+      return false;
+    }
+    _lastBackAt = now;
+    return true;
   }
 
   void pushHandler(RemoteActionHandler handler) {
@@ -163,6 +177,10 @@ class RemoteInputService {
   /// 分发一个规范化的遥控器/手柄动作。返回 `true` 表示已被消费。
   bool dispatchAction(RemoteAction action, {bool isRepeat = false}) {
     activateTvFocus();
+
+    if (action == RemoteAction.back && !isRepeat && !_consumeBackDedup()) {
+      return true;
+    }
 
     // 1. 优先交由栈顶拦截器处理（如 PlayerView、下拉菜单、特殊弹窗）
     for (int i = _handlers.length - 1; i >= 0; i--) {
