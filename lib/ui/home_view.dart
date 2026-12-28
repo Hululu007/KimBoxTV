@@ -13,6 +13,7 @@ import 'theme.dart';
 import 'widgets/common_widgets.dart';
 import 'widgets/kim_focusable.dart';
 import 'widgets/modals.dart';
+import 'widgets/remote_keyboard_dialog.dart';
 import 'widgets/update_dialog.dart';
 import 'widgets/vod_detail_dialog.dart';
 import 'widgets/window_title_bar.dart';
@@ -175,6 +176,25 @@ class _HomeViewState extends ConsumerState<HomeView>
       }
     }
     return false;
+  }
+
+  Future<void> _openRemoteSearchKeyboard() async {
+    if (!mounted) return;
+    _hideSuggestions();
+    _searchFocus.unfocus();
+    final picked = await showRemoteSearchKeyboardDialog(
+      context,
+      initialText: _searchCtrl.text,
+    );
+    if (!mounted) return;
+    if (picked != null && picked.trim().isNotEmpty) {
+      final q = picked.trim();
+      _searchCtrl.text = q;
+      _searchCtrl.selection = TextSelection.collapsed(offset: q.length);
+      _submitSearch(q, ref.read(appControllerProvider.notifier));
+    } else {
+      _searchWrapperFocus.requestFocus();
+    }
   }
 
   void _scheduleCheckUpdateDialog() {
@@ -946,7 +966,7 @@ class _HomeViewState extends ConsumerState<HomeView>
                           child: KimFocusable(
                             focusNode: _searchWrapperFocus,
                             borderRadius: 6,
-                            onActivate: () => _searchFocus.requestFocus(),
+                            onActivate: () => unawaited(_openRemoteSearchKeyboard()),
                             child: Focus(
                               skipTraversal: true,
                               onKeyEvent: _handleSearchKeyEvent,

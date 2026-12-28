@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kimbox_tv/core/remote_input_service.dart';
+import 'package:kimbox_tv/core/search_suggest_service.dart';
 import 'package:kimbox_tv/ui/widgets/kim_focusable.dart';
+import 'package:kimbox_tv/ui/widgets/remote_keyboard_dialog.dart';
 
 void main() {
   setUp(() {
@@ -286,6 +288,53 @@ void main() {
       RemoteInputService.instance.dispatchAction(RemoteAction.back);
       await tester.pumpAndSettle();
       expect(find.text('第1集'), findsNothing);
+    });
+
+    testWidgets('remote search keyboard inputs initials and submits suggestion',
+        (tester) async {
+      String? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => RemoteInputShell(
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    result = await showRemoteSearchKeyboardDialog(
+                      context,
+                      suggestLoader: (q) async => [
+                        const SearchSuggestion(
+                          title: '她们的罪名',
+                          subtitle: '2026 · 国产剧',
+                        ),
+                      ],
+                    );
+                  },
+                  child: const Text('Search'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Search'));
+      await tester.pumpAndSettle();
+      expect(find.text('遥控器搜索键盘'), findsOneWidget);
+
+      // Autofocus is on 'A'; confirm appends 'A'
+      RemoteInputService.instance.dispatchAction(RemoteAction.confirm);
+      await tester.pump(const Duration(milliseconds: 260));
+      await tester.pumpAndSettle();
+      expect(find.text('她们的罪名'), findsOneWidget);
+
+      // Tapping suggestion returns the full movie title
+      await tester.tap(find.text('她们的罪名'));
+      await tester.pumpAndSettle();
+      expect(result, '她们的罪名');
     });
   });
 }

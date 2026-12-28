@@ -18,7 +18,7 @@
     - 为 `NativeControlsOverlay` 增加 `focused_id_` 亮青色外发光焦点框、自动 Tooltip 展示与 `FocusEnter / FocusMove / FocusActivate / FocusClear` 接口；通过遥控器/手柄激活倍速按钮时自动循环切换 `0.5x ~ 2.0x` 倍速，鼠标移动时自动清除焦点环。
   - **统一输入服务、无感键鼠切换与全界面焦点适配（`lib/core/remote_input_service.dart`、`lib/ui/widgets/kim_focusable.dart`、`main.dart`、`overlay_main.dart`、`common_widgets.dart`、`home_view.dart`、`vod_detail_dialog.dart`、`player_settings_dialog.dart`、`modals.dart`）**：
     - 实现键鼠无感切换：按下方向键、遥控器或手柄时自动亮起 `KimTheme.cyan` 焦点框并平滑滚动居中，真实鼠标移动（>4px）或点击时自动隐藏，零桌面视觉干扰。
-    - 全面适配 `KimButton`、`KimDropdown`、首页分类/筛选/海报网格（获焦 1.03x 微缩放）/搜索防困与热词历史点选、详情跨站换源/线路/剧集网格、播放设置复选框及次级弹窗。
+    - 全面适配 `KimButton`、`KimDropdown`、首页分类/筛选/海报网格（获焦 1.03x 微缩放）、详情跨站换源/线路/剧集网格、播放设置复选框及次级弹窗；遥控器/手柄聚焦搜索框按确认自动呼出应用内「遥控器搜索键盘」（左侧 6×6 首拼/数字键盘 + 右侧实时首拼联想列表，手柄 X 退格 / Y 清空 / Start 搜索，鼠标点击搜索框仍保持桌面直输体验）。
   - **播放页「直觉播控 ↔ 底部控制栏导航」双态交互（`lib/ui/player_view.dart`）**：
     - 窗口和全屏下按左右快进退 10 秒、确认/A 暂停/播放、按「↓」直接唤醒并进入底部按钮焦点导航（左右切换、确认触发、上键或返回退出焦点）；音量由手柄右摇杆或遥控器自带音量键控制；手柄 `X`（选集）、`Y`（设置）、`LB/RB`（上下集）、`LT/RT`（快退/进 30 秒）、`Start`（全屏）、`View`（OSD）随时一键直达。
   - 同步递增版本号至 `3.18.78`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
