@@ -100,7 +100,6 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   bool _hideCursor = false;
   bool _modalOpen = false;
   bool _controlsFocusActive = false;
-  bool _navReadyAfterShow = false;
   bool _adDebugPanelOpen = false;
   int _adDebugSessionSeq = 0;
   bool _wasFullscreen = false;
@@ -256,7 +255,6 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
             _mpv.isNativeMenuVisible) {
           return;
         }
-        _navReadyAfterShow = false;
         setState(() {
           _barsVisible = false;
           _hideCursor = true;
@@ -267,10 +265,23 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     }
   }
 
+  void _enterControlsFocus() {
+    _barHideTimer?.cancel();
+    _controlsFocusActive = true;
+    final wasHidden = !_barsVisible || _hideCursor;
+    if (wasHidden) {
+      setState(() {
+        _barsVisible = true;
+        _hideCursor = false;
+      });
+    }
+    _syncNativeStage(ref.read(appControllerProvider), _ctrl);
+    unawaited(_mpv.focusControlsEnter());
+  }
+
   void _exitControlsFocus() {
     if (!_controlsFocusActive) return;
     _controlsFocusActive = false;
-    _navReadyAfterShow = false;
     unawaited(_mpv.focusControlsClear());
   }
 
@@ -300,7 +311,6 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     _optimisticSeekPos = target;
     _optimisticSeekUntil = now.add(const Duration(milliseconds: 1200));
     _mpv.seekAbsolute(target);
-    _navReadyAfterShow = false;
     _showBars();
   }
 
@@ -315,7 +325,6 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     _optimisticVol = target;
     _optimisticVolUntil = now.add(const Duration(milliseconds: 1200));
     _mpv.setVolume(target);
-    _navReadyAfterShow = false;
     _showBars();
   }
 
@@ -375,7 +384,6 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         _exitControlsFocus();
         final nextPaused = !st.mpv.paused;
         _mpv.playOrPause();
-        _navReadyAfterShow = true;
         _showBars(assumePaused: nextPaused);
         return true;
       default:
@@ -405,7 +413,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       return true;
     }
 
-    // 状态 1：直觉播控态
+    // 状态 1：直觉播控态（音量由手柄右摇杆或遥控器自带音量键控制）
     if (action == RemoteAction.right) {
       _seekRelative(10);
       return true;
@@ -414,24 +422,19 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       _seekRelative(-10);
       return true;
     }
-    if (action == RemoteAction.up) {
-      _adjustVolume(5);
+    if (action == RemoteAction.down) {
+      if (!isRepeat) {
+        _enterControlsFocus();
+      }
       return true;
     }
-    if (action == RemoteAction.down) {
-      if (!isRepeat && _barsVisible && _navReadyAfterShow) {
-        _controlsFocusActive = true;
-        _barHideTimer?.cancel();
-        unawaited(_mpv.focusControlsEnter());
-        return true;
-      }
-      _adjustVolume(-5);
+    if (action == RemoteAction.up) {
+      _showBars();
       return true;
     }
     if (action == RemoteAction.confirm && !isRepeat) {
       final nextPaused = !st.mpv.paused;
       _mpv.playOrPause();
-      _navReadyAfterShow = true;
       _showBars(assumePaused: nextPaused);
       return true;
     }
