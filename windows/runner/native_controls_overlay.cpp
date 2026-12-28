@@ -778,18 +778,22 @@ bool NativeControlsOverlay::FocusEnter(ControlId preferred) {
 
 bool NativeControlsOverlay::FocusMove(int delta) {
   if (disposed_ || !visible_ || items_.empty()) return false;
-  std::vector<ControlId> focusables;
+  std::vector<const HitItem*> focusables;
   focusables.reserve(items_.size());
   for (const auto& it : items_) {
     if (it.enabled && it.id != ControlId::kSeekSlider &&
         it.id != ControlId::kVolumeSlider && it.id != ControlId::kNone) {
-      focusables.push_back(it.id);
+      focusables.push_back(&it);
     }
   }
   if (focusables.empty()) return false;
+  std::sort(focusables.begin(), focusables.end(),
+            [](const HitItem* a, const HitItem* b) {
+              return a->rc.left < b->rc.left;
+            });
   int cur_idx = -1;
   for (int i = 0; i < static_cast<int>(focusables.size()); ++i) {
-    if (focusables[static_cast<size_t>(i)] == focused_id_) {
+    if (focusables[static_cast<size_t>(i)]->id == focused_id_) {
       cur_idx = i;
       break;
     }
@@ -797,7 +801,7 @@ bool NativeControlsOverlay::FocusMove(int delta) {
   const int n = static_cast<int>(focusables.size());
   const int next_idx =
       cur_idx < 0 ? 0 : ((cur_idx + delta) % n + n) % n;
-  focused_id_ = focusables[static_cast<size_t>(next_idx)];
+  focused_id_ = focusables[static_cast<size_t>(next_idx)]->id;
   if (const HitItem* f = FindItem(focused_id_)) {
     ShowTooltipNow(focused_id_, (f->rc.left + f->rc.right) / 2);
   }
