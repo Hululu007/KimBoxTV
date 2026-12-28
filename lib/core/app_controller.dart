@@ -137,7 +137,7 @@ class AppState {
         return '4:3';
       case 'fit':
       default:
-        return '适应窗口';
+        return '适应';
     }
   }
 

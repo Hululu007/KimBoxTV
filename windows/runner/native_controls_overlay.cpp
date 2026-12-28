@@ -366,7 +366,7 @@ std::string AspectMenuLabel(const std::string& mode) {
   if (mode == "crop") return "裁剪";
   if (mode == "16:9") return "16:9";
   if (mode == "4:3") return "4:3";
-  return "适应窗口";
+  return "适应";
 }
 
 }  // namespace

@@ -1043,7 +1043,7 @@ bool NativeMpvHost::EnsureControlsOverlay() {
   };
   cb.on_open_aspect_menu = [this](const RECT& anchor_rc, double dpr) {
     static constexpr const char* kKeys[] = {"fit", "fill", "crop", "16:9", "4:3"};
-    static constexpr const char* kLabels[] = {"适应窗口", "填充", "裁剪", "16:9", "4:3"};
+    static constexpr const char* kLabels[] = {"适应", "填充", "裁剪", "16:9", "4:3"};
     std::string cur = controls_state_.aspect_mode;
     if (cur.empty()) cur = "fit";
     std::vector<NativeMenuItem> items;
@@ -1058,7 +1058,7 @@ bool NativeMpvHost::EnsureControlsOverlay() {
     controls_menu_kind_ = ControlsMenuKind::kAspect;
     ShowMenu(std::move(items), anchor_rc.left, anchor_rc.top,
              anchor_rc.right - anchor_rc.left, anchor_rc.bottom - anchor_rc.top,
-             dpr, 116.0);
+             dpr, 96.0);
     if (controls_overlay_) controls_overlay_->SetState(controls_state_);
   };
   cb.on_show_tooltip = [this](const std::string& text, const RECT& anchor_rc,

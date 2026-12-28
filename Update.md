@@ -12,13 +12,13 @@
 - **背景**：不同片源存在超宽银幕黑边、4:3 老片或拉伸变形等场景，用户希望在底部播放控制条直接切换画面比例并自动记忆偏好，下次启动或切集时无需重复设置。
 - **改动**：
   - **原生底部控制条与 libmpv 画面比例支持（`windows/runner/native_controls_overlay.*`、`windows/runner/native_mpv_host.*`）**：
-    - 在播放控制条倍速按钮左侧新增「画面比例」下拉胶囊按钮（显示当前模式简称：`适应 / 填充 / 裁剪 / 16:9 / 4:3`），鼠标点击弹出原生菜单展示完整 5 项（`适应窗口`、`填充`、`裁剪`、`16:9`、`4:3`，带当前项勾选标记），遥控器/手柄焦点导航自动纳入水平链路且按确认键可循环切换。
+    - 在播放控制条倍速按钮左侧新增「画面比例」下拉胶囊按钮（显示当前模式：`适应 / 填充 / 裁剪 / 16:9 / 4:3`），鼠标点击弹出原生菜单展示 5 项（`适应`、`填充`、`裁剪`、`16:9`、`4:3`，当前生效项高亮标记），遥控器/手柄焦点导航自动纳入水平链路且按确认键可循环切换。
     - 在 `NativeMpvHost` 实现 `SetAspectMode` 与 `ApplyAspectLocked`，实时组合设置 libmpv 的 `keepaspect`、`panscan` 与 `video-aspect-override` 属性，并在初始化与切流后自动保持生效。
   - **持久化记忆与状态联动（`lib/core/app_controller.dart`、`lib/core/mpv_player_service.dart`、`lib/ui/player_view.dart`、`lib/ui/widgets/modals.dart`）**：
-    - 使用本地偏好键 `tvbox_video_aspect` 持久化记忆用户选择（默认 `fit` 适应窗口），启动时自动恢复并同步下发至 libmpv 与控制条状态；同步更新「遥控/手柄说明」中控制条确认键说明。
+    - 使用本地偏好键 `tvbox_video_aspect` 持久化记忆用户选择（默认 `fit` 适应），启动时自动恢复并同步下发至 libmpv 与控制条状态；同步更新「遥控/手柄说明」中控制条确认键说明。
   - 同步递增版本号至 `3.18.80`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
 - **验证**：新增 `test/video_aspect_test.dart` 覆盖 5 种画面比例规范化、中文标签、MethodChannel 下发、控制条状态去重及重开流自动记忆恢复；运行 `flutter analyze` 与 `flutter test` 全部通过，并完成 Windows Release 构建与实机自检。
-- **已知边界 / 回滚方式**：画面比例为全局记忆设置（跨影片/跨集生效），随时可切回「适应窗口」恢复原始比例；回退本提交即可恢复。
+- **已知边界 / 回滚方式**：画面比例为全局记忆设置（跨影片/跨集生效），随时可切回「适应」恢复原始比例；回退本提交即可恢复。
 
 ---
 

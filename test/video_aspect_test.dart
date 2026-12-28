@@ -25,12 +25,12 @@ void main() {
     });
 
     test('returns expected Chinese/ratio labels', () {
-      expect(AppState.videoAspectLabel('fit'), '适应窗口');
+      expect(AppState.videoAspectLabel('fit'), '适应');
       expect(AppState.videoAspectLabel('fill'), '填充');
       expect(AppState.videoAspectLabel('crop'), '裁剪');
       expect(AppState.videoAspectLabel('16:9'), '16:9');
       expect(AppState.videoAspectLabel('4:3'), '4:3');
-      expect(AppState.videoAspectLabel('invalid'), '适应窗口');
+      expect(AppState.videoAspectLabel('invalid'), '适应');
     });
   });
 
