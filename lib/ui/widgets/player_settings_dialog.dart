@@ -58,7 +58,9 @@ class _PlayerSettingsCardState extends ConsumerState<PlayerSettingsCard> {
       return KeyEventResult.ignored;
     }
     if (RemoteInputService.isBackKey(event.logicalKey)) {
-      _closeModal();
+      if (RemoteInputService.instance.consumeBackGuard()) {
+        _closeModal();
+      }
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.keyS) {

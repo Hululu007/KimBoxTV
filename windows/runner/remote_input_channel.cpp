@@ -152,17 +152,22 @@ void RemoteInputHost::PollGamepads() {
     const auto& gp = state.Gamepad;
     const WORD btn = gp.wButtons;
 
-    if ((btn & XINPUT_GAMEPAD_DPAD_UP) || gp.sThumbLY > kLeftStickDeadzone) {
-      cur_mask |= (1u << kBitUp);
-    }
-    if ((btn & XINPUT_GAMEPAD_DPAD_DOWN) || gp.sThumbLY < -kLeftStickDeadzone) {
-      cur_mask |= (1u << kBitDown);
-    }
-    if ((btn & XINPUT_GAMEPAD_DPAD_LEFT) || gp.sThumbLX < -kLeftStickDeadzone) {
-      cur_mask |= (1u << kBitLeft);
-    }
-    if ((btn & XINPUT_GAMEPAD_DPAD_RIGHT) || gp.sThumbLX > kLeftStickDeadzone) {
-      cur_mask |= (1u << kBitRight);
+    if (btn & XINPUT_GAMEPAD_DPAD_UP) cur_mask |= (1u << kBitUp);
+    if (btn & XINPUT_GAMEPAD_DPAD_DOWN) cur_mask |= (1u << kBitDown);
+    if (btn & XINPUT_GAMEPAD_DPAD_LEFT) cur_mask |= (1u << kBitLeft);
+    if (btn & XINPUT_GAMEPAD_DPAD_RIGHT) cur_mask |= (1u << kBitRight);
+
+    // 左摇杆采用主轴优先，避免斜推时同一帧同时触发上下+左右导致焦点斜跳两格
+    const int lx = static_cast<int>(gp.sThumbLX);
+    const int ly = static_cast<int>(gp.sThumbLY);
+    const int abs_lx = lx < 0 ? -lx : lx;
+    const int abs_ly = ly < 0 ? -ly : ly;
+    if (abs_lx > kLeftStickDeadzone || abs_ly > kLeftStickDeadzone) {
+      if (abs_lx >= abs_ly) {
+        cur_mask |= (lx > 0) ? (1u << kBitRight) : (1u << kBitLeft);
+      } else {
+        cur_mask |= (ly > 0) ? (1u << kBitUp) : (1u << kBitDown);
+      }
     }
 
     if (btn & XINPUT_GAMEPAD_A) cur_mask |= (1u << kBitConfirm);

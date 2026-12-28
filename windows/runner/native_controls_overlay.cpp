@@ -474,6 +474,13 @@ void NativeControlsOverlay::SetState(const NativeControlsState& state) {
   if (label_changed) {
     RecomputeLayout();
   }
+  if (focused_id_ != ControlId::kNone) {
+    const HitItem* f = FindItem(focused_id_);
+    if (!f || !f->enabled) {
+      FocusEnter(ControlId::kPlayPause);
+      return;
+    }
+  }
   Render();
 }
 

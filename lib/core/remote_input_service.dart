@@ -71,8 +71,8 @@ class RemoteInputService {
   }
 
   /// 防止蓝牙/2.4G 遥控器返回键同时触发 `WM_APPCOMMAND` 与 `KeyDown(BrowserBack/Escape)`
-  /// 导致在极短时间内连续关闭两层页面。
-  bool _consumeBackDedup() {
+  /// 导致在极短时间内连续关闭两层页面（例如全屏直接退出播放，或关弹窗误触底层返回）。
+  bool consumeBackGuard() {
     final now = DateTime.now();
     if (_lastBackAt != null &&
         now.difference(_lastBackAt!) < const Duration(milliseconds: 180)) {
@@ -178,7 +178,7 @@ class RemoteInputService {
   bool dispatchAction(RemoteAction action, {bool isRepeat = false}) {
     activateTvFocus();
 
-    if (action == RemoteAction.back && !isRepeat && !_consumeBackDedup()) {
+    if (action == RemoteAction.back && !isRepeat && !consumeBackGuard()) {
       return true;
     }
 
@@ -268,10 +268,7 @@ class RemoteInputService {
       }
     }
 
-    if (isDown &&
-        (key == LogicalKeyboardKey.browserBack ||
-            key == LogicalKeyboardKey.goBack ||
-            key == LogicalKeyboardKey.gameButtonB)) {
+    if (isDown && isBackKey(key)) {
       if (dispatchAction(RemoteAction.back)) {
         return KeyEventResult.handled;
       }

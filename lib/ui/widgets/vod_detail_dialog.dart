@@ -230,7 +230,9 @@ class _VodDetailCardState extends ConsumerState<VodDetailCard> {
       return KeyEventResult.ignored;
     }
     if (RemoteInputService.isBackKey(event.logicalKey)) {
-      _closeModal();
+      if (RemoteInputService.instance.consumeBackGuard()) {
+        _closeModal();
+      }
       return KeyEventResult.handled;
     }
     if (widget.playbackMode && event.logicalKey == LogicalKeyboardKey.keyE) {

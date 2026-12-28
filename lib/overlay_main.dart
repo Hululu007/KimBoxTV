@@ -197,7 +197,9 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
       return KeyEventResult.ignored;
     }
     if (RemoteInputService.isBackKey(event.logicalKey)) {
-      _dismiss();
+      if (RemoteInputService.instance.consumeBackGuard()) {
+        _dismiss();
+      }
       return KeyEventResult.handled;
     }
     if (_kind == 'episodes' && event.logicalKey == LogicalKeyboardKey.keyE) {

@@ -643,6 +643,9 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       return KeyEventResult.handled;
     }
     if (RemoteInputService.isBackKey(k)) {
+      if (!RemoteInputService.instance.consumeBackGuard()) {
+        return KeyEventResult.handled;
+      }
       return _handleRemoteAction(RemoteAction.back, false)
           ? KeyEventResult.handled
           : KeyEventResult.ignored;

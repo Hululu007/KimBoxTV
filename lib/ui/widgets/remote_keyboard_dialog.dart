@@ -169,7 +169,9 @@ class _RemoteSearchKeyboardDialogState
     }
     final key = event.logicalKey;
     if (event is KeyDownEvent && RemoteInputService.isBackKey(key)) {
-      _close();
+      if (RemoteInputService.instance.consumeBackGuard()) {
+        _close();
+      }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.backspace) {
