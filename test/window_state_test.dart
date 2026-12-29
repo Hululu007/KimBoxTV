@@ -71,4 +71,18 @@ void main() {
     expect(loaded.x, isNull);
     expect(loaded.y, isNull);
   });
+
+  test('multi-monitor negative coordinates far from origin are preserved as valid normal bounds', () {
+    WindowStateService.writeStateSnapshot(
+      bounds: const Rect.fromLTWH(-1600, -120, 1460, 920),
+      maximized: false,
+    );
+
+    final loaded = WindowStateService.load();
+    expect(loaded.maximized, isFalse);
+    expect(loaded.x, -1600);
+    expect(loaded.y, -120);
+    expect(loaded.width, 1460);
+    expect(loaded.height, 920);
+  });
 }

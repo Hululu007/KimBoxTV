@@ -634,7 +634,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     mpvService.ensureInitialized();
     unawaited(mpvService.setAspectMode(videoAspect));
     if (launchFullscreen && !state.isFullscreen) {
-      unawaited(setFullscreen(true, silent: true));
+      await setFullscreen(true, silent: true);
     }
     unawaited(PlaybackNetwork.warmSystemProxyAsync());
     if (adDebugVisible) _startMpvMetaTimer();

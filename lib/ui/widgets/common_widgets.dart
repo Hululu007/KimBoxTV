@@ -407,7 +407,11 @@ class _KimDropdownState<T> extends State<KimDropdown<T>> {
   bool _flutterMenuOpen = false;
 
   void _openFlutterMenu() {
-    if (_flutterMenuOpen) return;
+    if (_flutterMenuOpen ||
+        widget.items.isEmpty ||
+        _popupKey.currentState == null) {
+      return;
+    }
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return;
     _flutterMenuOpen = true;

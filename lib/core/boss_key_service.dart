@@ -284,9 +284,15 @@ class WindowStateService {
     _lastNormalY = null;
   }
 
-  /// 判断坐标是否为 Windows 最大化窗口的负边框偏移（典型值 -8, -8）。
+  /// 判断坐标是否为 Windows 最大化窗口的负边框偏移（100%~250% DPI 下典型值为 -8 ~ -12，
+  /// 限定在 [-16, -4] 区间避免误伤位于主屏左上方的多显示器正常负坐标窗口）。
   static bool _looksLikeMaximizedBorder(double? x, double? y) {
-    return x != null && y != null && x <= -4 && y <= -4;
+    return x != null &&
+        y != null &&
+        x >= -16 &&
+        x <= -4 &&
+        y >= -16 &&
+        y <= -4;
   }
 
   static ({
