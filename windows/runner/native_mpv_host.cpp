@@ -920,6 +920,7 @@ void NativeMpvHost::StopPlayback() {
     }
   }
   visible_ = false;
+  HideControls(true);
   if (host_hwnd_) {
     ::KillTimer(host_hwnd_, kTapTimerId);
     ::KillTimer(host_hwnd_, kVideoReadyFallbackTimerId);
@@ -927,7 +928,10 @@ void NativeMpvHost::StopPlayback() {
   }
 }
 
-void NativeMpvHost::HideControls() {
+void NativeMpvHost::HideControls(bool clear_layout) {
+  if (clear_layout) {
+    controls_layout_.visible = false;
+  }
   if (controls_overlay_) {
     controls_overlay_->Hide();
   }

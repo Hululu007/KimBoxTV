@@ -177,7 +177,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         if (native_mpv_host_) {
           native_mpv_host_->HideTooltip();
           native_mpv_host_->HideMenu(true);
-          native_mpv_host_->HideControls();
+          native_mpv_host_->HideControls(/*clear_layout=*/false);
         }
         if (native_modal_host_) {
           native_modal_host_->SetParentHidden(true);
@@ -196,7 +196,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         if (native_mpv_host_) {
           native_mpv_host_->HideTooltip();
           native_mpv_host_->HideMenu(true);
-          native_mpv_host_->HideControls();
+          native_mpv_host_->HideControls(/*clear_layout=*/false);
         }
         if (native_modal_host_) {
           native_modal_host_->SetParentHidden(true);

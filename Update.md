@@ -8,8 +8,10 @@
 ## v3.18.81
 - **版本**：`3.18.81`
 - **日期**：`2026-12-29`
-- **标题**：修复遥控器操作播放设置下拉菜单时偶发弹出根页面导致弹窗卡死纯黑影
-- **背景**：在全屏播放中通过遥控器修改「播放设置与功能」里的「缓冲」等下拉选项时，Flutter 内置 `PopupMenuItem.handleTap()` 无条件调用 `Navigator.pop()` 且未检查当前菜单路由是否仍处于激活态；若遥控器按键抖动或在菜单 200ms 退场动画期间连按确认键，会触发第二次 `Navigator.pop()` 将浮层窗口根路由 `OverlayHostPage` 弹出，导致弹窗只剩纯黑矩形与半透明遮罩卡在视频中央。
+- **标题**：修复遥控器操作设置下拉菜单偶发黑影，以及退出播放后放大主窗口残留控制条
+- **背景**：
+  1. 在全屏播放中通过遥控器修改「播放设置与功能」里的「缓冲」等下拉选项时，Flutter 内置 `PopupMenuItem.handleTap()` 无条件调用 `Navigator.pop()` 且未检查菜单路由是否仍处于激活态；若遥控器按键抖动或在菜单 200ms 退场动画期间连按确认键，会触发第二次 `Navigator.pop()` 将浮层窗口根路由 `OverlayHostPage` 弹出，导致弹窗只剩纯黑矩形与半透明遮罩卡在视频中央。
+  2. 退出播放返回首页后，若最大化或调整主窗口大小，`WM_SIZE` 会调用 `NativeMpvHost::RestoreControlsIfVisible()`；由于 `HideControls()` 与 `StopPlayback()` 未同步将 `controls_layout_.visible` 置为 `false`，导致原本已隐藏的原生播放控制条被重新拉起残留在首页底部。
 - **改动**：
   - **防二次弹出根路由与防菜单重入（`lib/ui/widgets/common_widgets.dart`）**：
     - 为 `KimDropdown` 引入 `_SafePopupMenuItem`，在 `handleTap()` 中校验 `ModalRoute.of(context)?.isCurrent == true` 且 `Navigator.canPop()`，彻底杜绝退场动画期间二次 `Navigator.pop()` 弹出根页面（同时保护播放浮层与主窗口所有下拉菜单）。
@@ -17,9 +19,11 @@
   - **浮层路由清理与重绘加固（`lib/overlay_main.dart`、`windows/runner/native_modal_host.cpp`）**：
     - 为 `_OverlayApp` 绑定 `_overlayNavigatorKey`，遥控返回键优先稳定关闭顶层下拉菜单；打开或关闭浮层（含点击遮罩关闭）时自动清理残留子路由（`popUntil((r) => r.isFirst)`）。
     - 在 `NativeModalHost` 的 `WM_SIZE` 中补充 `ForceRedraw()`，确保弹窗尺寸变化后立即触发 Flutter 重绘。
+  - **退出播放清理原生控制条可见状态（`windows/runner/native_mpv_host.*`、`windows/runner/flutter_window.cpp`）**：
+    - 为 `NativeMpvHost::HideControls(bool clear_layout = true)` 区分显式隐藏（`hideControls` / `StopPlayback` 时同步将 `controls_layout_.visible = false`）与主窗口最小化/隐藏时的临时挂起（`clear_layout = false`），避免返回首页后放大/缩放主窗口误恢复播放控制条。
   - 同步递增版本号至 `3.18.81`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
-- **验证**：新增 `test/dropdown_remote_safety_test.dart` 覆盖遥控器连按确认键防弹出根路由、防双层菜单叠加及返回键仅关菜单链路；运行 `flutter analyze --no-fatal-infos` 与全量 `flutter test` 全部通过，并完成 Windows Release 构建与实机操控截图自检。
-- **已知边界 / 回滚方式**：仅加固下拉菜单弹窗与浮层路由状态管理，不影响原有选项功能与数据持久化；回退本提交即可恢复。
+- **验证**：新增 `test/dropdown_remote_safety_test.dart` 覆盖遥控器连按确认键防弹出根路由、防双层菜单叠加及返回键仅关菜单链路；运行 `flutter analyze --no-fatal-infos` 与全量 `flutter test` 全部通过，并完成 Windows Release 构建与实机操控自检（验证设置下拉连按无黑影、播放返回后最大化主窗口无控制条残留）。
+- **已知边界 / 回滚方式**：仅修复浮层菜单路由与控制条隐藏状态同步，不影响原有设置与最小化恢复播放体验；回退本提交即可恢复。
 
 ---
 
