@@ -57,9 +57,9 @@ void main() {
       ),
     );
 
-    final fsIcon = find.byIcon(Icons.fullscreen_rounded);
-    expect(fsIcon, findsOneWidget);
-    await tester.tap(fsIcon);
+    final fsBtn = find.byTooltip('全屏显示 (F11)');
+    expect(fsBtn, findsOneWidget);
+    await tester.tap(fsBtn);
     await tester.pump();
     expect(toggled, 1);
   });

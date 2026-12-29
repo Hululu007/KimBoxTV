@@ -203,12 +203,12 @@ class _KimWindowTitleBarState extends State<KimWindowTitleBar>
               tooltip: widget.isFullscreen ? '退出全屏 (F11 / Esc)' : '全屏显示 (F11)',
               hoverColor: Colors.white.withValues(alpha: 0.08),
               onTap: widget.onToggleFullscreen!,
-              child: Icon(
-                widget.isFullscreen
-                    ? Icons.fullscreen_exit_rounded
-                    : Icons.fullscreen_rounded,
-                size: 16,
-                color: iconColor,
+              child: CustomPaint(
+                size: const Size(11, 11),
+                painter: KimFullscreenGlyphPainter(
+                  iconColor,
+                  exit: widget.isFullscreen,
+                ),
               ),
             ),
           _CaptionIconButton(
@@ -302,6 +302,61 @@ class _CaptionIconButtonState extends State<_CaptionIconButton> {
       ),
     );
   }
+}
+
+class KimFullscreenGlyphPainter extends CustomPainter {
+  final Color color;
+  final bool exit;
+  const KimFullscreenGlyphPainter(this.color, {this.exit = false});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.25
+      ..strokeCap = StrokeCap.square
+      ..strokeJoin = StrokeJoin.miter
+      ..style = PaintingStyle.stroke;
+    final w = size.width;
+    final h = size.height;
+    final arm = (w * 0.34).clamp(2.5, 4.5);
+
+    if (!exit) {
+      final path = Path()
+        ..moveTo(0.5, arm)
+        ..lineTo(0.5, 0.5)
+        ..lineTo(arm, 0.5)
+        ..moveTo(w - arm, 0.5)
+        ..lineTo(w - 0.5, 0.5)
+        ..lineTo(w - 0.5, arm)
+        ..moveTo(0.5, h - arm)
+        ..lineTo(0.5, h - 0.5)
+        ..lineTo(arm, h - 0.5)
+        ..moveTo(w - arm, h - 0.5)
+        ..lineTo(w - 0.5, h - 0.5)
+        ..lineTo(w - 0.5, h - arm);
+      canvas.drawPath(path, paint);
+    } else {
+      final path = Path()
+        ..moveTo(0.5, arm)
+        ..lineTo(arm, arm)
+        ..lineTo(arm, 0.5)
+        ..moveTo(w - arm, 0.5)
+        ..lineTo(w - arm, arm)
+        ..lineTo(w - 0.5, arm)
+        ..moveTo(0.5, h - arm)
+        ..lineTo(arm, h - arm)
+        ..lineTo(arm, h - 0.5)
+        ..moveTo(w - arm, h - 0.5)
+        ..lineTo(w - arm, h - arm)
+        ..lineTo(w - 0.5, h - arm);
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(KimFullscreenGlyphPainter old) =>
+      old.color != color || old.exit != exit;
 }
 
 class _MinimizeGlyphPainter extends CustomPainter {

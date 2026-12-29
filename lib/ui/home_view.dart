@@ -1135,12 +1135,14 @@ class _HomeViewState extends ConsumerState<HomeView>
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.fullscreen_exit_rounded,
-                          size: 15,
-                          color: Colors.white,
+                        CustomPaint(
+                          size: Size(11, 11),
+                          painter: KimFullscreenGlyphPainter(
+                            Colors.white,
+                            exit: true,
+                          ),
                         ),
-                        SizedBox(width: 4),
+                        SizedBox(width: 6),
                         Text(
                           '退出全屏',
                           style: TextStyle(
