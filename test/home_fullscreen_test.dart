@@ -169,4 +169,17 @@ void main() {
     expect(ctrl.currentState.playerOpen, isFalse);
     expect(ctrl.currentState.isFullscreen, isFalse);
   });
+
+  test('setLaunchFullscreen toggles state and updates toast', () {
+    final ctrl = AppController();
+    addTearDown(ctrl.dispose);
+
+    expect(ctrl.currentState.launchFullscreen, isFalse);
+    ctrl.setLaunchFullscreen(true);
+    expect(ctrl.currentState.launchFullscreen, isTrue);
+    expect(ctrl.currentState.toastText, contains('程序启动全屏'));
+
+    ctrl.setLaunchFullscreen(false);
+    expect(ctrl.currentState.launchFullscreen, isFalse);
+  });
 }

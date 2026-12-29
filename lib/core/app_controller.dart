@@ -155,6 +155,7 @@ class AppState {
   final UpdateStatusSnapshot updateStatus;
   final bool hasUpdateBadge;
   final bool updatePopupEnabled;
+  final bool launchFullscreen;
   final bool doubanHotEnabled;
   final int posterCacheMaxDays;
   final int posterCacheMaxMb;
@@ -244,6 +245,7 @@ class AppState {
     ),
     this.hasUpdateBadge = false,
     this.updatePopupEnabled = true,
+    this.launchFullscreen = false,
     this.doubanHotEnabled = true,
     this.posterCacheMaxDays = PosterDiskCache.defaultMaxAgeDays,
     this.posterCacheMaxMb = PosterDiskCache.defaultMaxSizeMb,
@@ -336,6 +338,7 @@ class AppState {
     UpdateStatusSnapshot? updateStatus,
     bool? hasUpdateBadge,
     bool? updatePopupEnabled,
+    bool? launchFullscreen,
     bool? doubanHotEnabled,
     int? posterCacheMaxDays,
     int? posterCacheMaxMb,
@@ -417,6 +420,7 @@ class AppState {
       updateStatus: updateStatus ?? this.updateStatus,
       hasUpdateBadge: hasUpdateBadge ?? this.hasUpdateBadge,
       updatePopupEnabled: updatePopupEnabled ?? this.updatePopupEnabled,
+      launchFullscreen: launchFullscreen ?? this.launchFullscreen,
       doubanHotEnabled: doubanHotEnabled ?? this.doubanHotEnabled,
       posterCacheMaxDays: posterCacheMaxDays ?? this.posterCacheMaxDays,
       posterCacheMaxMb: posterCacheMaxMb ?? this.posterCacheMaxMb,
@@ -567,6 +571,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final osdVisible = _prefs.getString('tvbox_osd') == '1';
     final adDebugVisible = _prefs.getString('tvbox_addebug') == '1';
     final updatePopupEnabled = _prefs.getString('tvbox_upd_popup') != '0';
+    final launchFullscreen = _prefs.getString('tvbox_launch_fullscreen') == '1';
     final doubanHotEnabled = _prefs.getString('tvbox_douban_hot') != '0';
     final rawPosterDays =
         int.tryParse(_prefs.getString('tvbox_poster_cache_days') ?? '');
@@ -610,6 +615,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
       osdVisible: osdVisible,
       adDebugVisible: adDebugVisible,
       updatePopupEnabled: updatePopupEnabled,
+      launchFullscreen: launchFullscreen,
       doubanHotEnabled: doubanHotEnabled,
       posterCacheMaxDays: posterCacheMaxDays,
       posterCacheMaxMb: posterCacheMaxMb,
@@ -627,6 +633,9 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     modalBridge.ensureBound();
     mpvService.ensureInitialized();
     unawaited(mpvService.setAspectMode(videoAspect));
+    if (launchFullscreen && !state.isFullscreen) {
+      unawaited(setFullscreen(true, silent: true));
+    }
     unawaited(PlaybackNetwork.warmSystemProxyAsync());
     if (adDebugVisible) _startMpvMetaTimer();
 
@@ -3863,7 +3872,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     }
   }
 
-  Future<void> setFullscreen(bool on) async {
+  Future<void> setFullscreen(bool on, {bool silent = false}) async {
     try {
       final res = await _fullscreenChannel.invokeMethod<bool>(
             'setFullScreen',
@@ -3871,7 +3880,9 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
           ) ??
           on;
       state = state.copyWith(isFullscreen: res);
-      showToast(res ? '已全屏（按 F11 或 Esc 退出）' : '已退出全屏', 1500);
+      if (!silent) {
+        showToast(res ? '已全屏（按 F11 或 Esc 退出）' : '已退出全屏', 1500);
+      }
     } catch (_) {
       await windowManager.setFullScreen(on);
       state = state.copyWith(isFullscreen: on);
@@ -3879,6 +3890,13 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
   }
 
   Future<void> toggleFullscreen() => setFullscreen(!state.isFullscreen);
+
+  void setLaunchFullscreen(bool on) {
+    if (on == state.launchFullscreen) return;
+    _prefs.setString('tvbox_launch_fullscreen', on ? '1' : '0');
+    state = state.copyWith(launchFullscreen: on);
+    showToast(on ? '已开启程序启动全屏（下次启动生效）' : '已关闭程序启动全屏', 2000);
+  }
 
   Future<void> toggleAlwaysOnTop() async {
     final next = !state.alwaysOnTop;

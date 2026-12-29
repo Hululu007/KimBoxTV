@@ -855,6 +855,65 @@ class _ConfigManagerDialogState extends ConsumerState<_ConfigManagerDialog> {
                 ],
               ),
               const SizedBox(height: 10),
+              // 启动窗口全屏选项
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    '启动窗口：',
+                    style: TextStyle(fontSize: 12, color: KimTheme.textMuted),
+                  ),
+                  KimFocusable(
+                    borderRadius: 6,
+                    onActivate: () =>
+                        ctrl.setLaunchFullscreen(!st.launchFullscreen),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () =>
+                          ctrl.setLaunchFullscreen(!st.launchFullscreen),
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 4, vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ExcludeFocus(
+                                child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: Checkbox(
+                                    value: st.launchFullscreen,
+                                    onChanged: (v) =>
+                                        ctrl.setLaunchFullscreen(v ?? false),
+                                    activeColor: KimTheme.accent,
+                                    side: const BorderSide(
+                                        color: KimTheme.textMuted),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              const Text(
+                                '程序启动全屏',
+                                style: TextStyle(
+                                    fontSize: 12, color: KimTheme.text),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Text(
+                    '勾选后每次打开软件自动进入全屏显示（按 F11 或 Esc 可随时退出）',
+                    style: TextStyle(fontSize: 12, color: KimTheme.textMuted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
               // 豆瓣热播入口开关
               Wrap(
                 spacing: 8,
