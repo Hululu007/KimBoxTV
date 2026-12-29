@@ -125,6 +125,10 @@ class _HomeViewState extends ConsumerState<HomeView>
       );
       return;
     }
+    if (st.isFullscreen) {
+      unawaited(ref.read(appControllerProvider.notifier).setFullscreen(false));
+      return;
+    }
     if (_scrollCtrl.hasClients && _scrollCtrl.offset > 10) {
       unawaited(_scrollCtrl.animateTo(
         0,
@@ -138,6 +142,11 @@ class _HomeViewState extends ConsumerState<HomeView>
     if (!mounted) return false;
     final st = ref.read(appControllerProvider);
     if (st.playerOpen) return false;
+
+    if (action == RemoteAction.fullscreen && !isRepeat) {
+      unawaited(ref.read(appControllerProvider.notifier).toggleFullscreen());
+      return true;
+    }
 
     if (_searchFocus.hasFocus) {
       if (_suggestOverlay != null && _suggestions.isNotEmpty) {
@@ -521,17 +530,33 @@ class _HomeViewState extends ConsumerState<HomeView>
 
     return FocusScope(
       node: _homeScope,
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (ModalRoute.of(context)?.isCurrent == false) {
+          return KeyEventResult.ignored;
+        }
+        if (st.playerOpen) return KeyEventResult.ignored;
+        if (event.logicalKey == LogicalKeyboardKey.f11) {
+          unawaited(ctrl.toggleFullscreen());
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
       child: Scaffold(
         backgroundColor: KimTheme.bg,
       body: Stack(
         children: [
           Column(
             children: [
-              KimWindowTitleBar(
-                title: 'KimBoxTV',
-                alwaysOnTop: st.alwaysOnTop,
-                onToggleAlwaysOnTop: ctrl.toggleAlwaysOnTop,
-              ),
+              if (!st.isFullscreen)
+                KimWindowTitleBar(
+                  title: 'KimBoxTV',
+                  alwaysOnTop: st.alwaysOnTop,
+                  isFullscreen: st.isFullscreen,
+                  onToggleAlwaysOnTop: ctrl.toggleAlwaysOnTop,
+                  onToggleFullscreen: ctrl.toggleFullscreen,
+                ),
               _buildTopbar(context, st, ctrl),
               Expanded(
                 child: Stack(
@@ -1099,6 +1124,35 @@ class _HomeViewState extends ConsumerState<HomeView>
                     ),
                   ),
                 ),
+                if (st.isFullscreen) ...[
+                  const SizedBox(width: 8),
+                  KimButton(
+                    variant: KimButtonVariant.secondary,
+                    tooltip: '退出全屏 (F11 / Esc)',
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    onPressed: ctrl.toggleFullscreen,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.fullscreen_exit_rounded,
+                          size: 15,
+                          color: Colors.white,
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          '退出全屏',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

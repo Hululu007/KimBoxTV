@@ -652,7 +652,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       unawaited(_openSettingsModal());
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.keyF) {
+    if (k == LogicalKeyboardKey.keyF || k == LogicalKeyboardKey.f11) {
       ctrl.toggleFullscreen();
       return KeyEventResult.handled;
     }

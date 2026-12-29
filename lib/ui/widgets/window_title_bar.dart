@@ -12,7 +12,9 @@ class KimWindowTitleBar extends StatefulWidget {
   final String title;
   final bool playerStyle;
   final bool alwaysOnTop;
+  final bool isFullscreen;
   final VoidCallback onToggleAlwaysOnTop;
+  final VoidCallback? onToggleFullscreen;
   final VoidCallback? onBack;
 
   const KimWindowTitleBar({
@@ -20,7 +22,9 @@ class KimWindowTitleBar extends StatefulWidget {
     required this.title,
     this.playerStyle = false,
     this.alwaysOnTop = false,
+    this.isFullscreen = false,
     required this.onToggleAlwaysOnTop,
+    this.onToggleFullscreen,
     this.onBack,
   });
 
@@ -193,6 +197,20 @@ class _KimWindowTitleBarState extends State<KimWindowTitleBar>
               ),
             ),
           ),
+          if (widget.onToggleFullscreen != null)
+            _CaptionIconButton(
+              width: 38,
+              tooltip: widget.isFullscreen ? '退出全屏 (F11 / Esc)' : '全屏显示 (F11)',
+              hoverColor: Colors.white.withValues(alpha: 0.08),
+              onTap: widget.onToggleFullscreen!,
+              child: Icon(
+                widget.isFullscreen
+                    ? Icons.fullscreen_exit_rounded
+                    : Icons.fullscreen_rounded,
+                size: 16,
+                color: iconColor,
+              ),
+            ),
           _CaptionIconButton(
             width: 44,
             tooltip: '最小化',

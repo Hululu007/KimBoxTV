@@ -491,6 +491,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
   int _allSourcesSeq = 0;
   int _searchSeq = 0;
   bool _pollingMpv = false;
+  bool _wasFullscreenBeforePlayer = false;
   int? _pendingEpIdx;
   double? _pendingPos;
   String? _homeSiteKey;
@@ -2635,6 +2636,10 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     final keepSame = preserveSameSources &&
         (state.sameSources.isNotEmpty || state.sameSourcesLoading);
 
+    if (!state.playerOpen) {
+      _wasFullscreenBeforePlayer = state.isFullscreen;
+    }
+
     state = state.copyWith(
       playerOpen: true,
       currentDetail: detail,
@@ -2713,6 +2718,10 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     _pendingEpIdx = targetEpIdx;
     _pendingPos = (targetPos != null && targetPos > 0) ? targetPos : null;
     mpvService.ensureInitialized();
+
+    if (!state.playerOpen) {
+      _wasFullscreenBeforePlayer = state.isFullscreen;
+    }
 
     state = state.copyWith(
       playerOpen: true,
@@ -3819,7 +3828,9 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
     await mpvService.hideControls();
     await mpvService.stop();
 
-    if (state.isFullscreen) {
+    final keepFullscreen = _wasFullscreenBeforePlayer;
+    _wasFullscreenBeforePlayer = false;
+    if (state.isFullscreen && !keepFullscreen) {
       await setFullscreen(false);
     }
 
@@ -3830,7 +3841,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
 
     state = state.copyWith(
       playerOpen: false,
-      isFullscreen: false,
+      isFullscreen: keepFullscreen ? state.isFullscreen : false,
       clearCurrentDetail: true,
       currentSourceIdx: 0,
       currentEpIdx: 0,
@@ -3860,7 +3871,7 @@ class AppController extends StateNotifier<AppState> implements ModalActions {
           ) ??
           on;
       state = state.copyWith(isFullscreen: res);
-      showToast(res ? '已全屏（按 Esc 退出）' : '已退出全屏', 1500);
+      showToast(res ? '已全屏（按 F11 或 Esc 退出）' : '已退出全屏', 1500);
     } catch (_) {
       await windowManager.setFullScreen(on);
       state = state.copyWith(isFullscreen: on);

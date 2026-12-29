@@ -8,11 +8,16 @@
 ## v3.18.81
 - **版本**：`3.18.81`
 - **日期**：`2026-12-29`
-- **标题**：修复遥控器操作设置下拉菜单偶发黑影，以及退出播放后放大主窗口残留控制条
+- **标题**：主窗口新增全屏显示；修复设置下拉菜单偶发黑影与退出播放放大窗口残留控制条
 - **背景**：
-  1. 在全屏播放中通过遥控器修改「播放设置与功能」里的「缓冲」等下拉选项时，Flutter 内置 `PopupMenuItem.handleTap()` 无条件调用 `Navigator.pop()` 且未检查菜单路由是否仍处于激活态；若遥控器按键抖动或在菜单 200ms 退场动画期间连按确认键，会触发第二次 `Navigator.pop()` 将浮层窗口根路由 `OverlayHostPage` 弹出，导致弹窗只剩纯黑矩形与半透明遮罩卡在视频中央。
-  2. 退出播放返回首页后，若最大化或调整主窗口大小，`WM_SIZE` 会调用 `NativeMpvHost::RestoreControlsIfVisible()`；由于 `HideControls()` 与 `StopPlayback()` 未同步将 `controls_layout_.visible` 置为 `false`，导致原本已隐藏的原生播放控制条被重新拉起残留在首页底部。
+  1. 电视大屏/遥控器浏览首页时用户希望主窗口支持一键全屏显示，且全屏首页进出播放页时保持全屏连贯性。
+  2. 在全屏播放中通过遥控器修改「播放设置与功能」里的「缓冲」等下拉选项时，Flutter 内置 `PopupMenuItem.handleTap()` 无条件调用 `Navigator.pop()` 且未检查菜单路由是否仍处于激活态；若遥控器按键抖动或在菜单 200ms 退场动画期间连按确认键，会触发第二次 `Navigator.pop()` 将浮层窗口根路由 `OverlayHostPage` 弹出，导致弹窗只剩纯黑矩形与半透明遮罩卡在视频中央。
+  3. 退出播放返回首页后，若最大化或调整主窗口大小，`WM_SIZE` 会调用 `NativeMpvHost::RestoreControlsIfVisible()`；由于 `HideControls()` 与 `StopPlayback()` 未同步将 `controls_layout_.visible` 置为 `false`，导致原本已隐藏的原生播放控制条被重新拉起残留在首页底部。
 - **改动**：
+  - **主窗口全屏显示与播放页无缝衔接（`lib/ui/widgets/window_title_bar.dart`、`lib/ui/home_view.dart`、`lib/ui/player_view.dart`、`lib/core/app_controller.dart`）**：
+    - 在主窗口自定义标题栏右侧（置顶与最小化之间）新增「全屏显示 (`F11`)」按钮，支持 `F11`、手柄 `Start` 键（`RemoteAction.fullscreen`）切换全屏，全屏状态下按 `Esc` / 遥控返回键退出全屏；播放页同步兼容 `F11`。
+    - 主窗口全屏时隐藏 32px 顶部窗口标题栏实现无边框大屏视图，并在首页顶栏最右侧显示可聚焦的「退出全屏」按钮，兼顾键鼠点击与遥控器导航。
+    - `AppController` 记录进入播放前的全屏状态（`_wasFullscreenBeforePlayer`）：首页全屏时进出播放页自动保持全屏不跳回窗口；首页窗口态下播放页全屏后退出仍恢复窗口态。
   - **防二次弹出根路由与防菜单重入（`lib/ui/widgets/common_widgets.dart`）**：
     - 为 `KimDropdown` 引入 `_SafePopupMenuItem`，在 `handleTap()` 中校验 `ModalRoute.of(context)?.isCurrent == true` 且 `Navigator.canPop()`，彻底杜绝退场动画期间二次 `Navigator.pop()` 弹出根页面（同时保护播放浮层与主窗口所有下拉菜单）。
     - 为 `KimDropdown` 增加 `_flutterMenuOpen` 防重入状态，避免连续触发确认键叠加弹出双层菜单路由。
@@ -22,8 +27,8 @@
   - **退出播放清理原生控制条可见状态（`windows/runner/native_mpv_host.*`、`windows/runner/flutter_window.cpp`）**：
     - 为 `NativeMpvHost::HideControls(bool clear_layout = true)` 区分显式隐藏（`hideControls` / `StopPlayback` 时同步将 `controls_layout_.visible = false`）与主窗口最小化/隐藏时的临时挂起（`clear_layout = false`），避免返回首页后放大/缩放主窗口误恢复播放控制条。
   - 同步递增版本号至 `3.18.81`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
-- **验证**：新增 `test/dropdown_remote_safety_test.dart` 覆盖遥控器连按确认键防弹出根路由、防双层菜单叠加及返回键仅关菜单链路；运行 `flutter analyze --no-fatal-infos` 与全量 `flutter test` 全部通过，并完成 Windows Release 构建与实机操控自检（验证设置下拉连按无黑影、播放返回后最大化主窗口无控制条残留）。
-- **已知边界 / 回滚方式**：仅修复浮层菜单路由与控制条隐藏状态同步，不影响原有设置与最小化恢复播放体验；回退本提交即可恢复。
+- **验证**：新增 `test/dropdown_remote_safety_test.dart` 与 `test/home_fullscreen_test.dart` 覆盖下拉菜单防双 pop、主窗口全屏按钮/快捷键/遥控导航及进出播放页全屏保持逻辑；运行 `flutter analyze --no-fatal-infos` 与全量 `flutter test` 全部通过，并完成 Windows Release 构建与实机操控截图自检。
+- **已知边界 / 回滚方式**：主窗口全屏为会话态切换，重启后按原窗口尺寸启动；回退本提交即可恢复。
 
 ---
 
