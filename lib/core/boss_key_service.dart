@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 import 'paths.dart';
@@ -268,6 +269,25 @@ class WindowStateService {
   static const double minHeight = 640;
 
   static Timer? _saveTimer;
+  static double _lastNormalWidth = defaultWidth;
+  static double _lastNormalHeight = defaultHeight;
+  static double? _lastNormalX;
+  static double? _lastNormalY;
+
+  @visibleForTesting
+  static void resetForTest() {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    _lastNormalWidth = defaultWidth;
+    _lastNormalHeight = defaultHeight;
+    _lastNormalX = null;
+    _lastNormalY = null;
+  }
+
+  /// 判断坐标是否为 Windows 最大化窗口的负边框偏移（典型值 -8, -8）。
+  static bool _looksLikeMaximizedBorder(double? x, double? y) {
+    return x != null && y != null && x <= -4 && y <= -4;
+  }
 
   static ({
     double width,
@@ -283,18 +303,44 @@ class WindowStateService {
         if (s is Map) {
           final w = (s['width'] as num?)?.toDouble();
           final h = (s['height'] as num?)?.toDouble();
+          final x = (s['x'] as num?)?.toDouble();
+          final y = (s['y'] as num?)?.toDouble();
+          final max = s['maximized'] == true;
           if (w != null && h != null && w >= minWidth && h >= minHeight) {
+            // 自愈旧版本误写入的最大化尺寸（典型特征：maximized=true 且 x/y <= -4），
+            // 避免启动后“向下还原”尺寸与最大化一致导致还原失效。
+            if (max && _looksLikeMaximizedBorder(x, y)) {
+              _lastNormalWidth = defaultWidth;
+              _lastNormalHeight = defaultHeight;
+              _lastNormalX = null;
+              _lastNormalY = null;
+              return (
+                width: defaultWidth,
+                height: defaultHeight,
+                x: null,
+                y: null,
+                maximized: true,
+              );
+            }
+            _lastNormalWidth = w.roundToDouble();
+            _lastNormalHeight = h.roundToDouble();
+            _lastNormalX = x?.roundToDouble();
+            _lastNormalY = y?.roundToDouble();
             return (
-              width: w.roundToDouble(),
-              height: h.roundToDouble(),
-              x: (s['x'] as num?)?.toDouble(),
-              y: (s['y'] as num?)?.toDouble(),
-              maximized: s['maximized'] == true,
+              width: _lastNormalWidth,
+              height: _lastNormalHeight,
+              x: _lastNormalX,
+              y: _lastNormalY,
+              maximized: max,
             );
           }
         }
       }
     } catch (_) {}
+    _lastNormalWidth = defaultWidth;
+    _lastNormalHeight = defaultHeight;
+    _lastNormalX = null;
+    _lastNormalY = null;
     return (
       width: defaultWidth,
       height: defaultHeight,
@@ -310,6 +356,34 @@ class WindowStateService {
   }
 
   static const _fullscreenChannel = MethodChannel('kimbox/window_fullscreen');
+
+  /// 纯数据写入辅助：最大化时不覆盖正常窗口尺寸与位置，仅更新 `maximized` 标志。
+  @visibleForTesting
+  static void writeStateSnapshot({
+    required Rect bounds,
+    required bool maximized,
+  }) {
+    if (!maximized &&
+        bounds.width >= minWidth &&
+        bounds.height >= minHeight &&
+        !_looksLikeMaximizedBorder(bounds.left, bounds.top)) {
+      _lastNormalWidth = bounds.width.roundToDouble();
+      _lastNormalHeight = bounds.height.roundToDouble();
+      _lastNormalX = bounds.left.roundToDouble();
+      _lastNormalY = bounds.top.roundToDouble();
+    }
+    final data = <String, dynamic>{
+      if (_lastNormalX != null) 'x': _lastNormalX!.round(),
+      if (_lastNormalY != null) 'y': _lastNormalY!.round(),
+      'width': _lastNormalWidth.round(),
+      'height': _lastNormalHeight.round(),
+      'maximized': maximized,
+    };
+    File(AppPaths.windowStateFile).parent.createSync(recursive: true);
+    File(AppPaths.windowStateFile).writeAsStringSync(
+      const JsonEncoder.withIndent('  ').convert(data),
+    );
+  }
 
   static Future<void> saveNow() async {
     try {
@@ -329,19 +403,9 @@ class WindowStateService {
         } catch (_) {}
       }
       if (isFullscreen) return;
-      final bounds = await windowManager.getBounds();
       final max = await windowManager.isMaximized();
-      final data = {
-        'x': bounds.left.round(),
-        'y': bounds.top.round(),
-        'width': bounds.width.round(),
-        'height': bounds.height.round(),
-        'maximized': max,
-      };
-      File(AppPaths.windowStateFile).parent.createSync(recursive: true);
-      File(AppPaths.windowStateFile).writeAsStringSync(
-        const JsonEncoder.withIndent('  ').convert(data),
-      );
+      final bounds = max ? Rect.zero : await windowManager.getBounds();
+      writeStateSnapshot(bounds: bounds, maximized: max);
     } catch (_) {}
   }
 }

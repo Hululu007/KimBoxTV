@@ -27,6 +27,8 @@
     - 在 `NativeModalHost` 的 `WM_SIZE` 中补充 `ForceRedraw()`，确保弹窗尺寸变化后立即触发 Flutter 重绘。
   - **退出播放清理原生控制条可见状态（`windows/runner/native_mpv_host.*`、`windows/runner/flutter_window.cpp`）**：
     - 为 `NativeMpvHost::HideControls(bool clear_layout = true)` 区分显式隐藏（`hideControls` / `StopPlayback` 时同步将 `controls_layout_.visible = false`）与主窗口最小化/隐藏时的临时挂起（`clear_layout = false`），避免返回首页后放大/缩放主窗口误恢复播放控制条。
+  - **修复窗口最大化误写 `window-state.json` 导致“向下还原”失效（`lib/core/boss_key_service.dart`）**：
+    - `WindowStateService` 缓存最后一次正常窗口态尺寸与位置：窗口最大化保存时仅更新 `maximized: true`，不再用最大化尺寸覆盖 `width / height / x / y`；同时在 `load()` 中自动自愈旧版本已写入负边框最大化坐标（`x/y <= -4`）的 `window-state.json`，确保下次启动后「向下还原」立即可用。
   - 同步递增版本号至 `3.18.81`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
 - **验证**：新增 `test/dropdown_remote_safety_test.dart` 与 `test/home_fullscreen_test.dart` 覆盖下拉菜单防双 pop、主窗口全屏按钮/快捷键/遥控导航及进出播放页全屏保持逻辑；运行 `flutter analyze --no-fatal-infos` 与全量 `flutter test` 全部通过，并完成 Windows Release 构建与实机操控截图自检。
 - **已知边界 / 回滚方式**：主窗口全屏为会话态切换，重启后按原窗口尺寸启动；回退本提交即可恢复。
