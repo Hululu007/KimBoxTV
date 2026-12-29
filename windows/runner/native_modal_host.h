@@ -30,6 +30,9 @@ class NativeModalHost {
       std::function<std::optional<LRESULT>(UINT, WPARAM, LPARAM)> cb) {
     on_app_command_ = std::move(cb);
   }
+  void SetOnModalHidden(std::function<void()> cb) {
+    on_modal_hidden_ = std::move(cb);
+  }
   void DetachAndDispose();
 
   bool IsVisible() const { return modal_visible_; }
@@ -73,6 +76,7 @@ class NativeModalHost {
   std::function<void()> on_zorder_changed_;
   std::function<void(flutter::BinaryMessenger*)> on_overlay_messenger_ready_;
   std::function<std::optional<LRESULT>(UINT, WPARAM, LPARAM)> on_app_command_;
+  std::function<void()> on_modal_hidden_;
 
   HWND scrim_hwnd_ = nullptr;
   HWND modal_hwnd_ = nullptr;

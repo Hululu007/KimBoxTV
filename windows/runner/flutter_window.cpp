@@ -61,6 +61,11 @@ bool FlutterWindow::OnCreate() {
         }
         return std::nullopt;
       });
+  native_modal_host_->SetOnModalHidden([this]() {
+    if (remote_input_host_) {
+      remote_input_host_->SuppressBackForMs(260);
+    }
+  });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();

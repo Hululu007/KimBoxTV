@@ -350,7 +350,15 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
 
   bool _handleRemoteAction(RemoteAction action, bool isRepeat) {
     if (!mounted || !context.mounted) return false;
-    if (_modalOpen || ModalRoute.of(context)?.isCurrent == false) {
+    if (_modalOpen) {
+      if (action == RemoteAction.back && !isRepeat) {
+        RemoteInputService.instance.markBackConsumed();
+        unawaited(_ctrl.closeNativeModal());
+        return true;
+      }
+      return false;
+    }
+    if (ModalRoute.of(context)?.isCurrent == false) {
       return false;
     }
     final st = ref.read(appControllerProvider);
@@ -528,6 +536,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       );
     } finally {
       _modalOpen = false;
+      RemoteInputService.instance.markBackConsumed();
       _lastModalHostBoundsSig = null;
       _mpv.invalidateControlsCache();
       if (mounted && context.mounted) {
@@ -564,6 +573,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       );
     } finally {
       _modalOpen = false;
+      RemoteInputService.instance.markBackConsumed();
       _lastModalHostBoundsSig = null;
       _mpv.invalidateControlsCache();
       if (mounted && context.mounted) {

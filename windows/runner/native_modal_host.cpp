@@ -460,6 +460,9 @@ void NativeModalHost::HideModal(bool notify_main) {
   if (on_zorder_changed_) {
     on_zorder_changed_();
   }
+  if (was_visible && on_modal_hidden_) {
+    on_modal_hidden_();
+  }
   if (was_visible && notify_main && main_channel_) {
     main_channel_->InvokeMethod("onModalClosed", nullptr);
   }

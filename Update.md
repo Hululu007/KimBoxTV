@@ -5,6 +5,22 @@
 
 ---
 
+## v3.18.82
+- **版本**：`3.18.82`
+- **日期**：`2026-12-29`
+- **标题**：修复播放页打开选集/设置浮层弹窗后，遥控器按返回键穿透直接退出回主页
+- **背景**：播放页中的「选集播放」「播放设置与功能」运行在独立浮层引擎（`overlay_main.dart`），与主窗口属于两个独立的 Dart Isolate；当蓝牙/2.4G 遥控器按一次返回键同时产生 `WM_KEYDOWN(VK_BROWSER_BACK)` 与 `WM_APPCOMMAND(APPCOMMAND_BROWSER_BACKWARD)` 两个消息时，第一条消息关闭浮层并把焦点交回主窗口，第二条消息在 1~10ms 后落到主窗口，因两边的 `RemoteInputService` 去重时间戳不互通，主窗口 `PlayerView` 误判为又按了一次返回键而直接退出播放返回主页。
+- **改动**：
+  - **原生层跨 Isolate 返回键防穿透（`windows/runner/remote_input_channel.*`、`windows/runner/native_modal_host.*`、`windows/runner/flutter_window.cpp`）**：
+    - `RemoteInputHost` 新增 `SuppressBackForMs(260)`，在派发任意 `back` 动作或 `NativeModalHost::HideModal` 关闭浮层时统一抑制 260ms 内的重复 `back` 派发，彻底拦截蓝牙/2.4G 遥控器双事件穿透。
+  - **播放页弹窗关闭同步标记与兜底拦截（`lib/core/remote_input_service.dart`、`lib/ui/player_view.dart`）**：
+    - `RemoteInputService` 新增 `markBackConsumed()` 并将防抖窗口放宽至 260ms；`_openEpisodesModal` 与 `_openSettingsModal` 关闭瞬间立即标记返回已消费；同时在 `_modalOpen == true` 时兜底拦截 `RemoteAction.back` 仅关闭弹窗而不退出播放。
+  - 同步递增版本号至 `3.18.82`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
+- **验证**：新增 `markBackConsumed` 防穿透单测，运行 `flutter analyze --no-fatal-infos` 与全量 `flutter test` 全部通过，并完成 Windows Release 构建与实机「选集/设置弹窗按返回仅关弹窗、停留在播放页」自检。
+- **已知边界 / 回滚方式**：260ms 内连续双按返回键会合并为一次（先关弹窗，间隔 >260ms 再按返回退出播放回主页）；回退本提交即可恢复。
+
+---
+
 ## v3.18.81
 - **版本**：`3.18.81`
 - **日期**：`2026-12-29`

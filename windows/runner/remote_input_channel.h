@@ -22,6 +22,7 @@ class RemoteInputHost {
 
   void AttachOverlayMessenger(flutter::BinaryMessenger* overlay_messenger);
   void DetachOverlayMessenger();
+  void SuppressBackForMs(ULONGLONG ms = 260);
   void Dispose();
 
   std::optional<LRESULT> HandleMessage(UINT message,
@@ -57,6 +58,7 @@ class RemoteInputHost {
   uint32_t prev_mask_ = 0;
   ULONGLONG hold_start_ms_[kActionCount]{};
   ULONGLONG last_repeat_ms_[kActionCount]{};
+  ULONGLONG suppress_back_until_ms_ = 0;
 };
 
 #endif  // RUNNER_REMOTE_INPUT_CHANNEL_H_

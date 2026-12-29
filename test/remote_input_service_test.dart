@@ -373,5 +373,23 @@ void main() {
       expect(find.text('遥控器搜索键盘'), findsNothing);
       expect(find.text('HomeRoot'), findsOneWidget);
     });
+
+    test('markBackConsumed suppresses cross-isolate bleed Back within guard window', () {
+      var backHits = 0;
+      bool handler(RemoteAction action, bool isRepeat) {
+        if (action == RemoteAction.back) {
+          backHits++;
+          return true;
+        }
+        return false;
+      }
+
+      RemoteInputService.instance.pushHandler(handler);
+      addTearDown(() => RemoteInputService.instance.popHandler(handler));
+
+      RemoteInputService.instance.markBackConsumed();
+      RemoteInputService.instance.dispatchAction(RemoteAction.back);
+      expect(backHits, 0);
+    });
   });
 }

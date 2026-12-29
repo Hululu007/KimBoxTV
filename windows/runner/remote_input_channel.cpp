@@ -91,6 +91,13 @@ void RemoteInputHost::DetachOverlayMessenger() {
   overlay_channel_.reset();
 }
 
+void RemoteInputHost::SuppressBackForMs(ULONGLONG ms) {
+  const ULONGLONG until = ::GetTickCount64() + ms;
+  if (until > suppress_back_until_ms_) {
+    suppress_back_until_ms_ = until;
+  }
+}
+
 void RemoteInputHost::Dispose() {
   if (disposed_) return;
   disposed_ = true;
@@ -119,11 +126,23 @@ void RemoteInputHost::DispatchAction(const char* action,
                                      const char* source,
                                      bool repeat) {
   if (disposed_ || !action) return;
+  const bool is_back = std::string(action) == "back";
+  const ULONGLONG now = ::GetTickCount64();
+  if (is_back && !repeat && now < suppress_back_until_ms_) {
+    return;
+  }
+
   auto* target = main_channel_.get();
-  if (is_overlay_active_ && is_overlay_active_() && overlay_channel_) {
+  const bool to_overlay =
+      is_overlay_active_ && is_overlay_active_() && overlay_channel_;
+  if (to_overlay) {
     target = overlay_channel_.get();
   }
   if (!target) return;
+
+  if (is_back && !repeat) {
+    suppress_back_until_ms_ = now + 260;
+  }
 
   flutter::EncodableMap payload;
   payload[flutter::EncodableValue("action")] =

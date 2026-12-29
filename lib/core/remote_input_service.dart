@@ -71,15 +71,21 @@ class RemoteInputService {
   }
 
   /// 防止蓝牙/2.4G 遥控器返回键同时触发 `WM_APPCOMMAND` 与 `KeyDown(BrowserBack/Escape)`
-  /// 导致在极短时间内连续关闭两层页面（例如全屏直接退出播放，或关弹窗误触底层返回）。
+  /// 导致在极短时间内连续关闭两层页面（例如浮层弹窗关闭后误触底层播放页直接返回首页）。
   bool consumeBackGuard() {
     final now = DateTime.now();
     if (_lastBackAt != null &&
-        now.difference(_lastBackAt!) < const Duration(milliseconds: 180)) {
+        now.difference(_lastBackAt!) < const Duration(milliseconds: 260)) {
       return false;
     }
     _lastBackAt = now;
     return true;
+  }
+
+  /// 在跨 Isolate 原生浮层弹窗关闭时主动标记返回已消费，
+  /// 屏蔽同一按键在主窗口侧紧随其后的二次 Back / WM_APPCOMMAND 穿透。
+  void markBackConsumed() {
+    _lastBackAt = DateTime.now();
   }
 
   void pushHandler(RemoteActionHandler handler) {
