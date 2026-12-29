@@ -18,6 +18,7 @@
     - 在主窗口自定义标题栏右侧（置顶与最小化之间）新增「全屏显示 (`F11`)」按钮，支持 `F11`、手柄 `Start` 键（`RemoteAction.fullscreen`）切换全屏，全屏状态下按 `Esc` / 遥控返回键退出全屏；播放页同步兼容 `F11`。
     - 主窗口全屏时隐藏 32px 顶部窗口标题栏实现无边框大屏视图，并在首页顶栏最右侧显示可聚焦的「退出全屏」按钮，兼顾键鼠点击与遥控器导航。
     - `AppController` 记录进入播放前的全屏状态（`_wasFullscreenBeforePlayer`）：首页全屏时进出播放页自动保持全屏不跳回窗口；首页窗口态下播放页全屏后退出仍恢复窗口态。
+    - 播放页全屏状态下按返回键（`Esc` / 遥控返回 / 手柄 `B`）直接退出播放返回首页（无需先退出全屏再按第二次返回），切换全屏/窗口仍由 `F` / `F11` / `↑` / 双击 / `Start` 完成。
   - **防二次弹出根路由与防菜单重入（`lib/ui/widgets/common_widgets.dart`）**：
     - 为 `KimDropdown` 引入 `_SafePopupMenuItem`，在 `handleTap()` 中校验 `ModalRoute.of(context)?.isCurrent == true` 且 `Navigator.canPop()`，彻底杜绝退场动画期间二次 `Navigator.pop()` 弹出根页面（同时保护播放浮层与主窗口所有下拉菜单）。
     - 为 `KimDropdown` 增加 `_flutterMenuOpen` 防重入状态，避免连续触发确认键叠加弹出双层菜单路由。

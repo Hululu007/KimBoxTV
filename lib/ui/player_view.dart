@@ -466,11 +466,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
         _showBars();
         return true;
       }
-      if (st.isFullscreen) {
-        _ctrl.setFullscreen(false);
-      } else {
-        _ctrl.closePlayer();
-      }
+      _ctrl.closePlayer();
       return true;
     }
     return false;
