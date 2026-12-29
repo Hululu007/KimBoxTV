@@ -33,12 +33,16 @@ void runOverlayApp() {
   );
 }
 
+final GlobalKey<NavigatorState> _overlayNavigatorKey =
+    GlobalKey<NavigatorState>();
+
 class _OverlayApp extends StatelessWidget {
   const _OverlayApp();
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _overlayNavigatorKey,
       title: 'KimBoxTV Overlay',
       debugShowCheckedModeBanner: false,
       theme: KimTheme.buildTheme(),
@@ -85,12 +89,21 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
     super.dispose();
   }
 
+  void _popChildRoutes() {
+    final nav = _overlayNavigatorKey.currentState;
+    if (nav != null && nav.canPop()) {
+      nav.popUntil((route) => route.isFirst);
+    }
+  }
+
   bool _handleRemoteAction(RemoteAction action, bool isRepeat) {
     if (isRepeat) return false;
     if (_kind.isEmpty) return false;
     if (action == RemoteAction.back) {
-      final ctx = FocusManager.instance.primaryFocus?.context;
-      final nav = ctx != null ? Navigator.maybeOf(ctx) : null;
+      final nav = _overlayNavigatorKey.currentState ??
+          (FocusManager.instance.primaryFocus?.context != null
+              ? Navigator.maybeOf(FocusManager.instance.primaryFocus!.context!)
+              : null);
       if (nav != null && nav.canPop()) {
         nav.maybePop();
         return true;
@@ -100,10 +113,12 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
     }
     if (_kind == 'episodes' &&
         (action == RemoteAction.episodes || action == RemoteAction.menu)) {
+      _popChildRoutes();
       _dismiss();
       return true;
     }
     if (_kind == 'settings' && action == RemoteAction.settings) {
+      _popChildRoutes();
       _dismiss();
       return true;
     }
@@ -111,6 +126,7 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
   }
 
   void _handleOpen(String kind, Map<String, dynamic> payload) {
+    _popChildRoutes();
     setState(() {
       _kind = kind;
       ++_sessionId;
@@ -138,6 +154,7 @@ class _OverlayHostPageState extends ConsumerState<OverlayHostPage> {
 
   void _handleClose() {
     if (!mounted) return;
+    _popChildRoutes();
     setState(() {
       _kind = '';
       _episodeItem = null;

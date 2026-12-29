@@ -404,6 +404,15 @@ class _KimDropdownState<T> extends State<KimDropdown<T>> {
   final GlobalKey _triggerKey = GlobalKey();
   final GlobalKey<PopupMenuButtonState<T>> _popupKey = GlobalKey();
   bool _hovered = false;
+  bool _flutterMenuOpen = false;
+
+  void _openFlutterMenu() {
+    if (_flutterMenuOpen) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    _flutterMenuOpen = true;
+    _popupKey.currentState?.showButtonMenu();
+  }
 
   Future<void> _openNativeMenu(NativeOverlayScope scope) async {
     final showMenuFn = scope.onShowMenu;
@@ -499,7 +508,7 @@ class _KimDropdownState<T> extends State<KimDropdown<T>> {
               if (useNativeMenu) {
                 unawaited(_openNativeMenu(scope!));
               } else {
-                _popupKey.currentState?.showButtonMenu();
+                _openFlutterMenu();
               }
             }
           : null,
@@ -524,12 +533,21 @@ class _KimDropdownState<T> extends State<KimDropdown<T>> {
                     borderRadius: BorderRadius.circular(6),
                     side: const BorderSide(color: KimTheme.border),
                   ),
-                  onOpened: widget.onTapOpen,
-                  onSelected: (v) => widget.onChanged?.call(v),
+                  onOpened: () {
+                    _flutterMenuOpen = true;
+                    widget.onTapOpen?.call();
+                  },
+                  onCanceled: () {
+                    _flutterMenuOpen = false;
+                  },
+                  onSelected: (v) {
+                    _flutterMenuOpen = false;
+                    widget.onChanged?.call(v);
+                  },
                   itemBuilder: (ctx) {
                     return widget.items.map((item) {
                       final selected = item.value == widget.value;
-                      return PopupMenuItem<T>(
+                      return _SafePopupMenuItem<T>(
                         value: item.value,
                         enabled: item.enabled,
                         height: 34,
@@ -553,6 +571,35 @@ class _KimDropdownState<T> extends State<KimDropdown<T>> {
       return KimTooltip(message: widget.tooltip!, child: box);
     }
     return box;
+  }
+}
+
+class _SafePopupMenuItem<T> extends PopupMenuItem<T> {
+  const _SafePopupMenuItem({
+    super.key,
+    super.value,
+    super.enabled,
+    super.height,
+    super.padding,
+    required super.child,
+  });
+
+  @override
+  PopupMenuItemState<T, PopupMenuItem<T>> createState() =>
+      _SafePopupMenuItemState<T>();
+}
+
+class _SafePopupMenuItemState<T>
+    extends PopupMenuItemState<T, _SafePopupMenuItem<T>> {
+  @override
+  void handleTap() {
+    // 防止遥控器连按/按键抖动在下拉菜单退场动画期间二次触发 Navigator.pop，
+    // 误把底层根路由（如 OverlayHostPage / HomePage）弹出导致界面卡死纯黑。
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return;
+    final nav = Navigator.maybeOf(context);
+    if (nav == null || !nav.canPop()) return;
+    super.handleTap();
   }
 }
 

@@ -838,6 +838,7 @@ LRESULT NativeModalHost::HandleModalMessage(HWND hwnd,
       if (overlay_controller_ && overlay_controller_->view() && w > 0 && h > 0) {
         ::MoveWindow(overlay_controller_->view()->GetNativeWindow(), 0, 0, w, h,
                      TRUE);
+        overlay_controller_->ForceRedraw();
       }
       return 0;
     }

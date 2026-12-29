@@ -5,6 +5,24 @@
 
 ---
 
+## v3.18.81
+- **版本**：`3.18.81`
+- **日期**：`2026-12-29`
+- **标题**：修复遥控器操作播放设置下拉菜单时偶发弹出根页面导致弹窗卡死纯黑影
+- **背景**：在全屏播放中通过遥控器修改「播放设置与功能」里的「缓冲」等下拉选项时，Flutter 内置 `PopupMenuItem.handleTap()` 无条件调用 `Navigator.pop()` 且未检查当前菜单路由是否仍处于激活态；若遥控器按键抖动或在菜单 200ms 退场动画期间连按确认键，会触发第二次 `Navigator.pop()` 将浮层窗口根路由 `OverlayHostPage` 弹出，导致弹窗只剩纯黑矩形与半透明遮罩卡在视频中央。
+- **改动**：
+  - **防二次弹出根路由与防菜单重入（`lib/ui/widgets/common_widgets.dart`）**：
+    - 为 `KimDropdown` 引入 `_SafePopupMenuItem`，在 `handleTap()` 中校验 `ModalRoute.of(context)?.isCurrent == true` 且 `Navigator.canPop()`，彻底杜绝退场动画期间二次 `Navigator.pop()` 弹出根页面（同时保护播放浮层与主窗口所有下拉菜单）。
+    - 为 `KimDropdown` 增加 `_flutterMenuOpen` 防重入状态，避免连续触发确认键叠加弹出双层菜单路由。
+  - **浮层路由清理与重绘加固（`lib/overlay_main.dart`、`windows/runner/native_modal_host.cpp`）**：
+    - 为 `_OverlayApp` 绑定 `_overlayNavigatorKey`，遥控返回键优先稳定关闭顶层下拉菜单；打开或关闭浮层（含点击遮罩关闭）时自动清理残留子路由（`popUntil((r) => r.isFirst)`）。
+    - 在 `NativeModalHost` 的 `WM_SIZE` 中补充 `ForceRedraw()`，确保弹窗尺寸变化后立即触发 Flutter 重绘。
+  - 同步递增版本号至 `3.18.81`（`pubspec.yaml`、`lib/main.dart`、`lib/core/app_controller.dart`、`lib/core/updater.dart`）。
+- **验证**：新增 `test/dropdown_remote_safety_test.dart` 覆盖遥控器连按确认键防弹出根路由、防双层菜单叠加及返回键仅关菜单链路；运行 `flutter analyze --no-fatal-infos` 与全量 `flutter test` 全部通过，并完成 Windows Release 构建与实机操控截图自检。
+- **已知边界 / 回滚方式**：仅加固下拉菜单弹窗与浮层路由状态管理，不影响原有选项功能与数据持久化；回退本提交即可恢复。
+
+---
+
 ## v3.18.80
 - **版本**：`3.18.80`
 - **日期**：`2026-12-29`
